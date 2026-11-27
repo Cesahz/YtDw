@@ -1,0 +1,331 @@
+package com.mediavault.app
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mediavault.app.data.ThemeMode
+import com.mediavault.app.ui.VaultTab
+import com.mediavault.app.ui.VaultViewModel
+import com.mediavault.app.ui.components.ActiveTransferBar
+import com.mediavault.app.ui.screens.HomeScreen
+import com.mediavault.app.ui.screens.QueueScreen
+import com.mediavault.app.ui.screens.SettingsScreen
+import com.mediavault.app.ui.screens.VaultScreen
+import com.mediavault.app.ui.theme.MediaVaultTheme
+import com.mediavault.core.model.MediaMode
+import com.mediavault.core.queue.DownloadStatus
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: VaultViewModel by viewModels()
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* manejado silenciosamente */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        handleIncomingIntent(intent)
+
+        setContent {
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            MediaVaultTheme(themeMode = themeMode) {
+                MediaVaultRoot(
+                    viewModel = viewModel,
+                    themeMode = themeMode,
+                    onRequestStoragePermission = { openAllFilesPermissionSettings() }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshStoragePermission()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!shared.isNullOrBlank()) {
+                viewModel.receiveSharedText(shared)
+            }
+        }
+    }
+
+    private fun openAllFilesPermissionSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            runCatching { startActivity(intent) }.onFailure {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        }
+    }
+}
+
+private fun VaultTab.icon(): ImageVector = when (this) {
+    VaultTab.HOME -> Icons.Rounded.Home
+    VaultTab.QUEUE -> Icons.Rounded.Download
+    VaultTab.VAULT -> Icons.Rounded.Folder
+    VaultTab.SETTINGS -> Icons.Rounded.Settings
+}
+
+@Composable
+private fun MediaVaultRoot(
+    viewModel: VaultViewModel,
+    themeMode: ThemeMode,
+    onRequestStoragePermission: () -> Unit
+) {
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
+    val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(feedback) {
+        val msg = feedback ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearFeedback()
+    }
+
+    val activeTasks = remember(tasks) {
+        tasks.filter {
+            it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.POST_PROCESSING ||
+                it.status == DownloadStatus.QUEUED
+        }
+    }
+    val currentTransfer = remember(activeTasks) {
+        activeTasks.firstOrNull {
+            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.POST_PROCESSING
+        } ?: activeTasks.firstOrNull()
+    }
+
+    val glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+    val baseBg = MaterialTheme.colorScheme.background
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(baseBg)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(glowColor, Color.Transparent),
+                    center = Offset(x = 950f, y = 120f),
+                    radius = 720f
+                )
+            )
+    ) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ActiveTransferBar(
+                            activeTask = currentTransfer,
+                            activeCount = activeTasks.size,
+                            onClick = { viewModel.selectTab(VaultTab.QUEUE) }
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            tonalElevation = 0.dp
+                        ) {
+                            for (tab in VaultTab.entries) {
+                                val selected = tab == selectedTab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(tab) },
+                                    icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                    label = { Text(tab.label) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                        for (tab in VaultTab.entries) {
+                            val selected = tab == selectedTab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 760.dp)
+                    ) {
+                        if (useRail) {
+                            ActiveTransferBar(
+                                activeTask = currentTransfer,
+                                activeCount = activeTasks.size,
+                                onClick = { viewModel.selectTab(VaultTab.QUEUE) }
+                            )
+                        }
+
+                        Box(modifier = Modifier.weight(1f)) {
+                            when (selectedTab) {
+                                VaultTab.HOME -> {
+                                    val foldersForMode = if (config.mode == MediaMode.AUDIO) {
+                                        libraryState.audioFolders
+                                    } else {
+                                        libraryState.videoFolders
+                                    }
+                                    HomeScreen(
+                                        urlInput = urlInput,
+                                        config = config,
+                                        engineState = engineState,
+                                        tasks = tasks,
+                                        foldersForMode = foldersForMode,
+                                        hasStoragePermission = hasStoragePermission,
+                                        onUrlChange = viewModel::updateUrlInput,
+                                        onUpdateConfig = viewModel::updateConfig,
+                                        onEnqueue = viewModel::enqueueFromInput,
+                                        onCreateFolder = viewModel::createFolder,
+                                        onRequestStoragePermission = onRequestStoragePermission,
+                                        onOpenSettings = { viewModel.selectTab(VaultTab.SETTINGS) }
+                                    )
+                                }
+
+                                VaultTab.QUEUE -> {
+                                    QueueScreen(
+                                        tasks = tasks,
+                                        onCancel = viewModel::cancelTask,
+                                        onRetry = viewModel::retryTask,
+                                        onClearFinished = viewModel::clearFinishedTasks
+                                    )
+                                }
+
+                                VaultTab.VAULT -> {
+                                    VaultScreen(
+                                        libraryState = libraryState,
+                                        onCreateFolder = viewModel::createFolder,
+                                        onMoveItem = viewModel::moveItem,
+                                        onDeleteItem = viewModel::deleteItem,
+                                        onRebuildPlaylists = viewModel::rebuildPlaylists
+                                    )
+                                }
+
+                                VaultTab.SETTINGS -> {
+                                    SettingsScreen(
+                                        config = config,
+                                        themeMode = themeMode,
+                                        engineState = engineState,
+                                        vaultRootPath = viewModel.vaultRootPath,
+                                        freeStorageGb = libraryState.freeStorageGb,
+                                        hasStoragePermission = hasStoragePermission,
+                                        onUpdateConfig = viewModel::updateConfig,
+                                        onThemeChange = viewModel::setThemeMode,
+                                        onUpdateYtDlp = viewModel::updateYtDlp,
+                                        onRepairSplitVideos = viewModel::repairSplitVideos,
+                                        onRequestStoragePermission = onRequestStoragePermission
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
