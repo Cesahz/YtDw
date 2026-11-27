@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 enum class VaultTab(val label: String) {
     HOME("Inicio"),
     QUEUE("Cola"),
-    VAULT("Boveda"),
+    VAULT("Bóveda"),
     SETTINGS("Ajustes")
 }
 
@@ -120,7 +120,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun enqueueFromInput() {
         val urls = UrlExtractor.extract(_urlInput.value)
         if (urls.isEmpty()) {
-            _feedbackMessage.value = "No se detectaron URLs http/https validas"
+            _feedbackMessage.value = "No se detectaron enlaces http/https válidos"
             return
         }
         val activeConfig = config.value
@@ -172,7 +172,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 refreshLibraryInternal()
                 _feedbackMessage.value = "Carpeta '${created.name}' lista en ${mode.name.lowercase()}"
             } else {
-                _feedbackMessage.value = "Nombre de carpeta invalido"
+                _feedbackMessage.value = "Nombre de carpeta inválido"
             }
         }
     }
@@ -215,7 +215,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val summary: RepairSummary = app.engineBridge.repairSplitVideos()
             refreshLibrary()
             _feedbackMessage.value =
-                "Reparacion: ${summary.mergedCount} unidos, ${summary.errorCount} errores"
+                "Reparación: ${summary.mergedCount} unidos, ${summary.errorCount} errores"
         }
     }
 

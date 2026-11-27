@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.map
 enum class ThemeMode(val label: String) {
     OLED_DARK("Negro OLED"),
     LIGHT("Claro"),
-    DYNAMIC("Dinamico")
+    DYNAMIC("Dinámico")
 }
 
 private val Context.configDataStore: DataStore<Preferences> by preferencesDataStore(

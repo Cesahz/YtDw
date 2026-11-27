@@ -1,5 +1,7 @@
 package com.mediavault.app.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -77,7 +79,7 @@ fun HomeScreen(
     onRequestStoragePermission: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val extractedUrls = remember(urlInput) { UrlExtractor.extract(urlInput) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -129,7 +131,7 @@ fun HomeScreen(
             StatusBanner(
                 color = StatusQueued,
                 title = "Permiso de almacenamiento requerido",
-                detail = "Habilita acceso a Download/media para guardar playlists sin copias intermedias.",
+                detail = "Habilita el acceso al almacenamiento para guardar tus descargas en Download/media.",
                 action = {
                     FilledTonalButton(onClick = onRequestStoragePermission) {
                         Text("Permitir")
@@ -148,12 +150,12 @@ fun HomeScreen(
             EnginePhase.INITIALIZING, EnginePhase.UNINITIALIZED -> Triple(
                 StatusQueued,
                 "Preparando motor...",
-                "Extrayendo runtime nativo arm64-v8a"
+                "Inicializando componentes de descarga"
             )
             EnginePhase.UPDATING -> Triple(
                 StatusDownloading,
                 "Actualizando yt-dlp...",
-                engineState.lastMessage ?: "Descargando ultima version"
+                engineState.lastMessage ?: "Descargando última versión"
             )
             EnginePhase.ERROR -> Triple(
                 StatusError,
@@ -202,7 +204,8 @@ fun HomeScreen(
                         }
                         IconButton(
                             onClick = {
-                                val clipText = clipboard.getText()?.text.orEmpty()
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                                 if (clipText.isNotBlank()) {
                                     val found = UrlExtractor.extract(clipText)
                                     onUrlChange(
@@ -225,8 +228,8 @@ fun HomeScreen(
             Text(
                 text = when (extractedUrls.size) {
                     0 -> "Pega enlaces o comparte directo desde la app de YouTube"
-                    1 -> "1 enlace valido detectado"
-                    else -> "${extractedUrls.size} enlaces validos detectados (lote)"
+                    1 -> "1 enlace válido detectado"
+                    else -> "${extractedUrls.size} enlaces válidos detectados (lote)"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (extractedUrls.isNotEmpty()) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant
@@ -250,10 +253,10 @@ fun HomeScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // Calidad / Formato segun modo
+            // Calidad / Formato según modo
             if (config.mode == MediaMode.AUDIO) {
                 Text(
-                    text = "Formato de audio (M4A/OPUS = rapido en playlists largas)",
+                    text = "Formato de audio",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -261,10 +264,7 @@ fun HomeScreen(
                 ChipRow(
                     items = AudioFormat.entries,
                     selected = config.audioFormat,
-                    labelOf = { fmt ->
-                        if (fmt.requiresTranscode) "${fmt.extension.uppercase()} (CPU)"
-                        else "${fmt.extension.uppercase()} (Rapido)"
-                    },
+                    labelOf = { fmt -> fmt.extension.uppercase() },
                     onSelect = { fmt -> onUpdateConfig { it.copy(audioFormat = fmt) } }
                 )
                 Spacer(Modifier.height(8.dp))
@@ -284,7 +284,7 @@ fun HomeScreen(
                 ChipRow(
                     items = VideoQuality.entries,
                     selected = config.videoQuality,
-                    labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Maxima" },
+                    labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Máxima" },
                     onSelect = { q -> onUpdateConfig { it.copy(videoQuality = q) } }
                 )
             }
@@ -325,7 +325,7 @@ fun HomeScreen(
             ChipRow(
                 items = folderOptions,
                 selected = config.customFolder,
-                labelOf = { it ?: "Automatico (Playlist / sueltos)" },
+                labelOf = { it ?: "Automático (Playlist / sueltos)" },
                 onSelect = { folder -> onUpdateConfig { it.copy(customFolder = folder) } }
             )
 

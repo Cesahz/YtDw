@@ -68,7 +68,7 @@ class AndroidEngineBridge(
                 YoutubeDL.getInstance().init(context)
                 FFmpeg.getInstance().init(context)
 
-                val ver = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull() ?: "desconocida"
+                val ver = resolveYtDlpVersion()
                 val qjsExists = findQuickJsBinary() != null
                 _state.value = EngineState(
                     phase = EnginePhase.READY,
@@ -103,7 +103,7 @@ class AndroidEngineBridge(
         val channel = if (nightly) YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
         val nativeAttempt = runCatching {
             YoutubeDL.getInstance().updateYoutubeDL(context, channel)
-            YoutubeDL.getInstance().version(context) ?: "actualizada"
+            resolveYtDlpVersion()
         }
 
         if (nativeAttempt.isSuccess) {
@@ -237,6 +237,26 @@ class AndroidEngineBridge(
                 ?.forEach { libraryRepo.scanFolder(it) }
         }
         summary
+    }
+
+    private fun resolveYtDlpVersion(): String {
+        val primary = runCatching { YoutubeDL.getInstance().version(context) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (primary != null) return primary
+
+        val secondary = runCatching { YoutubeDL.getInstance().versionName(context) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (secondary != null) return secondary
+
+        val fallback = runCatching {
+            val req = YoutubeDLRequest(emptyList()).apply { addOption("--version") }
+            YoutubeDL.getInstance().execute(req).out.trim().lineSequence().firstOrNull()?.trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        return fallback ?: "Integrada"
     }
 
     private fun findQuickJsBinary(): File? {

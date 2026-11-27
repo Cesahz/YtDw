@@ -12,10 +12,10 @@
     <application
         android:name=".MediaVaultApp"
         android:allowBackup="true"
-        android:extractNativeLibs="true"
         android:label="Media"
         android:requestLegacyExternalStorage="true"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MediaVault">
 
         <activity
             android:name=".MainActivity"

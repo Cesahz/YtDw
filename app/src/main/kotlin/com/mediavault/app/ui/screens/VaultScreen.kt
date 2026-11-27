@@ -18,13 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -122,15 +122,15 @@ fun VaultScreen(
             verticalAlignment = Alignment.Top
         ) {
             ScreenTitle(
-                title = "Boveda",
+                title = "Bóveda",
                 subtitle = "${libraryState.items.size} archivo(s) • %.1f GB libres".format(libraryState.freeStorageGb),
                 modifier = Modifier.weight(1f)
             )
             Row {
                 IconButton(onClick = onRebuildPlaylists) {
                     Icon(
-                        Icons.Rounded.PlaylistPlay,
-                        contentDescription = "Actualizar .m3u8",
+                        Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        contentDescription = "Actualizar listas .m3u8",
                         tint = StatusSuccess
                     )
                 }
@@ -153,7 +153,7 @@ fun VaultScreen(
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            placeholder = { Text("Buscar por titulo o carpeta...") },
+            placeholder = { Text("Buscar por título o carpeta...") },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
@@ -189,8 +189,8 @@ fun VaultScreen(
         if (filteredItems.isEmpty()) {
             EmptyState(
                 icon = Icons.Rounded.FolderOpen,
-                title = "Carpeta vacia",
-                text = "Tus audios y videos descargados apareceran aqui ordenados por carpeta."
+                title = "Carpeta vacía",
+                text = "Tus audios y videos descargados aparecerán aquí ordenados por carpeta."
             )
         } else {
             LazyColumn(
@@ -215,7 +215,7 @@ fun VaultScreen(
         AlertDialog(
             onDismissRequest = { itemToDelete = null },
             title = { Text("Eliminar archivo", fontWeight = FontWeight.Bold) },
-            text = { Text("Se borrara '${target.name}' del almacenamiento interno. Esta accion no se puede deshacer.") },
+            text = { Text("Se borrará '${target.name}' del almacenamiento interno. Esta acción no se puede deshacer.") },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteItem(target)
@@ -349,7 +349,7 @@ private fun VaultItemCard(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Abrir", tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = onMove) {
-                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Mover carpeta")
+                    Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = "Mover carpeta")
                 }
                 IconButton(onClick = onShare) {
                     Icon(Icons.Rounded.Share, contentDescription = "Compartir")

@@ -390,7 +390,7 @@ fun ActiveTransferBar(
                     if (activeCount > 1) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "+${activeCount - 1} tarea(s) mas en cola",
+                            text = "+${activeCount - 1} tarea(s) más en cola",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

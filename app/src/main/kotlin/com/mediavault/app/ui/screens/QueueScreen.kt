@@ -77,7 +77,7 @@ fun QueueScreen(
         ) {
             ScreenTitle(
                 title = "Cola de descargas",
-                subtitle = "Ejecucion protegida en primer plano con FFmpeg serializado",
+                subtitle = "Descargas activas en segundo plano",
                 modifier = Modifier.weight(1f)
             )
             if (hasFinished) {
@@ -130,7 +130,7 @@ private fun QueueTaskCard(
     val statusText = when (task.status) {
         DownloadStatus.QUEUED -> "En cola"
         DownloadStatus.DOWNLOADING -> "Descargando"
-        DownloadStatus.POST_PROCESSING -> task.stageLabel.ifBlank { "Procesando FFmpeg" }
+        DownloadStatus.POST_PROCESSING -> task.stageLabel.ifBlank { "Procesando archivo" }
         DownloadStatus.COMPLETED -> "Completado"
         DownloadStatus.FAILED -> "Error"
         DownloadStatus.CANCELLED -> "Cancelado"

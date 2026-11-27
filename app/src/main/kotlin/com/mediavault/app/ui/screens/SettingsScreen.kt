@@ -67,7 +67,7 @@ fun SettingsScreen(
             icon = Icons.Rounded.SystemUpdateAlt
         ) {
             Text(
-                text = "Version yt-dlp: ${engineState.ytdlpVersion}",
+                text = "Versión yt-dlp: ${engineState.ytdlpVersion}",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -113,21 +113,21 @@ fun SettingsScreen(
             }
         }
 
-        // Red y rendimiento movil
+        // Red y rendimiento móvil
         SectionCard(
             title = "Red y rendimiento",
             icon = Icons.Rounded.Speed
         ) {
             StepSlider(
-                title = "Descargas simultaneas",
+                title = "Descargas simultáneas",
                 value = config.workers,
                 valueRange = DownloadConfig.MIN_WORKERS..DownloadConfig.MAX_WORKERS,
-                valueLabel = { w -> if (w == 1) "1 (Frio / Oppo A58)" else "2 (Rapido / Poco X6 Pro)" },
+                valueLabel = { w -> if (w == 1) "1 (Estándar)" else "2 (Rápido)" },
                 onValueChangeFinished = { w -> onUpdateConfig { it.copy(workers = w) } }
             )
             Spacer(Modifier.height(6.dp))
             ToggleRow(
-                title = "Descargar subtitulos (es/en)",
+                title = "Descargar subtítulos (es/en)",
                 subtitle = "Guarda archivos .srt junto a los videos",
                 checked = config.downloadSubtitles,
                 onCheckedChange = { enabled -> onUpdateConfig { it.copy(downloadSubtitles = enabled) } }
@@ -140,13 +140,13 @@ fun SettingsScreen(
             )
         }
 
-        // Almacenamiento y reparacion
+        // Almacenamiento y reparación
         SectionCard(
             title = "Almacenamiento y mantenimiento",
             icon = Icons.Rounded.Storage
         ) {
             Text(
-                text = "Carpeta raiz: $vaultRootPath",
+                text = "Carpeta raíz: $vaultRootPath",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -175,7 +175,7 @@ fun SettingsScreen(
                     onClick = onRepairSplitVideos,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Reparar .fxxx")
+                    Text("Reparar archivos incompletos")
                 }
             }
         }
