@@ -1,0 +1,96 @@
+package com.mediavault.app.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.mediavault.core.model.AudioBitrate
+import com.mediavault.core.model.AudioFormat
+import com.mediavault.core.model.DownloadConfig
+import com.mediavault.core.model.MediaMode
+import com.mediavault.core.model.VideoQuality
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+enum class ThemeMode(val label: String) {
+    OLED_DARK("Negro OLED"),
+    LIGHT("Claro"),
+    DYNAMIC("Dinamico")
+}
+
+private val Context.configDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "media_vault_config"
+)
+
+class ConfigRepository(private val context: Context) {
+
+    private object Keys {
+        val MODE = stringPreferencesKey("mode")
+        val VIDEO_QUALITY = stringPreferencesKey("video_quality")
+        val AUDIO_FORMAT = stringPreferencesKey("audio_format")
+        val AUDIO_BITRATE = stringPreferencesKey("audio_bitrate")
+        val SUBTITLES = booleanPreferencesKey("subtitles")
+        val WORKERS = intPreferencesKey("workers")
+        val CUSTOM_FOLDER = stringPreferencesKey("custom_folder")
+        val GENERATE_M3U8 = booleanPreferencesKey("generate_m3u8")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+    }
+
+    val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
+        val mode = prefs[Keys.MODE]?.let { runCatching { MediaMode.valueOf(it) }.getOrNull() }
+            ?: MediaMode.AUDIO
+        val videoQuality = prefs[Keys.VIDEO_QUALITY]?.let { runCatching { VideoQuality.valueOf(it) }.getOrNull() }
+            ?: VideoQuality.P720
+        val audioFormat = prefs[Keys.AUDIO_FORMAT]?.let { runCatching { AudioFormat.valueOf(it) }.getOrNull() }
+            ?: AudioFormat.M4A
+        val audioBitrate = prefs[Keys.AUDIO_BITRATE]?.let { runCatching { AudioBitrate.valueOf(it) }.getOrNull() }
+            ?: AudioBitrate.K192
+        val subtitles = prefs[Keys.SUBTITLES] ?: false
+        val workers = (prefs[Keys.WORKERS] ?: 1).coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
+        val customFolder = prefs[Keys.CUSTOM_FOLDER]?.takeIf { it.isNotBlank() }
+        val generateM3u8 = prefs[Keys.GENERATE_M3U8] ?: true
+
+        DownloadConfig(
+            mode = mode,
+            videoQuality = videoQuality,
+            audioFormat = audioFormat,
+            audioBitrate = audioBitrate,
+            downloadSubtitles = subtitles,
+            workers = workers,
+            customFolder = customFolder,
+            generateM3u8ForAudio = generateM3u8
+        )
+    }
+
+    val themeModeFlow: Flow<ThemeMode> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+            ?: ThemeMode.OLED_DARK
+    }
+
+    suspend fun save(config: DownloadConfig) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.MODE] = config.mode.name
+            prefs[Keys.VIDEO_QUALITY] = config.videoQuality.name
+            prefs[Keys.AUDIO_FORMAT] = config.audioFormat.name
+            prefs[Keys.AUDIO_BITRATE] = config.audioBitrate.name
+            prefs[Keys.SUBTITLES] = config.downloadSubtitles
+            prefs[Keys.WORKERS] = config.workers
+            if (config.customFolder.isNullOrBlank()) {
+                prefs.remove(Keys.CUSTOM_FOLDER)
+            } else {
+                prefs[Keys.CUSTOM_FOLDER] = config.customFolder!!
+            }
+            prefs[Keys.GENERATE_M3U8] = config.generateM3u8ForAudio
+        }
+    }
+
+    suspend fun saveThemeMode(themeMode: ThemeMode) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.name
+        }
+    }
+}
