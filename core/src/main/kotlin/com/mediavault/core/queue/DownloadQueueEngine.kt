@@ -42,7 +42,8 @@ data class DownloadTask(
     val errorMessage: String? = null,
     val fullErrorLog: String? = null,
     val attemptCount: Int = 1,
-    val errorHistory: List<String> = emptyList()
+    val errorHistory: List<String> = emptyList(),
+    val bypassArchive: Boolean = false
 )
 
 /**
@@ -78,12 +79,17 @@ class DownloadQueueEngine(
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
-    fun enqueue(urls: List<String>, config: DownloadConfig): List<DownloadTask> {
+    fun enqueue(
+        urls: List<String>,
+        config: DownloadConfig,
+        bypassArchive: Boolean = false
+    ): List<DownloadTask> {
         val created = urls.map { url ->
             DownloadTask(
                 url = url,
                 config = config,
-                thumbnailUrl = UrlExtractor.youTubeThumbnailUrl(url)
+                thumbnailUrl = UrlExtractor.youTubeThumbnailUrl(url),
+                bypassArchive = bypassArchive
             )
         }
         if (created.isEmpty()) return emptyList()

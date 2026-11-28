@@ -56,6 +56,16 @@ object UrlExtractor {
         return "https://i.ytimg.com/vi/$id/hqdefault.jpg"
     }
 
+    fun isPlaylistUrl(url: String): Boolean {
+        return try {
+            val uri = URI(url.trim())
+            val listId = extractQueryParam(uri.rawQuery, "list")
+            !listId.isNullOrBlank() || uri.path.orEmpty().contains("/playlist", ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun extractQueryParam(rawQuery: String?, key: String): String? {
         if (rawQuery.isNullOrBlank()) return null
         for (pair in rawQuery.split('&')) {

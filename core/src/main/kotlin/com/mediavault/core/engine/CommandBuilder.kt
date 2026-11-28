@@ -26,7 +26,8 @@ object CommandBuilder {
         url: String,
         config: DownloadConfig,
         paths: VaultPathPolicy,
-        enginePaths: EnginePaths = EnginePaths()
+        enginePaths: EnginePaths = EnginePaths(),
+        bypassArchive: Boolean = false
     ): List<String> {
         require(url.isNotBlank()) { "url no puede estar vacia" }
 
@@ -67,17 +68,20 @@ object CommandBuilder {
         args += listOf(
             "-o", paths.buildOutputTemplate(config.mode, config.customFolder),
             "-P", "temp:${paths.tempDir()}",
-            "--download-archive", paths.archiveFile(config.mode),
             "--concurrent-fragments", "3",
             "--sleep-requests", "1",
             "--retries", "5",
             "--fragment-retries", "5",
             "--ignore-errors",
-            "--no-overwrites",
             "--continue",
             "--newline",
             "--progress-template", PROGRESS_TEMPLATE
         )
+        if (!bypassArchive) {
+            args += listOf("--download-archive", paths.archiveFile(config.mode), "--no-overwrites")
+        } else {
+            args += "--force-overwrites"
+        }
 
         if (!enginePaths.ffmpegDir.isNullOrBlank()) {
             args += listOf("--ffmpeg-location", enginePaths.ffmpegDir)
