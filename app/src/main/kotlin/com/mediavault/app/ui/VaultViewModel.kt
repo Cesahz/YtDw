@@ -49,6 +49,7 @@ data class VaultLibraryUiState(
     val videoFolders: List<VaultFolderInfo> = emptyList(),
     val items: List<VaultMediaItem> = emptyList(),
     val freeStorageGb: Double = 0.0,
+    val cacheSizeBytes: Long = 0L,
     val isLoading: Boolean = false
 )
 
@@ -67,6 +68,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val includePrereleases: StateFlow<Boolean> = app.configRepo.includePrereleasesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val reactiveBackground: StateFlow<Boolean> = app.configRepo.reactiveBackgroundFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val engineState: StateFlow<EngineState> = app.engineBridge.state
 
@@ -176,6 +180,25 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setReactiveBackground(enabled: Boolean) {
+        viewModelScope.launch {
+            app.configRepo.saveReactiveBackground(enabled)
+        }
+    }
+
+    fun clearCacheAndTemp() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val summary = app.clearCacheAndTemp()
+            refreshLibraryInternal()
+            val mb = summary.freedBytes / (1024.0 * 1024.0)
+            _feedbackMessage.value = if (summary.freedBytes > 0L) {
+                "Caché liberada: %.1f MB".format(mb)
+            } else {
+                "Sin residuos temporales que limpiar"
+            }
+        }
+    }
+
     fun checkAppUpdate(silent: Boolean = false) {
         viewModelScope.launch {
             val repo = app.configRepo.githubRepoFlow.first()
@@ -251,11 +274,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val videoFolders = app.libraryRepo.listFolders(MediaMode.VIDEO)
         val items = app.libraryRepo.listAllItems(null)
         val freeGb = app.libraryRepo.freeStorageGb()
+        val cacheBytes = app.calculateCacheAndTempBytes()
         _libraryState.value = VaultLibraryUiState(
             audioFolders = audioFolders,
             videoFolders = videoFolders,
             items = items,
             freeStorageGb = freeGb,
+            cacheSizeBytes = cacheBytes,
             isLoading = false
         )
     }

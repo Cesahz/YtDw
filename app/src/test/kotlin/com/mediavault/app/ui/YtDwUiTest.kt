@@ -317,4 +317,43 @@ class YtDwUiTest {
         composeRule.onNodeWithContentDescription("Reintentar").performClick()
         assertEquals("t-err", retriedId)
     }
+
+    @Test
+    fun storageSubScreenExposesCacheCleanupControl() {
+        var cleared = false
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                SettingsScreen(
+                    section = SettingsSection.STORAGE,
+                    config = DownloadConfig(),
+                    themeMode = ThemeMode.OLED_DARK,
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23", ffmpegReady = true),
+                    appUpdateState = AppUpdateState(currentVersion = "0.1.2"),
+                    githubRepo = "Cesahz/YtDw",
+                    includePrereleases = false,
+                    vaultRootPath = "/storage/emulated/0/Download/media",
+                    freeStorageGb = 128.0,
+                    cacheSizeBytes = 12_582_912L,
+                    hasStoragePermission = true,
+                    onSelectSection = {},
+                    onUpdateConfig = {},
+                    onThemeChange = {},
+                    onCheckAppUpdate = {},
+                    onDownloadAndInstallAppUpdate = {},
+                    onInstallDownloadedApk = {},
+                    onSaveGithubRepo = {},
+                    onTogglePrereleases = {},
+                    onUpdateYtDlp = {},
+                    onRepairSplitVideos = {},
+                    onClearCache = { cleared = true },
+                    onRequestStoragePermission = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Caché y residuos").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Limpiar caché y temporales").performScrollTo().performClick()
+        assertTrue(cleared)
+    }
 }

@@ -186,7 +186,9 @@ fun VaultScreen(
             }
         )
 
-        if (availableFolders.isNotEmpty()) {
+        val showFolderRow = availableFolders.size > 1 ||
+            (availableFolders.size == 1 && !availableFolders.first().equals("General", ignoreCase = true))
+        if (showFolderRow) {
             Spacer(Modifier.height(6.dp))
             ChipRow(
                 items = listOf<String?>(null) + availableFolders,

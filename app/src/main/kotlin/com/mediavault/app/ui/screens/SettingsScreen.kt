@@ -1,6 +1,14 @@
 package com.mediavault.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +23,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
@@ -45,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mediavault.app.BuildConfig
 import com.mediavault.app.data.ThemeMode
@@ -68,16 +79,19 @@ fun SettingsScreen(
     section: SettingsSection,
     config: DownloadConfig,
     themeMode: ThemeMode,
+    reactiveBackground: Boolean = true,
     engineState: EngineState,
     appUpdateState: AppUpdateState,
     githubRepo: String,
     includePrereleases: Boolean,
     vaultRootPath: String,
     freeStorageGb: Double,
+    cacheSizeBytes: Long = 0L,
     hasStoragePermission: Boolean,
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onToggleReactiveBackground: (Boolean) -> Unit = {},
     onCheckAppUpdate: () -> Unit,
     onDownloadAndInstallAppUpdate: () -> Unit,
     onInstallDownloadedApk: () -> Unit,
@@ -85,73 +99,96 @@ fun SettingsScreen(
     onTogglePrereleases: (Boolean) -> Unit,
     onUpdateYtDlp: (nightly: Boolean) -> Unit,
     onRepairSplitVideos: () -> Unit,
+    onClearCache: () -> Unit = {},
     onRequestStoragePermission: () -> Unit
 ) {
     if (section != SettingsSection.HUB) {
         BackHandler { onSelectSection(SettingsSection.HUB) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        when (section) {
-            SettingsSection.HUB -> SettingsHub(
-                config = config,
-                themeMode = themeMode,
-                engineState = engineState,
-                appUpdateState = appUpdateState,
-                freeStorageGb = freeStorageGb,
-                hasStoragePermission = hasStoragePermission,
-                onSelectSection = onSelectSection
-            )
+    AnimatedContent(
+        targetState = section,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            val enteringSub = targetState != SettingsSection.HUB
+            val slideSpec = tween<IntOffset>(durationMillis = 230, easing = FastOutSlowInEasing)
+            val fadeSpec = tween<Float>(durationMillis = 190)
+            if (enteringSub) {
+                (slideInHorizontally(slideSpec) { it / 5 } + fadeIn(fadeSpec)) togetherWith
+                    (slideOutHorizontally(slideSpec) { -it / 8 } + fadeOut(fadeSpec))
+            } else {
+                (slideInHorizontally(slideSpec) { -it / 8 } + fadeIn(fadeSpec)) togetherWith
+                    (slideOutHorizontally(slideSpec) { it / 5 } + fadeOut(fadeSpec))
+            }
+        },
+        label = "settingsSectionTransition"
+    ) { activeSection ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (activeSection) {
+                SettingsSection.HUB -> SettingsHub(
+                    config = config,
+                    themeMode = themeMode,
+                    engineState = engineState,
+                    appUpdateState = appUpdateState,
+                    freeStorageGb = freeStorageGb,
+                    hasStoragePermission = hasStoragePermission,
+                    onSelectSection = onSelectSection
+                )
 
-            SettingsSection.DOWNLOADS -> DownloadsSubScreen(
-                config = config,
-                onBack = { onSelectSection(SettingsSection.HUB) },
-                onUpdateConfig = onUpdateConfig
-            )
+                SettingsSection.DOWNLOADS -> DownloadsSubScreen(
+                    config = config,
+                    onBack = { onSelectSection(SettingsSection.HUB) },
+                    onUpdateConfig = onUpdateConfig
+                )
 
-            SettingsSection.STORAGE -> StorageSubScreen(
-                vaultRootPath = vaultRootPath,
-                freeStorageGb = freeStorageGb,
-                hasStoragePermission = hasStoragePermission,
-                onBack = { onSelectSection(SettingsSection.HUB) },
-                onRepairSplitVideos = onRepairSplitVideos,
-                onRequestStoragePermission = onRequestStoragePermission
-            )
+                SettingsSection.STORAGE -> StorageSubScreen(
+                    vaultRootPath = vaultRootPath,
+                    freeStorageGb = freeStorageGb,
+                    cacheSizeBytes = cacheSizeBytes,
+                    hasStoragePermission = hasStoragePermission,
+                    onBack = { onSelectSection(SettingsSection.HUB) },
+                    onRepairSplitVideos = onRepairSplitVideos,
+                    onClearCache = onClearCache,
+                    onRequestStoragePermission = onRequestStoragePermission
+                )
 
-            SettingsSection.UPDATES -> UpdatesSubScreen(
-                engineState = engineState,
-                appUpdateState = appUpdateState,
-                githubRepo = githubRepo,
-                includePrereleases = includePrereleases,
-                onBack = { onSelectSection(SettingsSection.HUB) },
-                onCheckAppUpdate = onCheckAppUpdate,
-                onDownloadAndInstallAppUpdate = onDownloadAndInstallAppUpdate,
-                onInstallDownloadedApk = onInstallDownloadedApk,
-                onSaveGithubRepo = onSaveGithubRepo,
-                onTogglePrereleases = onTogglePrereleases,
-                onUpdateYtDlp = onUpdateYtDlp
-            )
+                SettingsSection.UPDATES -> UpdatesSubScreen(
+                    engineState = engineState,
+                    appUpdateState = appUpdateState,
+                    githubRepo = githubRepo,
+                    includePrereleases = includePrereleases,
+                    onBack = { onSelectSection(SettingsSection.HUB) },
+                    onCheckAppUpdate = onCheckAppUpdate,
+                    onDownloadAndInstallAppUpdate = onDownloadAndInstallAppUpdate,
+                    onInstallDownloadedApk = onInstallDownloadedApk,
+                    onSaveGithubRepo = onSaveGithubRepo,
+                    onTogglePrereleases = onTogglePrereleases,
+                    onUpdateYtDlp = onUpdateYtDlp
+                )
 
-            SettingsSection.APPEARANCE -> AppearanceSubScreen(
-                themeMode = themeMode,
-                onBack = { onSelectSection(SettingsSection.HUB) },
-                onThemeChange = onThemeChange
-            )
+                SettingsSection.APPEARANCE -> AppearanceSubScreen(
+                    themeMode = themeMode,
+                    reactiveBackground = reactiveBackground,
+                    onBack = { onSelectSection(SettingsSection.HUB) },
+                    onThemeChange = onThemeChange,
+                    onToggleReactiveBackground = onToggleReactiveBackground
+                )
 
-            SettingsSection.ABOUT -> AboutSubScreen(
-                githubRepo = githubRepo,
-                engineVersion = engineState.ytdlpVersion,
-                onBack = { onSelectSection(SettingsSection.HUB) }
-            )
+                SettingsSection.ABOUT -> AboutSubScreen(
+                    githubRepo = githubRepo,
+                    engineVersion = engineState.ytdlpVersion,
+                    onBack = { onSelectSection(SettingsSection.HUB) }
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
         }
-
-        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -263,9 +300,11 @@ private fun DownloadsSubScreen(
 private fun StorageSubScreen(
     vaultRootPath: String,
     freeStorageGb: Double,
+    cacheSizeBytes: Long,
     hasStoragePermission: Boolean,
     onBack: () -> Unit,
     onRepairSplitVideos: () -> Unit,
+    onClearCache: () -> Unit,
     onRequestStoragePermission: () -> Unit
 ) {
     SubScreenHeader(title = "Almacenamiento", onBack = onBack)
@@ -307,6 +346,30 @@ private fun StorageSubScreen(
     }
 
     SectionCard(
+        title = "Caché y residuos",
+        icon = Icons.Rounded.CleaningServices
+    ) {
+        Text(
+            text = "Espacio en temporales y actualizaciones: ${formatBytes(cacheSizeBytes)}",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Elimina archivos temporales (.tmp), instaladores antiguos y caché de portadas en memoria.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(
+            onClick = onClearCache,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Limpiar caché y temporales")
+        }
+    }
+
+    SectionCard(
         title = "Mantenimiento",
         icon = Icons.Rounded.Storage
     ) {
@@ -344,7 +407,6 @@ private fun UpdatesSubScreen(
 
     SubScreenHeader(title = "Actualizaciones", onBack = onBack)
 
-    // Tarjeta 1: Auto-actualización de la app YtDw desde GitHub Releases
     SectionCard(
         title = "Aplicación YtDw",
         icon = Icons.Rounded.SystemUpdateAlt,
@@ -457,7 +519,6 @@ private fun UpdatesSubScreen(
         )
     }
 
-    // Tarjeta 2: Motor yt-dlp
     SectionCard(
         title = "Motor de descargas",
         icon = Icons.Rounded.Download,
@@ -545,10 +606,24 @@ private fun UpdatesSubScreen(
 @Composable
 private fun AppearanceSubScreen(
     themeMode: ThemeMode,
+    reactiveBackground: Boolean,
     onBack: () -> Unit,
-    onThemeChange: (ThemeMode) -> Unit
+    onThemeChange: (ThemeMode) -> Unit,
+    onToggleReactiveBackground: (Boolean) -> Unit
 ) {
     SubScreenHeader(title = "Apariencia", onBack = onBack)
+
+    SectionCard(
+        title = "Efectos OLED",
+        icon = Icons.Rounded.AutoAwesome
+    ) {
+        ToggleRow(
+            title = "Fondo reactivo al tacto",
+            subtitle = "Auras carmesí en movimiento que reaccionan a tus toques",
+            checked = reactiveBackground,
+            onCheckedChange = onToggleReactiveBackground
+        )
+    }
 
     val descriptions = mapOf(
         ThemeMode.OLED_DARK to "Negro puro de alto contraste ideal para pantallas OLED",

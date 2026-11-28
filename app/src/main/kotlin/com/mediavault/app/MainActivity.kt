@@ -13,7 +13,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -45,10 +52,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediavault.app.data.ThemeMode
@@ -56,6 +62,7 @@ import com.mediavault.app.ui.SettingsSection
 import com.mediavault.app.ui.VaultTab
 import com.mediavault.app.ui.VaultViewModel
 import com.mediavault.app.ui.components.ActiveTransferBar
+import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.screens.HomeScreen
 import com.mediavault.app.ui.screens.QueueScreen
 import com.mediavault.app.ui.screens.SettingsScreen
@@ -181,6 +188,7 @@ private fun YtDwRoot(
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
     val includePrereleases by viewModel.includePrereleases.collectAsStateWithLifecycle()
+    val reactiveBackground by viewModel.reactiveBackground.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
@@ -206,171 +214,179 @@ private fun YtDwRoot(
         } ?: activeTasks.firstOrNull()
     }
 
-    val glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-    val baseBg = MaterialTheme.colorScheme.background
+    ReactiveOledBackground(enabled = reactiveBackground) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(baseBg)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(glowColor, Color.Transparent),
-                    center = Offset(x = 950f, y = 120f),
-                    radius = 720f
-                )
-            )
-    ) {
-        val useRail = maxWidth >= 600.dp
-
-        Scaffold(
-            containerColor = Color.Transparent,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useRail) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        ActiveTransferBar(
-                            activeTask = currentTransfer,
-                            activeCount = activeTasks.size,
-                            onClick = { viewModel.selectTab(VaultTab.QUEUE) }
-                        )
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            tonalElevation = 0.dp
-                        ) {
-                            for (tab in VaultTab.entries) {
-                                val selected = tab == selectedTab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(tab) },
-                                    icon = { Icon(tab.icon(), contentDescription = tab.label) },
-                                    label = { Text(tab.label) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (useRail) {
-                    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                        for (tab in VaultTab.entries) {
-                            val selected = tab == selectedTab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(tab.icon(), contentDescription = tab.label) },
-                                label = { Text(tab.label) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                                )
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 760.dp)
-                    ) {
-                        if (useRail) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!useRail) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             ActiveTransferBar(
                                 activeTask = currentTransfer,
                                 activeCount = activeTasks.size,
                                 onClick = { viewModel.selectTab(VaultTab.QUEUE) }
                             )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+                                tonalElevation = 0.dp
+                            ) {
+                                for (tab in VaultTab.entries) {
+                                    val selected = tab == selectedTab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectTab(tab) },
+                                        icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                        label = { Text(tab.label) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    )
+                                }
+                            }
                         }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useRail) {
+                        NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)) {
+                            for (tab in VaultTab.entries) {
+                                val selected = tab == selectedTab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(tab) },
+                                    icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                    label = { Text(tab.label) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                    )
+                                )
+                            }
+                        }
+                    }
 
-                        Box(modifier = Modifier.weight(1f)) {
-                            when (selectedTab) {
-                                VaultTab.HOME -> {
-                                    val foldersForMode = if (config.mode == MediaMode.AUDIO) {
-                                        libraryState.audioFolders
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 760.dp)
+                        ) {
+                            if (useRail) {
+                                ActiveTransferBar(
+                                    activeTask = currentTransfer,
+                                    activeCount = activeTasks.size,
+                                    onClick = { viewModel.selectTab(VaultTab.QUEUE) }
+                                )
+                            }
+
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                modifier = Modifier.weight(1f),
+                                transitionSpec = {
+                                    val forward = targetState.ordinal >= initialState.ordinal
+                                    val spec = tween<IntOffset>(durationMillis = 220, easing = FastOutSlowInEasing)
+                                    val fadeSpec = tween<Float>(durationMillis = 200)
+                                    if (forward) {
+                                        (slideInHorizontally(spec) { it / 14 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutHorizontally(spec) { -it / 14 } + fadeOut(fadeSpec))
                                     } else {
-                                        libraryState.videoFolders
+                                        (slideInHorizontally(spec) { -it / 14 } + fadeIn(fadeSpec)) togetherWith
+                                            (slideOutHorizontally(spec) { it / 14 } + fadeOut(fadeSpec))
                                     }
-                                    HomeScreen(
-                                        urlInput = urlInput,
-                                        config = config,
-                                        engineState = engineState,
-                                        appUpdateState = appUpdateState,
-                                        tasks = tasks,
-                                        vaultItemCount = libraryState.items.size,
-                                        foldersForMode = foldersForMode,
-                                        hasStoragePermission = hasStoragePermission,
-                                        onUrlChange = viewModel::updateUrlInput,
-                                        onUpdateConfig = viewModel::updateConfig,
-                                        onEnqueue = viewModel::enqueueFromInput,
-                                        onCreateFolder = viewModel::createFolder,
-                                        onRequestStoragePermission = onRequestStoragePermission,
-                                        onOpenUpdates = { viewModel.openSettingsSection(SettingsSection.UPDATES) },
-                                        onOpenQueue = { viewModel.selectTab(VaultTab.QUEUE) },
-                                        onOpenVault = { viewModel.selectTab(VaultTab.VAULT) }
-                                    )
-                                }
+                                },
+                                label = "tabTransition"
+                            ) { tab ->
+                                when (tab) {
+                                    VaultTab.HOME -> {
+                                        val foldersForMode = if (config.mode == MediaMode.AUDIO) {
+                                            libraryState.audioFolders
+                                        } else {
+                                            libraryState.videoFolders
+                                        }
+                                        HomeScreen(
+                                            urlInput = urlInput,
+                                            config = config,
+                                            engineState = engineState,
+                                            appUpdateState = appUpdateState,
+                                            tasks = tasks,
+                                            vaultItemCount = libraryState.items.size,
+                                            foldersForMode = foldersForMode,
+                                            hasStoragePermission = hasStoragePermission,
+                                            onUrlChange = viewModel::updateUrlInput,
+                                            onUpdateConfig = viewModel::updateConfig,
+                                            onEnqueue = viewModel::enqueueFromInput,
+                                            onCreateFolder = viewModel::createFolder,
+                                            onRequestStoragePermission = onRequestStoragePermission,
+                                            onOpenUpdates = { viewModel.openSettingsSection(SettingsSection.UPDATES) },
+                                            onOpenQueue = { viewModel.selectTab(VaultTab.QUEUE) },
+                                            onOpenVault = { viewModel.selectTab(VaultTab.VAULT) }
+                                        )
+                                    }
 
-                                VaultTab.QUEUE -> {
-                                    QueueScreen(
-                                        tasks = tasks,
-                                        onCancel = viewModel::cancelTask,
-                                        onRetry = viewModel::retryTask,
-                                        onClearFinished = viewModel::clearFinishedTasks
-                                    )
-                                }
+                                    VaultTab.QUEUE -> {
+                                        QueueScreen(
+                                            tasks = tasks,
+                                            onCancel = viewModel::cancelTask,
+                                            onRetry = viewModel::retryTask,
+                                            onClearFinished = viewModel::clearFinishedTasks
+                                        )
+                                    }
 
-                                VaultTab.VAULT -> {
-                                    VaultScreen(
-                                        libraryState = libraryState,
-                                        onCreateFolder = viewModel::createFolder,
-                                        onMoveItem = viewModel::moveItem,
-                                        onDeleteItem = viewModel::deleteItem,
-                                        onRebuildPlaylists = viewModel::rebuildPlaylists
-                                    )
-                                }
+                                    VaultTab.VAULT -> {
+                                        VaultScreen(
+                                            libraryState = libraryState,
+                                            onCreateFolder = viewModel::createFolder,
+                                            onMoveItem = viewModel::moveItem,
+                                            onDeleteItem = viewModel::deleteItem,
+                                            onRebuildPlaylists = viewModel::rebuildPlaylists
+                                        )
+                                    }
 
-                                VaultTab.SETTINGS -> {
-                                    SettingsScreen(
-                                        section = settingsSection,
-                                        config = config,
-                                        themeMode = themeMode,
-                                        engineState = engineState,
-                                        appUpdateState = appUpdateState,
-                                        githubRepo = githubRepo,
-                                        includePrereleases = includePrereleases,
-                                        vaultRootPath = viewModel.vaultRootPath,
-                                        freeStorageGb = libraryState.freeStorageGb,
-                                        hasStoragePermission = hasStoragePermission,
-                                        onSelectSection = viewModel::setSettingsSection,
-                                        onUpdateConfig = viewModel::updateConfig,
-                                        onThemeChange = viewModel::setThemeMode,
-                                        onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
-                                        onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
-                                        onInstallDownloadedApk = viewModel::triggerInstallDownloadedApk,
-                                        onSaveGithubRepo = viewModel::saveGithubRepo,
-                                        onTogglePrereleases = viewModel::setIncludePrereleases,
-                                        onUpdateYtDlp = viewModel::updateYtDlp,
-                                        onRepairSplitVideos = viewModel::repairSplitVideos,
-                                        onRequestStoragePermission = onRequestStoragePermission
-                                    )
+                                    VaultTab.SETTINGS -> {
+                                        SettingsScreen(
+                                            section = settingsSection,
+                                            config = config,
+                                            themeMode = themeMode,
+                                            reactiveBackground = reactiveBackground,
+                                            engineState = engineState,
+                                            appUpdateState = appUpdateState,
+                                            githubRepo = githubRepo,
+                                            includePrereleases = includePrereleases,
+                                            vaultRootPath = viewModel.vaultRootPath,
+                                            freeStorageGb = libraryState.freeStorageGb,
+                                            cacheSizeBytes = libraryState.cacheSizeBytes,
+                                            hasStoragePermission = hasStoragePermission,
+                                            onSelectSection = viewModel::setSettingsSection,
+                                            onUpdateConfig = viewModel::updateConfig,
+                                            onThemeChange = viewModel::setThemeMode,
+                                            onToggleReactiveBackground = viewModel::setReactiveBackground,
+                                            onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
+                                            onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
+                                            onInstallDownloadedApk = viewModel::triggerInstallDownloadedApk,
+                                            onSaveGithubRepo = viewModel::saveGithubRepo,
+                                            onTogglePrereleases = viewModel::setIncludePrereleases,
+                                            onUpdateYtDlp = viewModel::updateYtDlp,
+                                            onRepairSplitVideos = viewModel::repairSplitVideos,
+                                            onClearCache = viewModel::clearCacheAndTemp,
+                                            onRequestStoragePermission = onRequestStoragePermission
+                                        )
+                                    }
                                 }
                             }
                         }

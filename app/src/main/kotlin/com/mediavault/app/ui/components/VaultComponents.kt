@@ -28,6 +28,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -170,15 +177,27 @@ fun SettingsCategoryRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "categoryScale"
+    )
+
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .graphicsLayer(scaleX = scale, scaleY = scale)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        border = BorderStroke(
+            1.dp,
+            if (pressed) accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
     ) {
         Row(
             modifier = Modifier
@@ -354,12 +373,25 @@ fun StatPill(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val clickMod = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "statPillScale"
+    )
+    val clickMod = if (onClick != null) {
+        modifier
+            .graphicsLayer(scaleX = scale, scaleY = scale)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    } else {
+        modifier
+    }
     Surface(
         modifier = clickMod,
         shape = MaterialTheme.shapes.medium,
         color = color.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.30f))
+        border = BorderStroke(1.dp, color.copy(alpha = if (pressed) 0.65f else 0.30f))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -391,20 +423,46 @@ fun PrimaryActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "ctaGlow")
-    val glowAlpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowAlpha"
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "ctaPressScale"
     )
+
+    val glowAlpha: Float
+    val shimmerShift: Float
+    if (enabled) {
+        val transition = rememberInfiniteTransition(label = "ctaGlow")
+        val glow by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.72f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "glowAlpha"
+        )
+        val shimmer by transition.animateFloat(
+            initialValue = -0.5f,
+            targetValue = 1.6f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "shimmerShift"
+        )
+        glowAlpha = glow
+        shimmerShift = shimmer
+    } else {
+        glowAlpha = 0f
+        shimmerShift = -1f
+    }
 
     val shape = RoundedCornerShape(20.dp)
     val bgBrush = if (enabled) {
-        Brush.horizontalGradient(listOf(CrimsonGradientStart, CrimsonPrimary))
+        Brush.horizontalGradient(listOf(CrimsonGradientStart, CrimsonPrimary, Color(0xFFFF5C6C)))
     } else {
         Brush.horizontalGradient(
             listOf(
@@ -424,10 +482,28 @@ fun PrimaryActionButton(
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp)
+            .graphicsLayer(scaleX = pressScale, scaleY = pressScale)
             .clip(shape)
             .background(bgBrush)
-            .border(width = 1.dp, color = borderColor, shape = shape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .then(
+                if (enabled) {
+                    Modifier.background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.16f),
+                                Color.Transparent
+                            ),
+                            start = Offset(shimmerShift * 700f - 180f, 0f),
+                            end = Offset(shimmerShift * 700f + 180f, 180f)
+                        )
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .border(width = 1.2.dp, color = borderColor, shape = shape)
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -782,10 +858,11 @@ fun formatBytes(bytes: Long): String {
     return "%.2f GB".format(mb / 1024.0)
 }
 
-private object ThumbnailMemoryCache {
-    private val cache = LruCache<String, ImageBitmap>(40)
+internal object ThumbnailMemoryCache {
+    private val cache = LruCache<String, ImageBitmap>(20)
     fun get(url: String): ImageBitmap? = cache.get(url)
     fun put(url: String, bmp: ImageBitmap) { cache.put(url, bmp) }
+    fun clear() { cache.evictAll() }
 }
 
 @Composable
@@ -809,8 +886,9 @@ fun RemoteThumbnail(
                     readTimeout = 5_000
                 }
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                 conn.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
                 }
             }.getOrNull()
         }
