@@ -1,5 +1,7 @@
 <div align="center">
 
+![YtDw](docs/assets/banner.jpg)
+
 # YtDw
 
 **Aplicación Android para buscar, reproducir, descargar y organizar audio y video directamente en el dispositivo.**
@@ -9,7 +11,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F4F4F7?style=for-the-badge)](LICENSE)
 
-[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión](docs/releases/v0.2.0.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión](docs/releases/v0.2.1.md) · [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -17,20 +19,20 @@
 
 ## ¿Qué hace YtDw?
 
-**YtDw** permite buscar contenido de YouTube sin salir de la aplicación, reproducir audio y video tanto en línea como sin conexión, descargar pistas o listas de reproducción completas con protección contra duplicados, organizar la biblioteca local por carpetas y recibir actualizaciones firmadas directamente desde GitHub Releases.
+**YtDw** permite buscar contenido de YouTube con sugerencias en vivo, reproducir audio y video en HD tanto en línea como sin conexión, descargar pistas o listas de reproducción completas con protección contra duplicados, organizar la biblioteca local con portadas reales y recibir actualizaciones firmadas directamente desde GitHub Releases.
 
 ---
 
 ## Funciones principales
 
-- **Buscador nativo de YouTube**: busca canciones, artistas o videos directamente desde **Inicio**, con historial local borrable, vista previa instantánea y descarga en un toque.
-- **Reproductor integrado de audio y video**: basado en Media3 / ExoPlayer con reproducción en segundo plano, controles en pantalla de bloqueo, modo aleatorio (Shuffle), repetición, mini reproductor y video en pantalla completa horizontal.
-- **Descarga de audio y video**: extrae audio (`M4A`, `OPUS`, `MP3` con calidad configurable) o descarga video en `MP4` desde `360p` hasta la máxima resolución disponible.
-- **Playlists y protección contra duplicados**: organiza listas de reproducción en carpetas y detecta archivos ya descargados antes de repetir descargas, permitiendo omitir, copiar o mover localmente sin volver a descargar.
-- **Descargas en segundo plano**: cola activa con progreso en tiempo real, velocidad, tiempo estimado, portadas y reintento en el mismo bloque.
-- **Bóveda local organizada**: guarda las descargas por carpetas en `Download/media/`, genera listas `.m3u8` para reproductores externos y permite buscar, mover, compartir o reproducir sin conexión.
-- **Reparación de archivos incompletos**: une automáticamente pistas de audio y video separadas si una descarga se interrumpe.
-- **Actualizaciones e historial en la app**: comprueba e instala versiones firmadas desde GitHub Releases, permite actualizar `yt-dlp` (canal estable o nightly) e incluye el historial de cambios sin conexión en **Acerca de YtDw**.
+- **Buscador nativo con autocompletado**: búsqueda directa en YouTube desde **Inicio**, sugerencias en tiempo real al escribir, historial local borrable, vista previa instantánea y selección de calidad y carpeta antes de descargar.
+- **Reproductor integrado de audio y video (Media3 / ExoPlayer)**:
+  - Modo video estilo YouTube con lienzo 16:9, controles táctiles (`-10s`, `+10s`, pantalla completa horizontal), selector de resolución en vivo (`360p` a `1080p`), cambio instantáneo a **Solo audio** y videos relacionados en **A continuación**.
+  - Reproducción en segundo plano con controles en pantalla de bloqueo, **Cola de reproducción** reordenable mediante arrastre, modo aleatorio, repetición y liberación total de recursos al cerrar.
+- **Descarga de audio y video con preferencias globales**: extracción de audio (`M4A`, `OPUS`, `MP3` de `128` a `320 kbps`) o video `MP4` (`360p` hasta máxima resolución) configurable globalmente en **Ajustes → Descargas** o por descarga individual.
+- **Playlists y protección contra duplicados**: organización automática por carpetas y detección previa de archivos existentes con opciones de omitir, copiar o mover localmente sin volver a descargar.
+- **Cola en segundo plano y Bóveda local con portadas**: progreso en tiempo real, acceso directo a reproducción al tocar descargas completadas, portadas embebidas y fotogramas locales en **Bóveda**, listas `.m3u8` automáticas y reparación de archivos incompletos.
+- **Actualizaciones e historial en la aplicación**: comprobación e instalación OTA de versiones firmadas (canal estable y preliminar), actualización del motor `yt-dlp` e historial de cambios sin conexión en **Acerca de YtDw**.
 
 ---
 
@@ -58,6 +60,7 @@
 
 | Versión | Notas |
 | :--- | :--- |
+| `v0.2.1` | [docs/releases/v0.2.1.md](docs/releases/v0.2.1.md) |
 | `v0.2.0` | [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) |
 | `v0.1.2` | [docs/releases/v0.1.2.md](docs/releases/v0.1.2.md) |
 | `v0.1.1` | [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md) |
