@@ -23,7 +23,9 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -31,13 +33,16 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +60,7 @@ import com.mediavault.app.ui.VaultLibraryUiState
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.ScreenTitle
+import com.mediavault.app.ui.components.SheetActionRow
 import com.mediavault.app.ui.components.formatBytes
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.app.ui.theme.StatusSuccess
@@ -70,6 +76,7 @@ private enum class VaultFilter(val label: String) {
     VIDEO("Video")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultScreen(
     libraryState: VaultLibraryUiState,
@@ -82,8 +89,10 @@ fun VaultScreen(
     var filter by remember { mutableStateOf(VaultFilter.ALL) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    var selectedItemForSheet by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToDelete by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToMove by remember { mutableStateOf<VaultMediaItem?>(null) }
+    var itemForDetails by remember { mutableStateOf<VaultMediaItem?>(null) }
     var showCreateFolder by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var newFolderMode by remember { mutableStateOf(MediaMode.AUDIO) }
@@ -202,13 +211,103 @@ fun VaultScreen(
                     VaultItemCard(
                         item = item,
                         onOpen = { openMediaExternally(context, item) },
-                        onShare = { shareMediaExternally(context, item) },
-                        onMove = { itemToMove = item },
-                        onDelete = { itemToDelete = item }
+                        onMoreActions = { selectedItemForSheet = item }
                     )
                 }
             }
         }
+    }
+
+    // Hoja modal limpia de acciones por archivo
+    selectedItemForSheet?.let { target ->
+        ModalBottomSheet(
+            onDismissRequest = { selectedItemForSheet = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = target.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                SheetActionRow(
+                    title = "Reproducir",
+                    subtitle = "Abrir con tu reproductor favorito",
+                    icon = Icons.Rounded.PlayArrow,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        selectedItemForSheet = null
+                        openMediaExternally(context, target)
+                    }
+                )
+                SheetActionRow(
+                    title = "Mover a otra carpeta",
+                    subtitle = "Actual: ${target.folderName}",
+                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                    onClick = {
+                        selectedItemForSheet = null
+                        itemToMove = target
+                    }
+                )
+                SheetActionRow(
+                    title = "Compartir",
+                    icon = Icons.Rounded.Share,
+                    onClick = {
+                        selectedItemForSheet = null
+                        shareMediaExternally(context, target)
+                    }
+                )
+                SheetActionRow(
+                    title = "Detalles del archivo",
+                    icon = Icons.Rounded.Info,
+                    onClick = {
+                        selectedItemForSheet = null
+                        itemForDetails = target
+                    }
+                )
+                SheetActionRow(
+                    title = "Eliminar",
+                    icon = Icons.Rounded.Delete,
+                    tint = StatusError,
+                    onClick = {
+                        selectedItemForSheet = null
+                        itemToDelete = target
+                    }
+                )
+            }
+        }
+    }
+
+    itemForDetails?.let { target ->
+        val dateLabel = remember(target.lastModified) {
+            SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(target.lastModified))
+        }
+        AlertDialog(
+            onDismissRequest = { itemForDetails = null },
+            title = { Text("Detalles", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Archivo: ${target.name}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Carpeta: ${target.folderName}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Tamaño: ${formatBytes(target.sizeBytes)}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Fecha: $dateLabel", style = MaterialTheme.typography.bodyMedium)
+                    Text("Ubicación: ${target.path}", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { itemForDetails = null }) { Text("Cerrar") }
+            }
+        )
     }
 
     itemToDelete?.let { target ->
@@ -234,7 +333,7 @@ fun VaultScreen(
         val folders = if (target.mode == MediaMode.AUDIO) libraryState.audioFolders else libraryState.videoFolders
         AlertDialog(
             onDismissRequest = { itemToMove = null },
-            title = { Text("Mover a carpeta (${target.mode.name.lowercase()})", fontWeight = FontWeight.Bold) },
+            title = { Text("Mover a carpeta", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (folder in folders) {
@@ -261,7 +360,7 @@ fun VaultScreen(
     if (showCreateFolder) {
         AlertDialog(
             onDismissRequest = { showCreateFolder = false },
-            title = { Text("Crear carpeta / playlist", fontWeight = FontWeight.Bold) },
+            title = { Text("Nueva carpeta", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ChipRow(
@@ -298,14 +397,8 @@ fun VaultScreen(
 private fun VaultItemCard(
     item: VaultMediaItem,
     onOpen: () -> Unit,
-    onShare: () -> Unit,
-    onMove: () -> Unit,
-    onDelete: () -> Unit
+    onMoreActions: () -> Unit
 ) {
-    val dateLabel = remember(item.lastModified) {
-        SimpleDateFormat("dd/MM/yy", Locale.getDefault()).format(Date(item.lastModified))
-    }
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -314,49 +407,42 @@ private fun VaultItemCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = if (item.mode == MediaMode.AUDIO) Icons.Rounded.LibraryMusic else Icons.Rounded.VideoLibrary,
-                    contentDescription = null,
-                    tint = if (item.mode == MediaMode.AUDIO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(26.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = if (item.mode == MediaMode.AUDIO) Icons.Rounded.LibraryMusic else Icons.Rounded.VideoLibrary,
+                contentDescription = null,
+                tint = if (item.mode == MediaMode.AUDIO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(28.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${item.folderName} • ${formatBytes(item.sizeBytes)} • $dateLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${item.folderName} • ${formatBytes(item.sizeBytes)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                IconButton(onClick = onOpen) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Abrir", tint = MaterialTheme.colorScheme.primary)
-                }
-                IconButton(onClick = onMove) {
-                    Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = "Mover carpeta")
-                }
-                IconButton(onClick = onShare) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Compartir")
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Eliminar", tint = StatusError)
-                }
+            IconButton(onClick = onMoreActions) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Más opciones",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

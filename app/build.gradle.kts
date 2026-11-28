@@ -10,14 +10,17 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.mediavault.app"
+        applicationId = "com.ytdw.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 10000
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+
+        val defaultGithubRepo = System.getenv("GITHUB_REPO")?.takeIf { it.isNotBlank() } ?: "Cesahz/YtDw"
+        buildConfigField("String", "GITHUB_REPO", "\"$defaultGithubRepo\"")
 
         ndk {
-            // Poco X6 Pro (Dimensity 8300-Ultra) y Oppo A58 (Helio G85) son arm64-v8a
+            // Target 64-bit ARM Android devices (arm64-v8a)
             abiFilters += listOf("arm64-v8a")
         }
     }
@@ -65,6 +68,13 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
     }
 }
 
@@ -88,4 +98,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
+    debugImplementation(libs.androidx.ui.test.manifest)
 }

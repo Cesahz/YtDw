@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediavault.app.data.ThemeMode
+import com.mediavault.app.ui.SettingsSection
 import com.mediavault.app.ui.VaultTab
 import com.mediavault.app.ui.VaultViewModel
 import com.mediavault.app.ui.components.ActiveTransferBar
@@ -61,6 +63,7 @@ import com.mediavault.app.ui.screens.VaultScreen
 import com.mediavault.app.ui.theme.MediaVaultTheme
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadStatus
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -85,8 +88,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val pendingApkPath by viewModel.pendingInstallApkPath.collectAsStateWithLifecycle()
+
+            LaunchedEffect(pendingApkPath) {
+                val path = pendingApkPath ?: return@LaunchedEffect
+                viewModel.consumePendingInstall()
+                installUpdateApk(File(path))
+            }
+
             MediaVaultTheme(themeMode = themeMode) {
-                MediaVaultRoot(
+                YtDwRoot(
                     viewModel = viewModel,
                     themeMode = themeMode,
                     onRequestStoragePermission = { openAllFilesPermissionSettings() }
@@ -125,6 +136,28 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun installUpdateApk(apkFile: File) {
+        if (!apkFile.isFile) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(
+                this,
+                "Habilita 'Instalar apps desconocidas' para YtDw y vuelve a tocar Instalar.",
+                Toast.LENGTH_LONG
+            ).show()
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            )
+            runCatching { startActivity(permIntent) }
+            return
+        }
+        val app = application as MediaVaultApp
+        val installIntent = app.appUpdateManager.buildInstallIntent(apkFile)
+        runCatching { startActivity(installIntent) }.onFailure {
+            Toast.makeText(this, "No se pudo abrir el instalador de Android", Toast.LENGTH_LONG).show()
+        }
+    }
 }
 
 private fun VaultTab.icon(): ImageVector = when (this) {
@@ -135,15 +168,19 @@ private fun VaultTab.icon(): ImageVector = when (this) {
 }
 
 @Composable
-private fun MediaVaultRoot(
+private fun YtDwRoot(
     viewModel: VaultViewModel,
     themeMode: ThemeMode,
     onRequestStoragePermission: () -> Unit
 ) {
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val settingsSection by viewModel.settingsSection.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
     val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
+    val includePrereleases by viewModel.includePrereleases.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
@@ -275,7 +312,9 @@ private fun MediaVaultRoot(
                                         urlInput = urlInput,
                                         config = config,
                                         engineState = engineState,
+                                        appUpdateState = appUpdateState,
                                         tasks = tasks,
+                                        vaultItemCount = libraryState.items.size,
                                         foldersForMode = foldersForMode,
                                         hasStoragePermission = hasStoragePermission,
                                         onUrlChange = viewModel::updateUrlInput,
@@ -283,7 +322,9 @@ private fun MediaVaultRoot(
                                         onEnqueue = viewModel::enqueueFromInput,
                                         onCreateFolder = viewModel::createFolder,
                                         onRequestStoragePermission = onRequestStoragePermission,
-                                        onOpenSettings = { viewModel.selectTab(VaultTab.SETTINGS) }
+                                        onOpenUpdates = { viewModel.openSettingsSection(SettingsSection.UPDATES) },
+                                        onOpenQueue = { viewModel.selectTab(VaultTab.QUEUE) },
+                                        onOpenVault = { viewModel.selectTab(VaultTab.VAULT) }
                                     )
                                 }
 
@@ -308,14 +349,24 @@ private fun MediaVaultRoot(
 
                                 VaultTab.SETTINGS -> {
                                     SettingsScreen(
+                                        section = settingsSection,
                                         config = config,
                                         themeMode = themeMode,
                                         engineState = engineState,
+                                        appUpdateState = appUpdateState,
+                                        githubRepo = githubRepo,
+                                        includePrereleases = includePrereleases,
                                         vaultRootPath = viewModel.vaultRootPath,
                                         freeStorageGb = libraryState.freeStorageGb,
                                         hasStoragePermission = hasStoragePermission,
+                                        onSelectSection = viewModel::setSettingsSection,
                                         onUpdateConfig = viewModel::updateConfig,
                                         onThemeChange = viewModel::setThemeMode,
+                                        onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
+                                        onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
+                                        onInstallDownloadedApk = viewModel::triggerInstallDownloadedApk,
+                                        onSaveGithubRepo = viewModel::saveGithubRepo,
+                                        onTogglePrereleases = viewModel::setIncludePrereleases,
                                         onUpdateYtDlp = viewModel::updateYtDlp,
                                         onRepairSplitVideos = viewModel::repairSplitVideos,
                                         onRequestStoragePermission = onRequestStoragePermission

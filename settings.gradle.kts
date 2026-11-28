@@ -21,6 +21,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MediaVault"
+rootProject.name = "YtDw"
 include(":core")
 include(":app")

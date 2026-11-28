@@ -226,7 +226,7 @@ private fun QueueTaskCard(
                     val eta = task.etaSeconds?.let { " • ETA ${formatEta(it)}" }.orEmpty()
                     Text(
                         text = "${task.progressPercent.toInt()}% • ${task.speedLabel.ifBlank { "--" }}$eta",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

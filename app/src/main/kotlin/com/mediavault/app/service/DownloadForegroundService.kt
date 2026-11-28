@@ -22,8 +22,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Servicio en primer plano obligatorio para Android 15/16 (ColorOS 15 y HyperOS 3)
- * para evitar que el sistema mate playlists largas con la pantalla apagada.
+ * Servicio en primer plano para mantener descargas largas y listas de reproducción
+ * activas en segundo plano sin interrupciones del sistema.
  */
 class DownloadForegroundService : Service() {
 
@@ -47,7 +47,7 @@ class DownloadForegroundService : Service() {
         }
 
         val initialNotif = buildNotification(
-            title = "MediaVault",
+            title = "YtDw",
             subtitle = "Preparando descargas...",
             percent = -1
         )

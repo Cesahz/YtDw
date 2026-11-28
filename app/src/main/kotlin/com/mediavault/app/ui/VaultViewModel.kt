@@ -5,15 +5,18 @@ import android.os.Build
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mediavault.app.BuildConfig
 import com.mediavault.app.MediaVaultApp
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.engine.EngineState
+import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadTask
 import com.mediavault.core.repair.RepairSummary
+import com.mediavault.core.update.GitHubReleaseParser
 import com.mediavault.core.update.UpdateResult
 import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -29,6 +33,15 @@ enum class VaultTab(val label: String) {
     QUEUE("Cola"),
     VAULT("Bóveda"),
     SETTINGS("Ajustes")
+}
+
+enum class SettingsSection(val title: String) {
+    HUB("Ajustes"),
+    DOWNLOADS("Descargas"),
+    STORAGE("Almacenamiento"),
+    UPDATES("Actualizaciones"),
+    APPEARANCE("Apariencia"),
+    ABOUT("Acerca de YtDw")
 }
 
 data class VaultLibraryUiState(
@@ -49,12 +62,23 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val themeMode: StateFlow<ThemeMode> = app.configRepo.themeModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.OLED_DARK)
 
+    val githubRepo: StateFlow<String> = app.configRepo.githubRepoFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BuildConfig.GITHUB_REPO)
+
+    val includePrereleases: StateFlow<Boolean> = app.configRepo.includePrereleasesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val engineState: StateFlow<EngineState> = app.engineBridge.state
+
+    val appUpdateState: StateFlow<AppUpdateState> = app.appUpdateManager.state
 
     val tasks: StateFlow<List<DownloadTask>> = app.queueEngine.tasks
 
     private val _selectedTab = MutableStateFlow(VaultTab.HOME)
     val selectedTab: StateFlow<VaultTab> = _selectedTab.asStateFlow()
+
+    private val _settingsSection = MutableStateFlow(SettingsSection.HUB)
+    val settingsSection: StateFlow<SettingsSection> = _settingsSection.asStateFlow()
 
     private val _urlInput = MutableStateFlow("")
     val urlInput: StateFlow<String> = _urlInput.asStateFlow()
@@ -68,17 +92,34 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
 
+    private val _pendingInstallApkPath = MutableStateFlow<String?>(null)
+    val pendingInstallApkPath: StateFlow<String?> = _pendingInstallApkPath.asStateFlow()
+
     val vaultRootPath: String get() = app.vaultPolicy.rootDir
 
     init {
         refreshLibrary()
+        checkAppUpdate(silent = true)
     }
 
     fun selectTab(tab: VaultTab) {
+        if (tab == VaultTab.SETTINGS && _selectedTab.value == VaultTab.SETTINGS) {
+            _settingsSection.value = SettingsSection.HUB
+        }
         _selectedTab.value = tab
         if (tab == VaultTab.VAULT || tab == VaultTab.SETTINGS) {
             refreshLibrary()
         }
+    }
+
+    fun openSettingsSection(section: SettingsSection) {
+        _settingsSection.value = section
+        _selectedTab.value = VaultTab.SETTINGS
+        refreshLibrary()
+    }
+
+    fun setSettingsSection(section: SettingsSection) {
+        _settingsSection.value = section
     }
 
     fun updateUrlInput(value: String) {
@@ -115,6 +156,60 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.configRepo.saveThemeMode(mode)
         }
+    }
+
+    fun saveGithubRepo(repoSlug: String) {
+        val trimmed = repoSlug.trim()
+        if (!GitHubReleaseParser.isValidRepoSlug(trimmed)) {
+            _feedbackMessage.value = "Formato inválido. Usa usuario/repositorio"
+            return
+        }
+        viewModelScope.launch {
+            app.configRepo.saveGithubRepo(trimmed)
+            _feedbackMessage.value = "Repositorio actualizado a $trimmed"
+        }
+    }
+
+    fun setIncludePrereleases(enabled: Boolean) {
+        viewModelScope.launch {
+            app.configRepo.saveIncludePrereleases(enabled)
+        }
+    }
+
+    fun checkAppUpdate(silent: Boolean = false) {
+        viewModelScope.launch {
+            val repo = app.configRepo.githubRepoFlow.first()
+            val pre = app.configRepo.includePrereleasesFlow.first()
+            val result = app.appUpdateManager.checkForUpdate(
+                repoSlug = repo,
+                includePrereleases = pre,
+                silent = silent
+            )
+            if (!silent && !result.message.isNullOrBlank()) {
+                _feedbackMessage.value = result.message
+            }
+        }
+    }
+
+    fun downloadAndInstallAppUpdate() {
+        val release = appUpdateState.value.release ?: return
+        viewModelScope.launch {
+            val apk = app.appUpdateManager.downloadUpdate(release)
+            if (apk != null) {
+                _pendingInstallApkPath.value = apk.absolutePath
+            } else {
+                _feedbackMessage.value = appUpdateState.value.message ?: "No se pudo descargar la actualización"
+            }
+        }
+    }
+
+    fun triggerInstallDownloadedApk() {
+        val path = appUpdateState.value.downloadedApkPath ?: return
+        _pendingInstallApkPath.value = path
+    }
+
+    fun consumePendingInstall() {
+        _pendingInstallApkPath.value = null
     }
 
     fun enqueueFromInput() {
@@ -170,7 +265,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val created = app.libraryRepo.createFolder(mode, name)
             if (created != null) {
                 refreshLibraryInternal()
-                _feedbackMessage.value = "Carpeta '${created.name}' lista en ${mode.name.lowercase()}"
+                _feedbackMessage.value = "Carpeta '${created.name}' lista"
             } else {
                 _feedbackMessage.value = "Nombre de carpeta inválido"
             }
@@ -204,7 +299,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun updateYtDlp(nightly: Boolean = false) {
         viewModelScope.launch {
             when (val res = app.engineBridge.updateYtDlp(nightly)) {
-                is UpdateResult.Updated -> _feedbackMessage.value = "yt-dlp actualizado a ${res.version}"
+                is UpdateResult.Updated -> _feedbackMessage.value = "Motor actualizado a ${res.version}"
                 is UpdateResult.Failed -> _feedbackMessage.value = "Error al actualizar: ${res.reason}"
             }
         }
