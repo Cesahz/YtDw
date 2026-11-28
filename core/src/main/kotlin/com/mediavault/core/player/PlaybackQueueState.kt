@@ -35,6 +35,9 @@ class PlaybackQueueState(
     val currentTrack: PlayableTrack?
         get() = playOrder.getOrNull(orderPosition)?.let { tracks.getOrNull(it) }
 
+    val orderedTracks: List<PlayableTrack>
+        get() = playOrder.mapNotNull { tracks.getOrNull(it) }
+
     val hasNext: Boolean
         get() = when {
             tracks.isEmpty() -> false
@@ -100,6 +103,38 @@ class PlaybackQueueState(
             repeatMode == RepeatMode.ALL -> copyState(orderPosition = playOrder.lastIndex)
             else -> this
         }
+    }
+
+    fun jumpToOrderPosition(targetPos: Int): PlaybackQueueState {
+        if (targetPos !in playOrder.indices) return this
+        return copyState(orderPosition = targetPos)
+    }
+
+    /**
+     * Reordena la cola activa moviendo el elemento en `fromPos` hacia `toPos`,
+     * conservando siempre `orderPosition` apuntando exactamente a la pista en reproducción.
+     */
+    fun moveInPlayOrder(fromPos: Int, toPos: Int): PlaybackQueueState {
+        if (fromPos !in playOrder.indices || toPos !in playOrder.indices || fromPos == toPos) {
+            return this
+        }
+        val mutable = playOrder.toMutableList()
+        val moved = mutable.removeAt(fromPos)
+        mutable.add(toPos, moved)
+
+        val newOrderPos = when {
+            orderPosition == fromPos -> toPos
+            fromPos < orderPosition && toPos >= orderPosition -> orderPosition - 1
+            fromPos > orderPosition && toPos <= orderPosition -> orderPosition + 1
+            else -> orderPosition
+        }
+        return PlaybackQueueState(
+            tracks = tracks,
+            playOrder = mutable,
+            orderPosition = newOrderPos,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode
+        )
     }
 
     private fun copyState(

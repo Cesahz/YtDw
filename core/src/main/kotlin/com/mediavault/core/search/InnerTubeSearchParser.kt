@@ -53,6 +53,160 @@ object InnerTubeSearchParser {
         return results
     }
 
+    /**
+     * Parsea sugerencias de autocompletado de YouTube (`client=firefox&ds=yt`, formato JSON: `["query", ["s1", "s2", ...]]`).
+     */
+    fun parseSuggestions(json: String, maxSuggestions: Int = 8): List<String> {
+        if (json.isBlank() || maxSuggestions <= 0) return emptyList()
+        val root = runCatching { CoreJsonParser(json).parseValue() as? List<*> }.getOrNull() ?: return emptyList()
+        val list = root.getOrNull(1) as? List<*> ?: return emptyList()
+        return list.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .distinct()
+            .take(maxSuggestions)
+    }
+
+    /**
+     * Parsea videos relacionados de `/youtubei/v1/next` soportando tanto el formato moderno
+     * `lockupViewModel` (YouTube 2025/2026) como el clásico `compactVideoRenderer`.
+     */
+    fun parseRelatedVideos(
+        json: String,
+        excludeVideoId: String? = null,
+        maxResults: Int = 15
+    ): List<SearchResult> {
+        if (json.isBlank() || maxResults <= 0) return emptyList()
+        val root = runCatching { CoreJsonParser(json).parseValue() }.getOrNull() ?: return emptyList()
+        val results = ArrayList<SearchResult>(maxResults)
+        val seenIds = HashSet<String>().apply {
+            if (!excludeVideoId.isNullOrBlank()) add(excludeVideoId)
+        }
+
+        fun traverse(node: Any?) {
+            if (results.size >= maxResults || node == null) return
+            when (node) {
+                is Map<*, *> -> {
+                    val lockup = node["lockupViewModel"] as? Map<*, *>
+                    if (lockup != null) {
+                        extractLockupViewModel(lockup)?.let { item ->
+                            if (seenIds.add(item.videoId)) results.add(item)
+                        }
+                        if (results.size >= maxResults) return
+                    }
+                    val compact = node["compactVideoRenderer"] as? Map<*, *>
+                    if (compact != null) {
+                        extractVideoRenderer(compact)?.let { item ->
+                            if (seenIds.add(item.videoId)) results.add(item)
+                        }
+                        if (results.size >= maxResults) return
+                    }
+                    for (value in node.values) {
+                        if (results.size >= maxResults) break
+                        traverse(value)
+                    }
+                }
+                is List<*> -> {
+                    for (elem in node) {
+                        if (results.size >= maxResults) break
+                        traverse(elem)
+                    }
+                }
+            }
+        }
+
+        traverse(root)
+        return results
+    }
+
+    private fun extractLockupViewModel(lockup: Map<*, *>): SearchResult? {
+        val contentType = (lockup["contentType"] as? String).orEmpty()
+        if (contentType.isNotEmpty() && !contentType.contains("VIDEO", ignoreCase = true)) {
+            return null
+        }
+        val videoId = (lockup["contentId"] as? String)?.trim()?.takeIf { it.length == 11 } ?: return null
+
+        val metadata = (lockup["metadata"] as? Map<*, *>)?.get("lockupMetadataViewModel") as? Map<*, *>
+            ?: return null
+        val title = ((metadata["title"] as? Map<*, *>)?.get("content") as? String)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+
+        val rows = ((metadata["metadata"] as? Map<*, *>)
+            ?.get("contentMetadataViewModel") as? Map<*, *>)
+            ?.get("metadataRows") as? List<*>
+        val channel = rows
+            ?.firstOrNull()
+            ?.let { it as? Map<*, *> }
+            ?.get("metadataParts")
+            ?.let { it as? List<*> }
+            ?.firstOrNull()
+            ?.let { it as? Map<*, *> }
+            ?.get("text")
+            ?.let { it as? Map<*, *> }
+            ?.get("content")
+            ?.let { it as? String }
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "YouTube"
+
+        val duration = findBadgeText(lockup["contentImage"]).orEmpty()
+        val isLive = duration.equals("EN VIVO", ignoreCase = true) || duration.equals("LIVE", ignoreCase = true)
+        val thumbUrl = findBestThumbnailUrl(lockup["contentImage"])
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+        return SearchResult(
+            videoId = videoId,
+            title = title,
+            channelName = channel,
+            durationLabel = duration,
+            thumbnailUrl = thumbUrl,
+            isLive = isLive
+        )
+    }
+
+    private fun findBadgeText(node: Any?): String? {
+        when (node) {
+            is Map<*, *> -> {
+                val badge = node["thumbnailBadgeViewModel"] as? Map<*, *>
+                if (badge != null) {
+                    val txt = (badge["text"] as? String)?.trim()
+                    if (!txt.isNullOrEmpty()) return txt
+                }
+                for (v in node.values) {
+                    findBadgeText(v)?.let { return it }
+                }
+            }
+            is List<*> -> {
+                for (e in node) {
+                    findBadgeText(e)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findBestThumbnailUrl(node: Any?): String? {
+        when (node) {
+            is Map<*, *> -> {
+                val sources = node["sources"] as? List<*>
+                if (sources != null) {
+                    val url = sources.mapNotNull { (it as? Map<*, *>)?.get("url") as? String }
+                        .lastOrNull { it.startsWith("http") }
+                    if (url != null) return url
+                }
+                for (v in node.values) {
+                    findBestThumbnailUrl(v)?.let { return it }
+                }
+            }
+            is List<*> -> {
+                for (e in node) {
+                    findBestThumbnailUrl(e)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
     private fun extractVideoRenderer(renderer: Map<*, *>): SearchResult? {
         val videoId = (renderer["videoId"] as? String)?.trim()?.takeIf { it.length == 11 } ?: return null
         val title = extractText(renderer["title"])?.takeIf { it.isNotBlank() } ?: return null
