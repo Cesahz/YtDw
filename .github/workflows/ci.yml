@@ -7,10 +7,18 @@ on:
       - "feat/**"
       - "fix/**"
       - "refactor/**"
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "LICENSE"
   pull_request:
     branches:
       - "main"
       - "develop"
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "LICENSE"
 
 jobs:
   verify:
