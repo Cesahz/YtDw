@@ -84,7 +84,10 @@ object CommandBuilder {
         }
 
         if (!enginePaths.quickJsBin.isNullOrBlank()) {
-            args += listOf("--js-runtimes", "quickjs:${enginePaths.quickJsBin}")
+            args += listOf(
+                "--js-runtimes", "quickjs:${enginePaths.quickJsBin}",
+                "--remote-components", "ejs:github"
+            )
         }
 
         if (config.downloadSubtitles && config.subtitleLanguages.isNotEmpty()) {

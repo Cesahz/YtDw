@@ -1,7 +1,9 @@
 package com.mediavault.core.queue
 
+import com.mediavault.core.engine.EngineDiagnostics
 import com.mediavault.core.engine.ProgressEvent
 import com.mediavault.core.model.DownloadConfig
+import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -30,18 +32,22 @@ data class DownloadTask(
     val config: DownloadConfig,
     val status: DownloadStatus = DownloadStatus.QUEUED,
     val title: String = "",
+    val thumbnailUrl: String? = null,
     val progressPercent: Float = 0f,
     val speedLabel: String = "",
     val etaSeconds: Long? = null,
     val playlistIndex: Int? = null,
     val playlistTotal: Int? = null,
     val stageLabel: String = "",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val fullErrorLog: String? = null,
+    val attemptCount: Int = 1,
+    val errorHistory: List<String> = emptyList()
 )
 
 /**
- * Contrato de ejecucion desacoplado de Android.
- * [onAcquirePostProcessSlot] garantiza que solo 1 proceso FFmpeg corra a la vez.
+ * Contrato de ejecución desacoplado de Android.
+ * [withPostProcessSlot] garantiza que solo 1 proceso FFmpeg corra a la vez.
  */
 fun interface DownloadExecutor {
     suspend fun execute(
@@ -52,10 +58,10 @@ fun interface DownloadExecutor {
 }
 
 /**
- * Motor de cola con maquina de estados explicita y doble semaforo:
+ * Motor de cola con máquina de estados explícita y doble semáforo:
  * - [networkSemaphore]: acota descargas concurrentes a 1..2.
  * - [ffmpegSemaphore]: serializa post-procesamiento FFmpeg (1 permiso) para evitar
- *   thermal throttling y contencion de I/O flash en dispositivos como Oppo A58.
+ *   sobrecarga térmica y contención de almacenamiento en dispositivos móviles.
  */
 class DownloadQueueEngine(
     private val scope: CoroutineScope,
@@ -73,17 +79,63 @@ class DownloadQueueEngine(
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
     fun enqueue(urls: List<String>, config: DownloadConfig): List<DownloadTask> {
-        val created = urls.map { url -> DownloadTask(url = url, config = config) }
+        val created = urls.map { url ->
+            DownloadTask(
+                url = url,
+                config = config,
+                thumbnailUrl = UrlExtractor.youTubeThumbnailUrl(url)
+            )
+        }
         if (created.isEmpty()) return emptyList()
 
         _tasks.update { current -> current + created }
 
         for (task in created) {
-            val job = scope.launch { runTask(task) }
-            activeJobs[task.id] = job
-            job.invokeOnCompletion { activeJobs.remove(task.id) }
+            launchTaskJob(task)
         }
         return created
+    }
+
+    /**
+     * Actualiza metadatos (título y portada) de una tarea ya encolada sin interrumpir su ejecución.
+     */
+    fun updateMetadata(taskId: String, title: String?, thumbnailUrl: String? = null) {
+        updateTask(taskId) { current ->
+            current.copy(
+                title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
+                thumbnailUrl = thumbnailUrl?.trim()?.takeIf { it.isNotEmpty() } ?: current.thumbnailUrl
+            )
+        }
+    }
+
+    /**
+     * Reintenta una tarea fallida o cancelada en su misma tarjeta sin duplicar elementos en la cola.
+     */
+    fun retry(taskId: String): Boolean {
+        val existing = _tasks.value.firstOrNull { it.id == taskId } ?: return false
+        if (existing.status != DownloadStatus.FAILED && existing.status != DownloadStatus.CANCELLED) {
+            return false
+        }
+
+        activeJobs.remove(taskId)?.cancel()
+        var resetTask: DownloadTask? = null
+        updateTask(taskId) { current ->
+            val updated = current.copy(
+                status = DownloadStatus.QUEUED,
+                progressPercent = 0f,
+                speedLabel = "",
+                etaSeconds = null,
+                stageLabel = "Reintentando...",
+                errorMessage = null,
+                fullErrorLog = null,
+                attemptCount = current.attemptCount + 1
+            )
+            resetTask = updated
+            updated
+        }
+        val toRun = resetTask ?: return false
+        launchTaskJob(toRun)
+        return true
     }
 
     fun cancel(taskId: String) {
@@ -107,6 +159,12 @@ class DownloadQueueEngine(
         }
     }
 
+    private fun launchTaskJob(task: DownloadTask) {
+        val job = scope.launch { runTask(task) }
+        activeJobs[task.id] = job
+        job.invokeOnCompletion { activeJobs.remove(task.id, job) }
+    }
+
     private suspend fun runTask(initialTask: DownloadTask) {
         try {
             networkSemaphore.withPermit {
@@ -119,7 +177,7 @@ class DownloadQueueEngine(
                     onProgress = { event -> applyProgress(initialTask.id, event) },
                     withPostProcessSlot = { block ->
                         updateTask(initialTask.id) {
-                            it.copy(status = DownloadStatus.POST_PROCESSING, stageLabel = "Procesando con FFmpeg...")
+                            it.copy(status = DownloadStatus.POST_PROCESSING, stageLabel = "Procesando archivo...")
                         }
                         ffmpegSemaphore.withPermit { block() }
                     }
@@ -130,7 +188,8 @@ class DownloadQueueEngine(
                         status = DownloadStatus.COMPLETED,
                         progressPercent = 100f,
                         stageLabel = "Completado",
-                        errorMessage = null
+                        errorMessage = null,
+                        fullErrorLog = null
                     )
                 }
             }
@@ -139,11 +198,15 @@ class DownloadQueueEngine(
                 it.copy(status = DownloadStatus.CANCELLED, stageLabel = "Cancelado")
             }
         } catch (t: Throwable) {
-            updateTask(initialTask.id) {
-                it.copy(
+            val raw = t.message?.takeIf { it.isNotBlank() } ?: t::class.simpleName ?: "Error desconocido"
+            val summary = EngineDiagnostics.summarizeError(raw)
+            updateTask(initialTask.id) { current ->
+                current.copy(
                     status = DownloadStatus.FAILED,
                     stageLabel = "Error",
-                    errorMessage = t.message ?: t::class.simpleName ?: "Error desconocido"
+                    errorMessage = summary,
+                    fullErrorLog = raw,
+                    errorHistory = (current.errorHistory + "Intento ${current.attemptCount}: $summary").takeLast(5)
                 )
             }
         }

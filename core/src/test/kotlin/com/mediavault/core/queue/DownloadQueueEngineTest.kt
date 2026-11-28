@@ -86,4 +86,43 @@ class DownloadQueueEngineTest {
         assertEquals("ExtractorError", tasks[0].errorMessage)
         assertEquals(DownloadStatus.COMPLETED, tasks[1].status)
     }
+
+    @Test
+    fun `retries failed task in place without duplicating queue items`() = runBlocking {
+        val attempts = AtomicInteger(0)
+        val executor = DownloadExecutor { _, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                throw IllegalStateException("WARNING: outdated\nERROR: Network timeout")
+            }
+            delay(10)
+        }
+
+        val engine = DownloadQueueEngine(scope = this, executor = executor, maxConcurrentDownloads = 1)
+        val created = engine.enqueue(listOf("https://youtu.be/fregObNcHC8"), DownloadConfig())
+        val taskId = created.first().id
+        engine.updateMetadata(taskId, "Canción de Prueba", "https://i.ytimg.com/vi/fregObNcHC8/hqdefault.jpg")
+
+        repeat(30) {
+            if (engine.tasks.value.first().status == DownloadStatus.FAILED) return@repeat
+            delay(15)
+        }
+
+        val failed = engine.tasks.value.first()
+        assertEquals(1, engine.tasks.value.size)
+        assertEquals("Network timeout", failed.errorMessage)
+        assertEquals(1, failed.errorHistory.size)
+
+        assertTrue(engine.retry(taskId))
+        repeat(30) {
+            if (engine.tasks.value.first().status == DownloadStatus.COMPLETED) return@repeat
+            delay(15)
+        }
+
+        val retried = engine.tasks.value.first()
+        assertEquals(1, engine.tasks.value.size)
+        assertEquals(taskId, retried.id)
+        assertEquals("Canción de Prueba", retried.title)
+        assertEquals(2, retried.attemptCount)
+        assertEquals(DownloadStatus.COMPLETED, retried.status)
+    }
 }

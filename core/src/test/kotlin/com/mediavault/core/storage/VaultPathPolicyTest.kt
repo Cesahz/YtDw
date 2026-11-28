@@ -40,7 +40,7 @@ class VaultPathPolicyTest {
     fun `builds yt-dlp template with custom folder or automatic playlist fallback`() {
         val autoTemplate = policy.buildOutputTemplate(MediaMode.AUDIO, customFolder = null)
         assertEquals(
-            "/storage/emulated/0/Download/media/audio/%(playlist_title|sueltos)s/%(playlist_index&{:02d} - |)s%(title)s.%(ext)s",
+            "/storage/emulated/0/Download/media/audio/%(playlist_title|General)s/%(playlist_index&{:02d} - |)s%(title)s.%(ext)s",
             autoTemplate
         )
 

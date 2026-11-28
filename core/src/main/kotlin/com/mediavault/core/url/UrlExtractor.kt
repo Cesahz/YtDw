@@ -3,12 +3,13 @@ package com.mediavault.core.url
 import java.net.URI
 
 /**
- * Extrae URLs http/https validas de texto libre (portapapeles, Share Sheet o lotes),
- * preservando orden de aparicion y eliminando duplicados en O(N).
+ * Extrae URLs http/https válidas de texto libre (portapapeles, Share Sheet o lotes),
+ * preservando orden de aparición y eliminando duplicados en O(N).
  */
 object UrlExtractor {
 
     private val RAW_URL_REGEX = Regex("""https?://[^\s,;"'<>]+""", RegexOption.IGNORE_CASE)
+    private val YT_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
     private const val TRAILING_NOISE = ").,;]}'\""
 
     fun extract(rawText: String?): List<String> {
@@ -22,6 +23,48 @@ object UrlExtractor {
             }
         }
         return seen.toList()
+    }
+
+    /**
+     * Extrae el ID de 11 caracteres de un enlace de YouTube (watch, youtu.be, shorts, live, music).
+     */
+    fun extractYouTubeVideoId(url: String): String? {
+        return try {
+            val uri = URI(url.trim())
+            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
+            val pathSegments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+
+            val candidate = when {
+                host == "youtu.be" -> pathSegments.firstOrNull()
+                host == "youtube.com" || host == "music.youtube.com" -> {
+                    when (pathSegments.firstOrNull()?.lowercase()) {
+                        "watch" -> extractQueryParam(uri.rawQuery, "v")
+                        "shorts", "live", "embed", "v" -> pathSegments.getOrNull(1)
+                        else -> extractQueryParam(uri.rawQuery, "v")
+                    }
+                }
+                else -> null
+            }
+            candidate?.takeIf { YT_ID_REGEX.matches(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun youTubeThumbnailUrl(url: String): String? {
+        val id = extractYouTubeVideoId(url) ?: return null
+        return "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+    }
+
+    private fun extractQueryParam(rawQuery: String?, key: String): String? {
+        if (rawQuery.isNullOrBlank()) return null
+        for (pair in rawQuery.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx > 0 && pair.substring(0, idx) == key) {
+                return pair.substring(idx + 1)
+            }
+        }
+        return null
     }
 
     private fun trimTrailingNoise(candidate: String): String {

@@ -71,7 +71,7 @@ class VaultPathPolicy(
 
     companion object {
         const val DEFAULT_ROOT_FOLDER_NAME = "media"
-        const val DEFAULT_SINGLES_FOLDER = "sueltos"
+        const val DEFAULT_SINGLES_FOLDER = "General"
         private const val MAX_FOLDER_LEN = 64
         private val ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
         private val MULTI_SPACE = Regex("""\s+""")
