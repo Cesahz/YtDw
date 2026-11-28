@@ -1,9 +1,11 @@
 package com.mediavault.app.player
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -15,6 +17,10 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.engine.AndroidEngineBridge
 import com.mediavault.app.search.YouTubeSearchRepository
 import com.mediavault.core.player.PlayableTrack
@@ -26,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,16 +71,26 @@ data class PlayerUiState(
 class YtDwPlayerController(
     private val context: Context,
     private val engineBridge: AndroidEngineBridge,
-    private val searchRepo: YouTubeSearchRepository
+    private val searchRepo: YouTubeSearchRepository,
+    private val coverArtStore: LocalCoverArtStore? = null
 ) {
     private val streamResolver = InnerTubeStreamResolver(engineBridge)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var exoPlayer: ExoPlayer? = null
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
     private var relatedJob: Job? = null
+    private var localPlaybackJob: Job? = null
     private var autoRefreshAttemptedKey: String? = null
+    private var lastArtworkBytes: ByteArray? = null
+
+    fun hasNextTrack(): Boolean {
+        val state = _uiState.value
+        val track = state.currentTrack
+        return state.queueState.hasNext || (track != null && !track.isLocal && state.relatedVideos.isNotEmpty())
+    }
 
     private val _activeExoPlayer = MutableStateFlow<ExoPlayer?>(null)
     val activeExoPlayer: StateFlow<ExoPlayer?> = _activeExoPlayer.asStateFlow()
@@ -177,6 +194,7 @@ class YtDwPlayerController(
         if (tracks.isEmpty()) return
         resolveJob?.cancel()
         relatedJob?.cancel()
+        localPlaybackJob?.cancel()
         val currentRepeat = _uiState.value.queueState.repeatMode
         val queue = PlaybackQueueState.fromTracks(
             tracks = tracks,
@@ -210,6 +228,7 @@ class YtDwPlayerController(
     fun playOnlineSearchResult(result: SearchResult, audioOnly: Boolean = false) {
         resolveJob?.cancel()
         relatedJob?.cancel()
+        localPlaybackJob?.cancel()
         autoRefreshAttemptedKey = null
 
         val subtitle = listOf(result.channelName, result.durationLabel)
@@ -262,11 +281,15 @@ class YtDwPlayerController(
                 errorMessage = null
             )
 
+            val artworkDeferred = async(Dispatchers.IO) {
+                coverArtStore?.fetchUrlArtworkBytes(result.thumbnailUrl)
+            }
             val resolved = streamResolver.resolve(
                 videoId = result.videoId,
                 originalUrl = result.url,
                 audioOnly = audioOnly
             )
+            lastArtworkBytes = artworkDeferred.await()
 
             if (resolved == null || !resolved.isPlayable) {
                 _uiState.value = _uiState.value.copy(
@@ -552,8 +575,14 @@ class YtDwPlayerController(
     fun stopAndClose() {
         resolveJob?.cancel()
         relatedJob?.cancel()
+        localPlaybackJob?.cancel()
         stopProgressTicker()
+        lastArtworkBytes = null
         mainScope.launch {
+            mediaControllerFuture?.let { future ->
+                runCatching { MediaController.releaseFuture(future) }
+            }
+            mediaControllerFuture = null
             runCatching {
                 context.stopService(Intent(context, PlaybackService::class.java))
             }
@@ -645,24 +674,41 @@ class YtDwPlayerController(
     }
 
     private fun startLocalPlayback(track: PlayableTrack) {
-        val player = getOrCreatePlayer()
-        val mediaItem = MediaItem.Builder()
-            .setMediaId(track.id)
-            .setUri(Uri.fromFile(File(track.sourceUri)))
-            .setMediaMetadata(buildMetadata(track))
-            .build()
-        ensureServiceStarted()
-        player.setMediaItem(mediaItem)
-        player.prepare()
-        player.playWhenReady = true
+        localPlaybackJob?.cancel()
+        localPlaybackJob = mainScope.launch {
+            val coverPath = track.thumbnailUrl?.takeIf { !it.startsWith("http") && File(it).isFile }
+            lastArtworkBytes = withContext(Dispatchers.IO) {
+                coverArtStore?.readLocalArtworkBytes(
+                    localFilePath = track.sourceUri,
+                    coverFilePath = coverPath,
+                    videoId = track.videoId
+                )
+            }
+            val player = getOrCreatePlayer()
+            val mediaItem = MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(Uri.fromFile(File(track.sourceUri)))
+                .setMediaMetadata(buildMetadata(track))
+                .build()
+            ensureServiceConnected()
+            player.setMediaItem(mediaItem)
+            player.prepare()
+            player.playWhenReady = true
+        }
     }
 
     private fun buildMetadata(track: PlayableTrack): MediaMetadata =
         MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.subtitle)
+            .setAlbumTitle(track.folderName ?: if (track.isLocal) "Bóveda" else "YouTube")
             .apply {
-                track.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { setArtworkUri(Uri.parse(it)) }
+                val artBytes = lastArtworkBytes
+                if (artBytes != null && artBytes.isNotEmpty()) {
+                    setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                } else {
+                    track.thumbnailUrl?.takeIf { it.startsWith("http") }?.let { setArtworkUri(Uri.parse(it)) }
+                }
             }
             .build()
 
@@ -698,8 +744,24 @@ class YtDwPlayerController(
     }
 
     private fun ensureServiceStarted() {
+        ensureServiceConnected()
+    }
+
+    /**
+     * Conecta un MediaController oficial al MediaSessionService de Media3 para garantizar la
+     * promoción a servicio en primer plano, tarjeta moderna en pantalla de bloqueo, barra de
+     * estado e isla dinámica en Android 13-16.
+     */
+    private fun ensureServiceConnected() {
+        if (mediaControllerFuture != null) return
         runCatching {
-            context.startService(Intent(context, PlaybackService::class.java))
+            val token = SessionToken(context.applicationContext, ComponentName(context.applicationContext, PlaybackService::class.java))
+            val future = MediaController.Builder(context.applicationContext, token).buildAsync()
+            mediaControllerFuture = future
+            future.addListener(
+                { runCatching { future.get() } },
+                ContextCompat.getMainExecutor(context.applicationContext)
+            )
         }
     }
 

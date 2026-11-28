@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 import android.os.Environment
 import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.DownloadRecordEntity
+import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.app.engine.AndroidEngineBridge
@@ -21,24 +22,43 @@ import com.mediavault.core.queue.DownloadStatus
 import com.mediavault.core.storage.CleanupSummary
 import com.mediavault.core.storage.TempStorageCleaner
 import com.mediavault.core.storage.VaultPathPolicy
+import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class MediaVaultApp : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val metadataSemaphore = Semaphore(4)
+
+    private val _coverArtRevision = MutableStateFlow(0)
+    val coverArtRevision: StateFlow<Int> = _coverArtRevision.asStateFlow()
+
+    fun notifyCoverArtUpdated() {
+        _coverArtRevision.value += 1
+    }
 
     lateinit var vaultPolicy: VaultPathPolicy
         private set
     lateinit var configRepo: ConfigRepository
         private set
     lateinit var database: VaultDatabase
+        private set
+    lateinit var coverArtStore: LocalCoverArtStore
         private set
     lateinit var libraryRepo: VaultLibraryRepository
         private set
@@ -71,10 +91,11 @@ class MediaVaultApp : Application() {
         vaultPolicy = VaultPathPolicy(vaultRoot)
         configRepo = ConfigRepository(this)
         database = VaultDatabase.build(this)
+        coverArtStore = LocalCoverArtStore(this)
         libraryRepo = VaultLibraryRepository(this, vaultPolicy)
-        engineBridge = AndroidEngineBridge(this, vaultPolicy, libraryRepo, database.downloadedMediaDao())
+        engineBridge = AndroidEngineBridge(this, vaultPolicy, libraryRepo, database.downloadedMediaDao(), coverArtStore)
         searchRepo = YouTubeSearchRepository(engineBridge)
-        playerController = YtDwPlayerController(this, engineBridge, searchRepo)
+        playerController = YtDwPlayerController(this, engineBridge, searchRepo, coverArtStore)
         queueEngine = DownloadQueueEngine(
             scope = appScope,
             executor = engineBridge,
@@ -82,7 +103,7 @@ class MediaVaultApp : Application() {
         )
         appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME)
 
-        // Arranque eficiente: limpieza automática de APKs ya aplicados y temporales huérfanos >12h
+        // Arranque eficiente: limpieza de temporales, actualización del motor y recuperación de portadas faltantes
         appScope.launch {
             appUpdateManager.cleanupStaleApks()
             TempStorageCleaner.cleanDirectory(
@@ -97,9 +118,41 @@ class MediaVaultApp : Application() {
             }
         }
 
-        // Persistencia optimizada: solo escribe en SQLite cuando cambia estado/título/error (no en cada % de progreso)
+        // Recuperar en paralelo (una sola vez) portadas en disco para canciones ya descargadas
+        appScope.launch {
+            val fromIndex = runCatching { database.downloadedMediaDao().getAll().map { it.videoId } }
+                .getOrDefault(emptyList())
+            val fromRecords = runCatching {
+                database.downloadRecordDao().getCompletedOnce()
+                    .mapNotNull { UrlExtractor.extractYouTubeVideoId(it.url) }
+            }.getOrDefault(emptyList())
+
+            val missingIds = (fromIndex + fromRecords)
+                .distinct()
+                .filter { it.isNotBlank() && coverArtStore.existingCoverFile(it) == null }
+
+            if (missingIds.isNotEmpty()) {
+                val savedCount = AtomicInteger(0)
+                missingIds.map { vid ->
+                    async {
+                        metadataSemaphore.withPermit {
+                            val file = coverArtStore.saveCoverForVideoId(vid)
+                            if (file != null && savedCount.incrementAndGet() % 6 == 0) {
+                                notifyCoverArtUpdated()
+                            }
+                        }
+                    }
+                }.awaitAll()
+                if (savedCount.get() > 0) {
+                    notifyCoverArtUpdated()
+                }
+            }
+        }
+
+        // Persistencia incremental optimizada: escribe en SQLite únicamente las tareas que realmente cambiaron
         appScope.launch {
             val dao = database.downloadRecordDao()
+            val lastPersisted = HashMap<String, PersistableTaskSnapshot>()
             queueEngine.tasks
                 .map { tasks ->
                     tasks.map { t ->
@@ -118,6 +171,7 @@ class MediaVaultApp : Application() {
                 .collectLatest { snapshots ->
                     val now = System.currentTimeMillis()
                     for (s in snapshots) {
+                        if (lastPersisted[s.id] == s) continue
                         dao.upsert(
                             DownloadRecordEntity(
                                 id = s.id,
@@ -131,6 +185,7 @@ class MediaVaultApp : Application() {
                                 updatedAtMillis = now
                             )
                         )
+                        lastPersisted[s.id] = s
                     }
                 }
         }
@@ -184,8 +239,10 @@ class MediaVaultApp : Application() {
                 queueEngine.updateMetadata(task.id, known.first, known.second)
             } else {
                 appScope.launch {
-                    val meta = MediaMetadataResolver.resolve(task.url)
-                    queueEngine.updateMetadata(task.id, meta.title, meta.thumbnailUrl)
+                    metadataSemaphore.withPermit {
+                        val meta = MediaMetadataResolver.resolve(task.url)
+                        queueEngine.updateMetadata(task.id, meta.title, meta.thumbnailUrl)
+                    }
                 }
             }
         }
@@ -196,8 +253,10 @@ class MediaVaultApp : Application() {
         DownloadForegroundService.start(this)
         if (queueEngine.retry(taskId) && existing.title.isBlank()) {
             appScope.launch {
-                val meta = MediaMetadataResolver.resolve(existing.url)
-                queueEngine.updateMetadata(existing.id, meta.title, meta.thumbnailUrl)
+                metadataSemaphore.withPermit {
+                    val meta = MediaMetadataResolver.resolve(existing.url)
+                    queueEngine.updateMetadata(existing.id, meta.title, meta.thumbnailUrl)
+                }
             }
         }
     }

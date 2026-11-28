@@ -3,6 +3,7 @@ package com.mediavault.app.engine
 import android.content.Context
 import com.mediavault.app.data.DownloadedMediaDao
 import com.mediavault.app.data.DownloadedMediaEntity
+import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.core.engine.CommandBuilder
 import com.mediavault.core.engine.EngineDiagnostics
@@ -57,7 +58,8 @@ class AndroidEngineBridge(
     private val context: Context,
     private val policy: VaultPathPolicy,
     private val libraryRepo: VaultLibraryRepository,
-    private val downloadedMediaDao: DownloadedMediaDao? = null
+    private val downloadedMediaDao: DownloadedMediaDao? = null,
+    private val coverArtStore: LocalCoverArtStore? = null
 ) : DownloadExecutor {
 
     private val initMutex = Mutex()
@@ -244,6 +246,9 @@ class AndroidEngineBridge(
                         targetRoot.listFiles()?.filter { it.isDirectory }?.forEach { libraryRepo.scanFolder(it) }
                     }
                     val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
+                    if (videoId != null) {
+                        coverArtStore?.saveCoverForVideoId(videoId, task.thumbnailUrl)
+                    }
                     if (videoId != null && downloadedMediaDao != null) {
                         val outputFile = capturedOutputPath
                             ?.let { File(it) }

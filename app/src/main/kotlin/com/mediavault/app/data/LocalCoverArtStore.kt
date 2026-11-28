@@ -1,0 +1,176 @@
+package com.mediavault.app.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color as AndroidColor
+import android.media.MediaMetadataRetriever
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Almacén ligero de portadas locales en `filesDir/covers/` (~15-30 KB por pista):
+ * - Resuelve portadas reales para todos los audios y videos de Bóveda aunque yt-dlp no embeba
+ *   metadatos ID3/MP4 en Android.
+ * - Provee bytes JPEG para Media3 (`MediaMetadata.artworkData`) habilitando el fondo moderno y
+ *   carátula en pantalla de bloqueo, barra de estado e isla dinámica.
+ * - Extrae un acento cromático vibrante seguro para OLED a partir de cualquier portada.
+ */
+class LocalCoverArtStore(private val context: Context) {
+
+    private val coversDir: File by lazy {
+        File(context.filesDir, "covers").apply { mkdirs() }
+    }
+
+    fun coverFileForVideoId(videoId: String): File = File(coversDir, "${sanitizeKey(videoId)}.jpg")
+
+    fun existingCoverFile(videoId: String?): File? {
+        if (videoId.isNullOrBlank()) return null
+        return coverFileForVideoId(videoId).takeIf { it.isFile && it.length() > 1_024L }
+    }
+
+    suspend fun saveCoverForVideoId(videoId: String, preferredUrl: String? = null): File? =
+        withContext(Dispatchers.IO) {
+            if (videoId.isBlank()) return@withContext null
+            existingCoverFile(videoId)?.let { return@withContext it }
+
+            val candidates = buildList {
+                preferredUrl?.trim()?.takeIf { it.startsWith("http") }?.let { add(it) }
+                add("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
+                add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
+            }.distinct()
+
+            for (url in candidates) {
+                val bytes = downloadImageBytes(url)
+                if (bytes != null && bytes.size > 1_024) {
+                    val dest = coverFileForVideoId(videoId)
+                    val tmp = File(coversDir, "${dest.name}.tmp")
+                    val saved = runCatching {
+                        FileOutputStream(tmp).use { it.write(bytes) }
+                        if (dest.exists()) dest.delete()
+                        if (!tmp.renameTo(dest)) {
+                            tmp.copyTo(dest, overwrite = true)
+                            tmp.delete()
+                        }
+                        true
+                    }.getOrDefault(false)
+                    if (saved && dest.isFile) return@withContext dest
+                    tmp.delete()
+                }
+            }
+            null
+        }
+
+    fun readLocalArtworkBytes(
+        localFilePath: String?,
+        coverFilePath: String?,
+        videoId: String?
+    ): ByteArray? {
+        // 1. Archivo de portada ya cacheado en disco (instantáneo <2ms)
+        val cached = coverFilePath?.let { File(it) }?.takeIf { it.isFile && it.length() > 1_024L }
+            ?: existingCoverFile(videoId)
+        if (cached != null) {
+            return runCatching { cached.readBytes() }.getOrNull()
+        }
+
+        // 2. Carátula embebida o fotograma local vía MediaMetadataRetriever
+        val mediaFile = localFilePath?.let { File(it) }?.takeIf { it.isFile } ?: return null
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(mediaFile.absolutePath)
+            retriever.embeddedPicture?.takeIf { it.size > 512 } ?: run {
+                val frame = retriever.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (frame != null) {
+                    val out = ByteArrayOutputStream()
+                    frame.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    frame.recycle()
+                    out.toByteArray()
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun fetchUrlArtworkBytes(url: String?): ByteArray? = withContext(Dispatchers.IO) {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return@withContext null
+        downloadImageBytes(url)
+    }
+
+    private fun downloadImageBytes(url: String): ByteArray? = runCatching {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 6_000
+            readTimeout = 8_000
+            setRequestProperty("User-Agent", "YtDw/0.2")
+        }
+        if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+        val raw = conn.inputStream.use { it.readBytes() }
+        // Verificar que realmente es una imagen decodificable
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) raw else null
+    }.getOrNull()
+
+    private fun sanitizeKey(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
+
+    companion object {
+        /**
+         * Extrae un color de acento vibrante y seguro para OLED a partir de una portada.
+         * Si la imagen es completamente gris/blanca/negra devuelve null para conservar el tema activo.
+         */
+        fun extractVibrantAccentColor(bitmap: Bitmap): Color? {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return null
+
+            val hsv = FloatArray(3)
+            var bestScore = -1f
+            var bestHue = 0f
+            var bestSat = 0f
+            var bestVal = 0f
+
+            val steps = 14
+            for (yi in 1 until steps) {
+                val y = (h * yi) / steps
+                for (xi in 1 until steps) {
+                    val x = (w * xi) / steps
+                    val pixel = bitmap.getPixel(x, y)
+                    AndroidColor.colorToHSV(pixel, hsv)
+                    val sat = hsv[1]
+                    val value = hsv[2]
+                    if (sat < 0.24f || value < 0.18f) continue
+                    // Priorizar tonos vivos de brillo medio-alto sin blancos quemados
+                    val valWeight = 1f - kotlin.math.abs(value - 0.65f)
+                    val score = sat * 1.35f + valWeight * 0.65f
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestHue = hsv[0]
+                        bestSat = sat
+                        bestVal = value
+                    }
+                }
+            }
+            if (bestScore < 0f) return null
+
+            val tunedHsv = floatArrayOf(
+                bestHue,
+                bestSat.coerceIn(0.55f, 0.88f),
+                bestVal.coerceIn(0.68f, 0.94f)
+            )
+            return Color(AndroidColor.HSVToColor(tunedHsv))
+        }
+    }
+}

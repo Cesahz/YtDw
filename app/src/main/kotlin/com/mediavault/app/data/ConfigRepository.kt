@@ -23,6 +23,12 @@ enum class ThemeMode(val label: String) {
     DYNAMIC("Dinámico")
 }
 
+enum class VaultSortOrder(val label: String) {
+    RECENT("Recientes"),
+    NAME_AZ("Nombre A–Z"),
+    SIZE_DESC("Mayor tamaño")
+}
+
 private val Context.configDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "media_vault_config"
 )
@@ -44,6 +50,8 @@ class ConfigRepository(private val context: Context) {
         val REACTIVE_BACKGROUND = booleanPreferencesKey("reactive_background")
         val REDUCE_ANIMATIONS = booleanPreferencesKey("reduce_animations")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        val PINNED_FOLDERS = stringPreferencesKey("pinned_folders")
+        val VAULT_SORT_ORDER = stringPreferencesKey("vault_sort_order")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -97,6 +105,20 @@ class ConfigRepository(private val context: Context) {
             ?.distinct()
             ?.take(MAX_RECENT_SEARCHES)
             .orEmpty()
+    }
+
+    val pinnedFoldersFlow: Flow<Set<String>> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.PINNED_FOLDERS]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            .orEmpty()
+    }
+
+    val vaultSortOrderFlow: Flow<VaultSortOrder> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.VAULT_SORT_ORDER]?.let { runCatching { VaultSortOrder.valueOf(it) }.getOrNull() }
+            ?: VaultSortOrder.RECENT
     }
 
     suspend fun save(config: DownloadConfig) {
@@ -172,6 +194,30 @@ class ConfigRepository(private val context: Context) {
     suspend fun clearRecentSearches() {
         context.configDataStore.edit { prefs ->
             prefs.remove(Keys.RECENT_SEARCHES)
+        }
+    }
+
+    suspend fun togglePinnedFolder(folderName: String) {
+        val clean = folderName.trim()
+        if (clean.isEmpty()) return
+        context.configDataStore.edit { prefs ->
+            val current = prefs[Keys.PINNED_FOLDERS]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            if (!current.remove(clean)) {
+                current.add(clean)
+            }
+            if (current.isEmpty()) prefs.remove(Keys.PINNED_FOLDERS)
+            else prefs[Keys.PINNED_FOLDERS] = current.joinToString("\n")
+        }
+    }
+
+    suspend fun saveVaultSortOrder(order: VaultSortOrder) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.VAULT_SORT_ORDER] = order.name
         }
     }
 

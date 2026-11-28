@@ -46,6 +46,9 @@ interface DownloadRecordDao {
     @Query("SELECT * FROM download_records ORDER BY updatedAtMillis DESC LIMIT 200")
     fun observeRecent(): Flow<List<DownloadRecordEntity>>
 
+    @Query("SELECT * FROM download_records WHERE status = 'COMPLETED' ORDER BY updatedAtMillis DESC LIMIT 500")
+    suspend fun getCompletedOnce(): List<DownloadRecordEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(record: DownloadRecordEntity)
 

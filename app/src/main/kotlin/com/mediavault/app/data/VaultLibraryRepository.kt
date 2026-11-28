@@ -14,7 +14,10 @@ data class VaultFolderInfo(
     val path: String,
     val itemCount: Int,
     val totalBytes: Long,
-    val hasPlaylistM3u8: Boolean
+    val hasPlaylistM3u8: Boolean,
+    val latestModified: Long = 0L,
+    val previewCoverPath: String? = null,
+    val previewMediaPath: String? = null
 )
 
 data class VaultMediaItem(
@@ -23,7 +26,9 @@ data class VaultMediaItem(
     val name: String,
     val path: String,
     val sizeBytes: Long,
-    val lastModified: Long
+    val lastModified: Long,
+    val videoId: String? = null,
+    val coverPath: String? = null
 )
 
 class VaultLibraryRepository(
@@ -97,13 +102,16 @@ class VaultLibraryRepository(
                     return@mapNotNull null
                 }
                 val totalSize = mediaFiles.sumOf { it.length() }
+                val newestFile = mediaFiles.maxByOrNull { it.lastModified() }
                 VaultFolderInfo(
                     mode = mode,
                     name = dir.name,
                     path = dir.absolutePath,
                     itemCount = mediaFiles.size,
                     totalBytes = totalSize,
-                    hasPlaylistM3u8 = File(dir, "playlist.m3u8").isFile
+                    hasPlaylistM3u8 = File(dir, "playlist.m3u8").isFile,
+                    latestModified = newestFile?.lastModified() ?: dir.lastModified(),
+                    previewMediaPath = newestFile?.absolutePath
                 )
             }
             ?.sortedWith(compareBy<VaultFolderInfo> { it.name != policy.singlesFolderName }.thenBy { it.name.lowercase() })
