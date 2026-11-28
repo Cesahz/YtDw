@@ -33,6 +33,8 @@ import com.mediavault.core.update.GitHubReleaseParser
 import com.mediavault.core.update.UpdateResult
 import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -118,6 +120,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
+
+    private var suggestionsJob: Job? = null
 
     private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
     val searchResults: StateFlow<List<SearchResult>> = _searchResults.asStateFlow()
@@ -219,14 +226,35 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchQuery(value: String) {
         _searchQuery.value = value
-        if (value.isBlank()) {
+        suggestionsJob?.cancel()
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
             _searchError.value = null
+            _searchSuggestions.value = emptyList()
+            return
+        }
+        if (trimmed.length < 2 || UrlExtractor.extract(trimmed).isNotEmpty()) {
+            _searchSuggestions.value = emptyList()
+            return
+        }
+        // Si el usuario vuelve a editar texto tras buscar, limpiamos resultados previos para mostrar sugerencias
+        if (_searchResults.value.isNotEmpty()) {
+            _searchResults.value = emptyList()
+        }
+        suggestionsJob = viewModelScope.launch {
+            delay(240L)
+            val found = app.searchRepo.fetchSuggestions(trimmed)
+            if (_searchQuery.value.trim() == trimmed) {
+                _searchSuggestions.value = found
+            }
         }
     }
 
     fun submitSearch(overrideQuery: String? = null) {
         val q = (overrideQuery ?: _searchQuery.value).trim()
         if (q.isEmpty()) return
+        suggestionsJob?.cancel()
+        _searchSuggestions.value = emptyList()
         if (overrideQuery != null) {
             _searchQuery.value = q
         }
@@ -248,7 +276,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearSearch() {
+        suggestionsJob?.cancel()
         _searchQuery.value = ""
+        _searchSuggestions.value = emptyList()
         _searchResults.value = emptyList()
         _searchError.value = null
     }
@@ -455,19 +485,23 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadSearchResult(result: SearchResult, mode: MediaMode) {
-        val targetConfig = config.value.copy(mode = mode)
-        val folder = targetConfig.customFolder ?: app.vaultPolicy.singlesFolderName
+        downloadSearchResultWithConfig(result, config.value.copy(mode = mode))
+    }
+
+    fun downloadSearchResultWithConfig(result: SearchResult, customConfig: DownloadConfig) {
+        val folder = customConfig.customFolder ?: app.vaultPolicy.singlesFolderName
         val candidate = PendingDownloadCandidate(
             url = result.url,
             videoId = result.videoId,
             title = result.title,
-            mode = mode,
+            mode = customConfig.mode,
             targetFolder = folder
         )
         viewModelScope.launch(Dispatchers.IO) {
+            app.configRepo.save(customConfig)
             val enqueued = processCandidatesWithDuplicateCheck(
                 candidates = listOf(candidate),
-                configByUrl = mapOf(result.url to targetConfig),
+                configByUrl = mapOf(result.url to customConfig),
                 prefilledMeta = mapOf(result.url to (result.title to result.thumbnailUrl))
             )
             if (enqueued > 0) {
@@ -476,25 +510,25 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadOnlineTrack(track: PlayableTrack, mode: MediaMode) {
+    fun downloadOnlineTrackWithConfig(track: PlayableTrack, customConfig: DownloadConfig) {
         val url = track.originalUrl ?: return
-        val targetConfig = config.value.copy(mode = mode)
-        val folder = targetConfig.customFolder ?: app.vaultPolicy.singlesFolderName
+        val folder = customConfig.customFolder ?: app.vaultPolicy.singlesFolderName
         val candidate = PendingDownloadCandidate(
             url = url,
             videoId = track.videoId ?: UrlExtractor.extractYouTubeVideoId(url),
             title = track.title,
-            mode = mode,
+            mode = customConfig.mode,
             targetFolder = folder
         )
         viewModelScope.launch(Dispatchers.IO) {
+            app.configRepo.save(customConfig)
             val enqueued = processCandidatesWithDuplicateCheck(
                 candidates = listOf(candidate),
-                configByUrl = mapOf(url to targetConfig),
+                configByUrl = mapOf(url to customConfig),
                 prefilledMeta = mapOf(url to (track.title to track.thumbnailUrl))
             )
             if (enqueued > 0) {
-                _feedbackMessage.value = "Descargando ${if (mode == MediaMode.AUDIO) "audio" else "video"}: ${track.title}"
+                _feedbackMessage.value = "Descargando ${if (customConfig.mode == MediaMode.AUDIO) "audio" else "video"}: ${track.title}"
             }
         }
     }
@@ -673,14 +707,58 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePlayPause() = app.playerController.togglePlayPause()
     fun seekPlayerTo(ms: Long) = app.playerController.seekTo(ms)
+    fun seekPlayerBy(deltaMs: Long) = app.playerController.seekBy(deltaMs)
     fun playerNext() = app.playerController.next()
     fun playerPrevious() = app.playerController.previous()
     fun togglePlayerShuffle() = app.playerController.toggleShuffle()
     fun cyclePlayerRepeat() = app.playerController.cycleRepeatMode()
+    fun jumpToQueuePosition(orderPos: Int) = app.playerController.playQueueOrderPosition(orderPos)
+    fun moveQueueItem(fromPos: Int, toPos: Int) = app.playerController.moveQueueItem(fromPos, toPos)
     fun setPlayerExpanded(expanded: Boolean) = app.playerController.setExpanded(expanded)
     fun setPlayerFullscreen(fullscreen: Boolean) = app.playerController.setFullscreenVideo(fullscreen)
     fun switchOnlinePlayerMode(audioOnly: Boolean) = app.playerController.switchOnlineStreamMode(audioOnly)
+    fun selectPlayerQuality(height: Int) = app.playerController.selectVideoQuality(height)
+    fun retryOnlinePlayer() = app.playerController.retryCurrentOnlineTrack()
     fun closePlayer() = app.playerController.stopAndClose()
+
+    /**
+     * Al tocar una descarga completada en la Cola, localiza el archivo descargado en Bóveda
+     * (vía índice Room o coincidencia de título) y lo reproduce directamente en YtDw.
+     */
+    fun openCompletedTask(task: DownloadTask) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val allItems = app.libraryRepo.listAllItems(task.config.mode)
+            val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
+            val indexed = videoId?.let {
+                app.database.downloadedMediaDao().findByVideoIdAndMode(it, task.config.mode.name)
+            }
+            val matchedItem = indexed?.let { rec ->
+                allItems.firstOrNull { it.path == rec.filePath }
+                    ?: File(rec.filePath).takeIf { it.isFile }?.let { f ->
+                        VaultMediaItem(
+                            mode = task.config.mode,
+                            folderName = rec.folderName,
+                            name = f.name,
+                            path = f.absolutePath,
+                            sizeBytes = f.length(),
+                            lastModified = f.lastModified()
+                        )
+                    }
+            } ?: task.title.trim().takeIf { it.length >= 4 }?.let { title ->
+                allItems.firstOrNull {
+                    it.name.contains(title.take(24), ignoreCase = true)
+                }
+            }
+
+            if (matchedItem != null) {
+                playVaultItem(matchedItem, allItems)
+            } else {
+                refreshLibraryInternal()
+                _selectedTab.value = VaultTab.VAULT
+                _feedbackMessage.value = "Abriendo Bóveda para localizar el archivo"
+            }
+        }
+    }
 
     private fun VaultMediaItem.toPlayableTrack(): PlayableTrack = PlayableTrack(
         id = path,

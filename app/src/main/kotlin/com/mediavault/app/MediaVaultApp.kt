@@ -74,7 +74,7 @@ class MediaVaultApp : Application() {
         libraryRepo = VaultLibraryRepository(this, vaultPolicy)
         engineBridge = AndroidEngineBridge(this, vaultPolicy, libraryRepo, database.downloadedMediaDao())
         searchRepo = YouTubeSearchRepository(engineBridge)
-        playerController = YtDwPlayerController(this, engineBridge)
+        playerController = YtDwPlayerController(this, engineBridge, searchRepo)
         queueEngine = DownloadQueueEngine(
             scope = appScope,
             executor = engineBridge,

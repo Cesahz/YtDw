@@ -5,6 +5,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -66,6 +68,7 @@ fun QueueScreen(
     tasks: List<DownloadTask>,
     onCancel: (String) -> Unit,
     onRetry: (DownloadTask) -> Unit,
+    onOpenCompletedTask: (DownloadTask) -> Unit = {},
     onClearFinished: () -> Unit
 ) {
     val hasFinished = tasks.any {
@@ -115,7 +118,8 @@ fun QueueScreen(
                     QueueTaskCard(
                         task = task,
                         onCancel = { onCancel(task.id) },
-                        onRetry = { onRetry(task) }
+                        onRetry = { onRetry(task) },
+                        onOpenCompleted = { onOpenCompletedTask(task) }
                     )
                 }
             }
@@ -127,7 +131,8 @@ fun QueueScreen(
 private fun QueueTaskCard(
     task: DownloadTask,
     onCancel: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onOpenCompleted: () -> Unit
 ) {
     var showErrorDetails by remember(task.id) { mutableStateOf(false) }
 
@@ -163,12 +168,16 @@ private fun QueueTaskCard(
         prefix + cleanTitle
     }
 
+    val isCompleted = task.status == DownloadStatus.COMPLETED
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(),
+            .animateContentSize()
+            .then(if (isCompleted) Modifier.clickable(onClick = onOpenCompleted) else Modifier),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
+        ),
         border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -225,7 +234,15 @@ private fun QueueTaskCard(
                             Icon(Icons.Rounded.Refresh, contentDescription = "Reintentar", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
-                    DownloadStatus.COMPLETED -> Unit
+                    DownloadStatus.COMPLETED -> {
+                        IconButton(onClick = onOpenCompleted) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = "Reproducir descarga",
+                                tint = StatusSuccess
+                            )
+                        }
+                    }
                 }
             }
 
@@ -248,7 +265,13 @@ private fun QueueTaskCard(
                     )
                 }
 
-                if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.POST_PROCESSING) {
+                if (task.status == DownloadStatus.COMPLETED) {
+                    Text(
+                        text = "Toca para reproducir",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.POST_PROCESSING) {
                     val eta = task.etaSeconds?.let { " • ETA ${formatEta(it)}" }.orEmpty()
                     Text(
                         text = "${task.progressPercent.toInt()}% • ${task.speedLabel.ifBlank { "--" }}$eta",

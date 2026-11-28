@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +63,7 @@ import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.ui.VaultLibraryUiState
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.EmptyState
+import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.SheetActionRow
 import com.mediavault.app.ui.components.formatBytes
@@ -431,21 +434,27 @@ private fun VaultItemCard(
             .fillMaxWidth()
             .clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
+        ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = if (item.mode == MediaMode.AUDIO) Icons.Rounded.LibraryMusic else Icons.Rounded.VideoLibrary,
-                contentDescription = null,
-                tint = if (item.mode == MediaMode.AUDIO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(28.dp)
+            LocalMediaThumbnail(
+                filePath = item.path,
+                mode = item.mode,
+                modifier = Modifier
+                    .size(
+                        width = if (item.mode == MediaMode.VIDEO) 74.dp else 54.dp,
+                        height = if (item.mode == MediaMode.VIDEO) 46.dp else 54.dp
+                    )
+                    .clip(RoundedCornerShape(10.dp))
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(

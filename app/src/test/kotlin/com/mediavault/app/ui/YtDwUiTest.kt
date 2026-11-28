@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,6 +23,7 @@ import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.ui.screens.DuplicateConflictDialog
 import com.mediavault.app.ui.screens.HomeScreen
 import com.mediavault.app.ui.screens.MiniPlayerBar
+import com.mediavault.app.ui.screens.PlayerOverlay
 import com.mediavault.app.ui.screens.QueueScreen
 import com.mediavault.app.ui.screens.SettingsScreen
 import com.mediavault.app.ui.screens.VaultScreen
@@ -576,5 +578,219 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Caché y residuos").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Limpiar caché y temporales").performScrollTo().performClick()
         assertTrue(cleared)
+    }
+
+    @Test
+    fun homeScreenDisplaysAutocompleteSuggestionsWhileTyping() {
+        var chosenSuggestion: String? = null
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                HomeScreen(
+                    urlInput = "",
+                    searchQuery = "nirvana",
+                    searchSuggestions = listOf("nirvana unplugged", "nirvana smells like teen spirit"),
+                    config = DownloadConfig(),
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.2.0"),
+                    tasks = emptyList(),
+                    vaultItemCount = 0,
+                    foldersForMode = emptyList(),
+                    hasStoragePermission = true,
+                    onUrlChange = {},
+                    onSelectSuggestion = { chosenSuggestion = it },
+                    onUpdateConfig = {},
+                    onEnqueue = {},
+                    onCreateFolder = { _, _ -> },
+                    onRequestStoragePermission = {},
+                    onOpenUpdates = {},
+                    onOpenQueue = {},
+                    onOpenVault = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("nirvana unplugged").assertIsDisplayed()
+        composeRule.onNodeWithText("nirvana smells like teen spirit").assertIsDisplayed()
+        composeRule.onNodeWithText("nirvana unplugged").performClick()
+        assertEquals("nirvana unplugged", chosenSuggestion)
+    }
+
+    @Test
+    fun videoPlayerOverlayMatchesYouTubeLayoutWithoutShuffleAndOpensDownloadSheet() {
+        var downloadedMode: MediaMode? = null
+        val videoTrack = PlayableTrack(
+            id = "online_fregObNcHC8_v",
+            title = "Nirvana - The Man Who Sold The World",
+            subtitle = "Nirvana • 3:38",
+            sourceUri = "https://cdn.example/video720",
+            isLocal = false,
+            isVideo = true,
+            originalUrl = "https://www.youtube.com/watch?v=fregObNcHC8",
+            videoId = "fregObNcHC8"
+        )
+        val related = SearchResult(
+            videoId = "jVBVZ_v61O8",
+            title = "Pearl Jam - Black (MTV Unplugged)",
+            channelName = "Pearl Jam",
+            durationLabel = "5:30",
+            thumbnailUrl = "https://i.ytimg.com/vi/jVBVZ_v61O8/hqdefault.jpg"
+        )
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(videoTrack)),
+            currentTrack = videoTrack,
+            selectedVideoHeight = 720,
+            availableVideoQualities = listOf(1080, 720, 480, 360),
+            relatedVideos = listOf(related),
+            isPlaying = false,
+            durationMs = 218_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    downloadConfig = DownloadConfig(mode = MediaMode.AUDIO),
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {},
+                    onDownloadOnlineWithConfig = { _, cfg -> downloadedMode = cfg.mode }
+                )
+            }
+        }
+
+        // Video suelto en línea NO muestra botón de modo aleatorio
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("Modo aleatorio").fetchSemanticsNodes().size)
+        composeRule.onNodeWithContentDescription("Retroceder 10 segundos").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Adelantar 10 segundos").assertIsDisplayed()
+        composeRule.onNodeWithText("Solo audio").assertIsDisplayed()
+        composeRule.onNodeWithText("Calidad 720p").assertIsDisplayed()
+        composeRule.onNodeWithText("A continuación").assertIsDisplayed()
+        composeRule.onNodeWithText("Pearl Jam - Black (MTV Unplugged)").assertIsDisplayed()
+
+        // Tocar Descargar discreto abre la hoja completa de opciones (calidad/formato/carpeta)
+        composeRule.onNodeWithText("Descargar").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Guardar en Bóveda").assertIsDisplayed()
+        composeRule.onNode(hasText("Descargar ahora") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(MediaMode.AUDIO, downloadedMode)
+    }
+
+    @Test
+    fun queueScreenAllowsOpeningCompletedTaskDirectly() {
+        var openedId: String? = null
+        val completed = DownloadTask(
+            id = "done-1",
+            url = "https://youtu.be/fregObNcHC8",
+            config = DownloadConfig(mode = MediaMode.VIDEO),
+            status = DownloadStatus.COMPLETED,
+            title = "Nirvana - Unplugged"
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                QueueScreen(
+                    tasks = listOf(completed),
+                    onCancel = {},
+                    onRetry = {},
+                    onOpenCompletedTask = { openedId = it.id },
+                    onClearFinished = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Toca para reproducir").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Reproducir descarga").performClick()
+        assertEquals("done-1", openedId)
+    }
+
+    @Test
+    fun downloadsSubScreenExposesGlobalQualityPreferences() {
+        var currentConfig by mutableStateOf(DownloadConfig())
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                SettingsScreen(
+                    section = SettingsSection.DOWNLOADS,
+                    config = currentConfig,
+                    themeMode = ThemeMode.OLED_DARK,
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.2.0"),
+                    githubRepo = "Cesahz/YtDw",
+                    includePrereleases = false,
+                    vaultRootPath = "/storage/emulated/0/Download/media",
+                    freeStorageGb = 100.0,
+                    hasStoragePermission = true,
+                    onSelectSection = {},
+                    onUpdateConfig = { currentConfig = it(currentConfig) },
+                    onThemeChange = {},
+                    onCheckAppUpdate = {},
+                    onDownloadAndInstallAppUpdate = {},
+                    onInstallDownloadedApk = {},
+                    onSaveGithubRepo = {},
+                    onTogglePrereleases = {},
+                    onUpdateYtDlp = {},
+                    onRepairSplitVideos = {},
+                    onRequestStoragePermission = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Calidad y formato predeterminados").assertIsDisplayed()
+        composeRule.onNodeWithText("Resolución de video MP4").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("1080p").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1080, currentConfig.videoQuality.maxHeight)
+    }
+
+    @Test
+    fun bovedaVideoPlayerDisplaysReorderableQueueAndTriggersMove() {
+        var movedPair: Pair<Int, Int>? = null
+        val t1 = PlayableTrack("p1", "Video Uno", "General", "/v1.mp4", isLocal = true, isVideo = true)
+        val t2 = PlayableTrack("p2", "Video Dos", "General", "/v2.mp4", isLocal = true, isVideo = true)
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(t1, t2), startIndex = 0),
+            currentTrack = t1,
+            isPlaying = false,
+            durationMs = 120_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onMoveQueueItem = { from, to -> movedPair = from to to },
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Cola de reproducción (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("Video Dos").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Subir en la cola").performClick()
+        assertEquals(1 to 0, movedPair)
     }
 }

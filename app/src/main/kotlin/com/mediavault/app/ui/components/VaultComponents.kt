@@ -1,6 +1,8 @@
 package com.mediavault.app.ui.components
 
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -192,7 +194,7 @@ fun SettingsCategoryRow(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f)
         ),
         border = BorderStroke(
             1.dp,
@@ -323,7 +325,7 @@ fun SectionCard(
             .animateContentSize(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f)
         ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     ) {
@@ -919,5 +921,96 @@ fun RemoteThumbnail(
                 modifier = Modifier.size(22.dp)
             )
         }
+    }
+}
+
+/**
+ * Extrae portadas reales embebidas (audio) o fotogramas escalados (video) de archivos locales
+ * de Bóveda en segundo plano con caché LRU compartida y limpieza en `onTrimMemory`.
+ */
+@Composable
+fun LocalMediaThumbnail(
+    filePath: String,
+    mode: MediaMode,
+    modifier: Modifier = Modifier,
+    iconSizeDp: Int = 24
+) {
+    val cacheKey = remember(filePath, mode) { "local:${mode.name}:$filePath" }
+    var bitmap by remember(cacheKey) {
+        mutableStateOf(ThumbnailMemoryCache.get(cacheKey))
+    }
+
+    LaunchedEffect(cacheKey) {
+        if (filePath.isBlank() || bitmap != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            extractLocalMediaBitmap(filePath, mode)
+        }
+        if (loaded != null) {
+            ThumbnailMemoryCache.put(cacheKey, loaded)
+            bitmap = loaded
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        val current = bitmap
+        if (current != null) {
+            Image(
+                bitmap = current,
+                contentDescription = "Portada local",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+        } else {
+            Icon(
+                imageVector = if (mode == MediaMode.AUDIO) Icons.Rounded.AudioFile else Icons.Rounded.VideoFile,
+                contentDescription = null,
+                tint = if (mode == MediaMode.AUDIO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(iconSizeDp.dp)
+            )
+        }
+    }
+}
+
+private fun extractLocalMediaBitmap(filePath: String, mode: MediaMode): ImageBitmap? {
+    val file = java.io.File(filePath)
+    if (!file.isFile) return null
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(file.absolutePath)
+        val bmp = if (mode == MediaMode.AUDIO) {
+            val embedded = retriever.embeddedPicture
+            if (embedded != null && embedded.isNotEmpty()) {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                BitmapFactory.decodeByteArray(embedded, 0, embedded.size, opts)
+            } else {
+                null
+            }
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    2_000_000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    280,
+                    160
+                ) ?: retriever.getScaledFrameAtTime(
+                    0L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    280,
+                    160
+                )
+            } else {
+                retriever.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }
+        }
+        bmp?.asImageBitmap()
+    } catch (_: Throwable) {
+        null
+    } finally {
+        runCatching { retriever.release() }
     }
 }

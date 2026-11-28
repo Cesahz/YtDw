@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +68,7 @@ import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.ui.SettingsSection
+import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.SectionCard
@@ -78,7 +80,11 @@ import com.mediavault.app.ui.components.formatBytes
 import com.mediavault.app.ui.theme.StatusSuccess
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.app.update.AppUpdateState
+import com.mediavault.core.model.AudioBitrate
+import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
+import com.mediavault.core.model.MediaMode
+import com.mediavault.core.model.VideoQuality
 import com.mediavault.core.update.ChangelogEntry
 
 @Composable
@@ -236,9 +242,10 @@ private fun SettingsHub(
         else -> null
     }
 
+    val videoQualityShort = config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máx"
     SettingsCategoryRow(
         title = "Descargas",
-        subtitle = if (config.workers == 1) "1 simultánea • Estándar" else "2 simultáneas • Rápido",
+        subtitle = "${config.audioFormat.extension.uppercase()} ${config.audioBitrate.kbps}k • $videoQualityShort MP4 • ${config.workers} sim.",
         icon = Icons.Rounded.Speed,
         onClick = { onSelectSection(SettingsSection.DOWNLOADS) }
     )
@@ -286,6 +293,73 @@ private fun DownloadsSubScreen(
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit
 ) {
     SubScreenHeader(title = "Descargas", onBack = onBack)
+
+    SectionCard(
+        title = "Calidad y formato predeterminados",
+        icon = Icons.Rounded.Tune
+    ) {
+        Text(
+            text = "Se aplican de forma global en enlaces, buscador y descargas rápidas.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            text = "Modo predeterminado",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(6.dp))
+        ChipRow(
+            items = MediaMode.entries,
+            selected = config.mode,
+            labelOf = { if (it == MediaMode.AUDIO) "Solo Audio" else "Video MP4" },
+            onSelect = { m -> onUpdateConfig { it.copy(mode = m) } }
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Formato de audio",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(6.dp))
+        ChipRow(
+            items = AudioFormat.entries,
+            selected = config.audioFormat,
+            labelOf = { it.extension.uppercase() },
+            onSelect = { fmt -> onUpdateConfig { it.copy(audioFormat = fmt) } }
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Calidad de audio",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(6.dp))
+        ChipRow(
+            items = AudioBitrate.entries,
+            selected = config.audioBitrate,
+            labelOf = { "${it.kbps} kbps" },
+            onSelect = { br -> onUpdateConfig { it.copy(audioBitrate = br) } }
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Resolución de video MP4",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(6.dp))
+        ChipRow(
+            items = VideoQuality.entries,
+            selected = config.videoQuality,
+            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Máxima" },
+            onSelect = { q -> onUpdateConfig { it.copy(videoQuality = q) } }
+        )
+    }
 
     SectionCard(
         title = "Velocidad y cola",

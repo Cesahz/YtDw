@@ -25,49 +25,62 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.mediavault.app.ui.theme.StatusSuccess
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private data class BokehParticle(
-    val xFraction: Float,
-    val yFraction: Float,
+private data class StardustParticle(
+    val xSeed: Float,
+    val ySeed: Float,
     val radiusDp: Float,
     val depth: Float,
-    val phaseOffset: Float,
-    val driftSpeed: Float,
+    val riseSpeed: Float,
+    val swayPhase: Float,
     val baseAlpha: Float,
-    val isSecondaryTint: Boolean
+    val warmTint: Boolean
 )
 
-private fun buildBokehParticles(): List<BokehParticle> = listOf(
-    BokehParticle(0.12f, 0.14f, 5.5f, 0.45f, 0.2f, 1.0f, 0.18f, false),
-    BokehParticle(0.84f, 0.10f, 8.5f, 0.90f, 1.1f, 0.8f, 0.22f, false),
-    BokehParticle(0.68f, 0.22f, 4.0f, 0.55f, 2.3f, 1.2f, 0.16f, true),
-    BokehParticle(0.28f, 0.29f, 7.0f, 0.75f, 3.0f, 0.9f, 0.14f, true),
-    BokehParticle(0.91f, 0.34f, 5.0f, 0.65f, 4.1f, 1.1f, 0.19f, false),
-    BokehParticle(0.08f, 0.44f, 9.0f, 1.05f, 5.2f, 0.7f, 0.15f, false),
-    BokehParticle(0.52f, 0.40f, 3.5f, 0.40f, 0.9f, 1.3f, 0.13f, true),
-    BokehParticle(0.76f, 0.54f, 6.5f, 0.85f, 1.8f, 0.85f, 0.17f, false),
-    BokehParticle(0.22f, 0.62f, 4.5f, 0.60f, 2.7f, 1.15f, 0.16f, true),
-    BokehParticle(0.88f, 0.68f, 8.0f, 1.10f, 3.6f, 0.75f, 0.18f, false),
-    BokehParticle(0.41f, 0.72f, 3.8f, 0.50f, 4.4f, 1.25f, 0.14f, false),
-    BokehParticle(0.14f, 0.80f, 7.5f, 0.95f, 5.5f, 0.8f, 0.20f, true),
-    BokehParticle(0.63f, 0.84f, 5.2f, 0.70f, 0.5f, 1.05f, 0.16f, false),
-    BokehParticle(0.32f, 0.91f, 6.0f, 0.80f, 1.6f, 0.9f, 0.15f, false),
-    BokehParticle(0.79f, 0.92f, 4.2f, 0.55f, 2.9f, 1.1f, 0.14f, true),
-    BokehParticle(0.48f, 0.18f, 4.8f, 0.65f, 3.9f, 0.95f, 0.15f, false)
-)
+private fun buildStardustParticles(): List<StardustParticle> = List(30) { idx ->
+    // Distribución determinista con proporción áurea para evitar agrupaciones artificiales
+    val golden = ((idx * 0.61803398875f) % 1f)
+    val depthTier = when (idx % 3) {
+        0 -> 0.45f // Fondo lejano suave
+        1 -> 0.80f // Plano medio
+        else -> 1.20f // Primer plano luminoso
+    }
+    StardustParticle(
+        xSeed = golden,
+        ySeed = ((idx * 0.371f + 0.13f) % 1f),
+        radiusDp = when (idx % 3) {
+            0 -> 2.4f + (idx % 4) * 0.6f
+            1 -> 3.8f + (idx % 3) * 1.1f
+            else -> 5.4f + (idx % 3) * 1.6f
+        },
+        depth = depthTier,
+        riseSpeed = 0.55f + depthTier * 0.65f,
+        swayPhase = idx * 0.91f,
+        baseAlpha = when (idx % 3) {
+            0 -> 0.24f
+            1 -> 0.34f
+            else -> 0.46f
+        },
+        warmTint = (idx % 4 == 0)
+    )
+}
 
 /**
- * Fondo OLED carmesí reactivo a eventos (120 Hz, cero asignaciones por frame):
- * - Base negro puro (#000000) con nebulosa carmesí orgánica y 16 micro-partículas bokeh.
- * - Paralaje suave al cambiar de pestaña según profundidad de cada capa.
- * - Pulso atmosférico suave mientras hay descargas o música en reproducción.
- * - Destello sutil al completarse una descarga.
- * - Sin burbujas ni seguimiento del tacto; modo estático disponible vía `reduceAnimations`.
+ * Fondo OLED vivo inspirado en consolas de nueva generación (PS5 / Xbox):
+ * - Base negro puro (#000000) con 3 cintas de seda luminosas carmesí en flujo diagonal continuo.
+ * - 30 partículas tipo polvo estelar / bokeh en 3 planos de profundidad ascendiendo suavemente.
+ * - Paralaje orgánico al cambiar de pestaña, pulso energético ante música/descargas activas
+ *   y destello breve al completar descargas.
+ * - Cero asignaciones pesadas por frame (Paths reutilizados), 0% consumo en segundo plano
+ *   y soporte total para el ajuste "Reducir animaciones".
  */
 @Composable
 fun ReactiveOledBackground(
@@ -81,12 +94,15 @@ fun ReactiveOledBackground(
     val baseBg = MaterialTheme.colorScheme.background
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
-    val particles = remember { buildBokehParticles() }
+    val particles = remember { buildStardustParticles() }
+    val ribbonPathA = remember { Path() }
+    val ribbonPathB = remember { Path() }
+    val ribbonPathC = remember { Path() }
 
     val tabParallax by animateFloatAsState(
         targetValue = if (reduceAnimations) 0f else (selectedTabIndex - 1.5f),
         animationSpec = spring(
-            dampingRatio = 0.86f,
+            dampingRatio = 0.84f,
             stiffness = Spring.StiffnessLow
         ),
         label = "tabParallax"
@@ -94,7 +110,7 @@ fun ReactiveOledBackground(
 
     val activityIntensity by animateFloatAsState(
         targetValue = if (isActivityActive && !reduceAnimations) 1f else 0f,
-        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
         label = "activityIntensity"
     )
 
@@ -110,33 +126,45 @@ fun ReactiveOledBackground(
         }
     }
 
-    val orbitPhase: Float
-    val breathPhase: Float
+    val waveClock: Float
+    val riseClock: Float
+    val shimmerClock: Float
     if (!reduceAnimations) {
-        val infinite = rememberInfiniteTransition(label = "oledNebulaAmbient")
-        val orbit by infinite.animateFloat(
+        val infinite = rememberInfiniteTransition(label = "ps5OledAmbient")
+        val w by infinite.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 22_000, easing = LinearEasing),
+                animation = tween(durationMillis = 9_500, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "orbitPhase"
+            label = "waveClock"
         )
-        val breath by infinite.animateFloat(
+        val r by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 16_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "riseClock"
+        )
+        val s by infinite.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 5_800, easing = LinearEasing),
+                animation = tween(durationMillis = 4_200, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "breathPhase"
+            label = "shimmerClock"
         )
-        orbitPhase = orbit
-        breathPhase = breath
+        waveClock = w
+        riseClock = r
+        shimmerClock = s
     } else {
-        orbitPhase = 0.5f
-        breathPhase = 0f
+        waveClock = 0.7f
+        riseClock = 0f
+        shimmerClock = 0f
     }
 
     Box(
@@ -149,81 +177,172 @@ fun ReactiveOledBackground(
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
 
-            val breathWave = 0.5f + 0.5f * sin(breathPhase)
-            val pulseScale = 1f + (0.06f + 0.08f * activityIntensity) * (breathWave - 0.5f)
-            val activeAlphaBoost = 1f + 0.30f * activityIntensity * (0.45f + 0.55f * breathWave)
+            val breath = 0.5f + 0.5f * sin(shimmerClock)
+            val energyBoost = 1f + 0.32f * activityIntensity * (0.5f + 0.5f * breath)
+            val parallaxX = tabParallax * (w * 0.12f)
 
-            // Nebulosa superior carmesí con paralaje horizontal suave por pestaña
-            val nebula1Center = Offset(
-                x = w * (0.80f - tabParallax * 0.11f + 0.08f * cos(orbitPhase)),
-                y = h * (0.12f + 0.05f * sin(orbitPhase * 1.15f))
+            // 1. Auras OLED carmesí de profundidad (esquina superior derecha + contra-aura inferior izquierda)
+            val aura1Center = Offset(
+                x = w * (0.86f + 0.08f * cos(waveClock)) - parallaxX * 0.7f,
+                y = h * (0.10f + 0.06f * sin(waveClock * 1.1f))
             )
-            val nebula1Radius = (w * 0.86f) * pulseScale
+            val aura1Radius = w * (0.95f + 0.08f * breath)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        primary.copy(alpha = (0.20f * activeAlphaBoost).coerceAtMost(0.32f)),
-                        primary.copy(alpha = (0.07f * activeAlphaBoost).coerceAtMost(0.14f)),
+                        primary.copy(alpha = (0.28f * energyBoost).coerceAtMost(0.42f)),
+                        primary.copy(alpha = (0.11f * energyBoost).coerceAtMost(0.20f)),
                         Color.Transparent
                     ),
-                    center = nebula1Center,
-                    radius = nebula1Radius
+                    center = aura1Center,
+                    radius = aura1Radius
                 ),
-                radius = nebula1Radius,
-                center = nebula1Center
+                radius = aura1Radius,
+                center = aura1Center
             )
 
-            // Nebulosa inferior rubí en contrafase
-            val nebula2Center = Offset(
-                x = w * (0.18f + tabParallax * 0.09f + 0.09f * sin(orbitPhase * 0.85f)),
-                y = h * (0.86f + 0.05f * cos(orbitPhase * 0.9f))
+            val aura2Center = Offset(
+                x = w * (0.12f + 0.09f * sin(waveClock * 0.8f)) + parallaxX * 0.55f,
+                y = h * (0.84f + 0.06f * cos(waveClock * 0.9f))
             )
-            val nebula2Radius = (w * 0.72f) * (2f - pulseScale).coerceIn(0.88f, 1.14f)
+            val aura2Radius = w * 0.82f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        secondary.copy(alpha = (0.12f * activeAlphaBoost).coerceAtMost(0.22f)),
-                        primary.copy(alpha = (0.04f * activeAlphaBoost).coerceAtMost(0.09f)),
+                        secondary.copy(alpha = (0.18f * energyBoost).coerceAtMost(0.28f)),
+                        primary.copy(alpha = (0.06f * energyBoost).coerceAtMost(0.12f)),
                         Color.Transparent
                     ),
-                    center = nebula2Center,
-                    radius = nebula2Radius
+                    center = aura2Center,
+                    radius = aura2Radius
                 ),
-                radius = nebula2Radius,
-                center = nebula2Center
+                radius = aura2Radius,
+                center = aura2Center
             )
 
-            // Micro-partículas bokeh flotantes (desactivadas en modo reducir animaciones)
             if (!reduceAnimations) {
-                val parallaxSpanPx = w * 0.075f
-                for (p in particles) {
-                    val angle = orbitPhase * p.driftSpeed + p.phaseOffset
-                    val driftX = cos(angle) * (w * 0.022f) * p.depth
-                    val driftY = sin(angle * 0.9f) * (h * 0.018f) * p.depth
-                    val px = (w * p.xFraction) - (tabParallax * parallaxSpanPx * p.depth) + driftX
-                    val py = (h * p.yFraction) + driftY
-                    val radiusPx = p.radiusDp.dp.toPx() * (0.92f + 0.16f * breathWave)
-                    val twinkle = 0.70f + 0.30f * sin(breathPhase + p.phaseOffset)
-                    val tint = if (p.isSecondaryTint) secondary else primary
-                    val alpha = (p.baseAlpha * twinkle * activeAlphaBoost).coerceIn(0.03f, 0.34f)
+                // 2. Tres cintas de luz fluida estilo PS5 cruzando en diagonal el lienzo OLED
+                val ribbonBrushMain = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        primary.copy(alpha = (0.16f * energyBoost).coerceAtMost(0.26f)),
+                        secondary.copy(alpha = (0.22f * energyBoost).coerceAtMost(0.32f)),
+                        primary.copy(alpha = (0.14f * energyBoost).coerceAtMost(0.22f)),
+                        Color.Transparent
+                    ),
+                    start = Offset(-w * 0.1f, h * 0.92f),
+                    end = Offset(w * 1.1f, h * 0.06f)
+                )
 
+                val ribbonBrushHighlight = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color(0xFFFF7A87).copy(alpha = (0.20f * energyBoost).coerceAtMost(0.34f)),
+                        primary.copy(alpha = (0.26f * energyBoost).coerceAtMost(0.38f)),
+                        Color.Transparent
+                    ),
+                    start = Offset(0f, h * 0.85f),
+                    end = Offset(w, h * 0.12f)
+                )
+
+                val ampA = h * (0.065f + 0.025f * activityIntensity)
+                val shiftA = sin(waveClock) * ampA
+                val shiftB = cos(waveClock * 1.15f + 1.2f) * ampA * 1.15f
+                val shiftC = sin(waveClock * 0.85f + 2.6f) * ampA * 0.9f
+
+                // Banda ancha suave (velo de seda carmesí)
+                ribbonPathA.reset()
+                ribbonPathA.moveTo(-w * 0.18f - parallaxX * 0.5f, h * 0.86f + shiftA * 0.6f)
+                ribbonPathA.cubicTo(
+                    w * 0.22f - parallaxX * 0.35f, h * 0.62f - shiftB,
+                    w * 0.68f - parallaxX * 0.45f, h * 0.42f + shiftA,
+                    w * 1.18f - parallaxX * 0.5f, h * 0.08f - shiftC * 0.5f
+                )
+                drawPath(
+                    path = ribbonPathA,
+                    brush = ribbonBrushMain,
+                    style = Stroke(width = w * 0.24f, cap = StrokeCap.Round)
+                )
+
+                // Banda media luminosa
+                ribbonPathB.reset()
+                ribbonPathB.moveTo(-w * 0.15f - parallaxX * 0.75f, h * 0.94f - shiftC * 0.5f)
+                ribbonPathB.cubicTo(
+                    w * 0.30f - parallaxX * 0.6f, h * 0.54f + shiftA * 1.1f,
+                    w * 0.64f - parallaxX * 0.7f, h * 0.48f - shiftB * 0.9f,
+                    w * 1.15f - parallaxX * 0.8f, h * 0.16f + shiftA * 0.6f
+                )
+                drawPath(
+                    path = ribbonPathB,
+                    brush = ribbonBrushHighlight,
+                    style = Stroke(width = w * 0.085f, cap = StrokeCap.Round)
+                )
+
+                // Filamento fino de seda brillante (efecto reflejo cristalino PS5)
+                ribbonPathC.reset()
+                ribbonPathC.moveTo(-w * 0.12f - parallaxX * 0.9f, h * 0.80f + shiftB * 0.45f)
+                ribbonPathC.cubicTo(
+                    w * 0.28f - parallaxX * 0.8f, h * 0.68f - shiftA * 0.9f,
+                    w * 0.74f - parallaxX * 0.85f, h * 0.32f + shiftC * 1.1f,
+                    w * 1.12f - parallaxX * 0.95f, h * 0.04f - shiftB * 0.4f
+                )
+                drawPath(
+                    path = ribbonPathC,
+                    brush = ribbonBrushHighlight,
+                    style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // 3. Campo continuo de 30 partículas luminosas ascendiendo en diagonal (3 planos)
+                for (p in particles) {
+                    val progressY = (p.ySeed - riseClock * p.riseSpeed + 2f) % 1f
+                    val progressX = (p.xSeed + riseClock * p.riseSpeed * 0.28f) % 1f
+
+                    // Fade orgánico al entrar abajo y salir arriba
+                    val edgeFade = when {
+                        progressY < 0.14f -> progressY / 0.14f
+                        progressY > 0.86f -> (1f - progressY) / 0.14f
+                        else -> 1f
+                    }.coerceIn(0f, 1f)
+
+                    val swayPx = sin(waveClock + p.swayPhase) * (w * 0.028f) * p.depth
+                    val px = (w * progressX) - (parallaxX * p.depth) + swayPx
+                    val py = h * progressY
+
+                    val twinkle = 0.62f + 0.38f * sin(shimmerClock + p.swayPhase)
+                    val radiusPx = p.radiusDp.dp.toPx() * (0.90f + 0.22f * twinkle)
+                    val alpha = (p.baseAlpha * twinkle * edgeFade * energyBoost).coerceIn(0f, 0.75f)
+                    if (alpha < 0.02f) continue
+
+                    val tint = if (p.warmTint) Color(0xFFFF8C96) else primary
+                    val center = Offset(px, py)
+
+                    // Halo suave exterior
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                tint.copy(alpha = alpha),
-                                tint.copy(alpha = alpha * 0.35f),
+                                tint.copy(alpha = alpha * 0.85f),
+                                tint.copy(alpha = alpha * 0.28f),
                                 Color.Transparent
                             ),
-                            center = Offset(px, py),
-                            radius = radiusPx * 2.2f
+                            center = center,
+                            radius = radiusPx * 2.6f
                         ),
-                        radius = radiusPx * 2.2f,
-                        center = Offset(px, py)
+                        radius = radiusPx * 2.6f,
+                        center = center
                     )
+
+                    // Núcleo nítido luminoso en partículas de plano medio/cercano
+                    if (p.depth >= 0.8f) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = (alpha * 0.55f).coerceAtMost(0.45f)),
+                            radius = (radiusPx * 0.35f).coerceAtLeast(1.2f),
+                            center = center
+                        )
+                    }
                 }
             }
 
-            // Destello breve al completarse una descarga
+            // 4. Destello breve al completarse una descarga
             val flashProgress = completionFlash.value
             if (flashProgress > 0.001f && flashProgress < 0.999f) {
                 val bell = sin(flashProgress * PI).toFloat().coerceIn(0f, 1f)
@@ -232,8 +351,8 @@ fun ReactiveOledBackground(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            StatusSuccess.copy(alpha = 0.16f * bell),
-                            primary.copy(alpha = 0.08f * bell),
+                            StatusSuccess.copy(alpha = 0.22f * bell),
+                            primary.copy(alpha = 0.12f * bell),
                             Color.Transparent
                         ),
                         center = flashCenter,

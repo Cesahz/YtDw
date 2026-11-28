@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FileCopy
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
@@ -114,6 +115,7 @@ import com.mediavault.core.url.UrlExtractor
 fun HomeScreen(
     urlInput: String,
     searchQuery: String = "",
+    searchSuggestions: List<String> = emptyList(),
     searchResults: List<SearchResult> = emptyList(),
     recentSearches: List<String> = emptyList(),
     isSearching: Boolean = false,
@@ -125,9 +127,12 @@ fun HomeScreen(
     tasks: List<DownloadTask>,
     vaultItemCount: Int,
     foldersForMode: List<VaultFolderInfo>,
+    audioFolders: List<VaultFolderInfo> = foldersForMode,
+    videoFolders: List<VaultFolderInfo> = foldersForMode,
     hasStoragePermission: Boolean,
     onUrlChange: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit = {},
+    onSelectSuggestion: (String) -> Unit = {},
     onSubmitSearch: (String?) -> Unit = {},
     onClearSearch: () -> Unit = {},
     onClearRecentSearches: () -> Unit = {},
@@ -135,6 +140,7 @@ fun HomeScreen(
     onMoveLinksToSearch: () -> Unit = {},
     onPlaySearchResult: (SearchResult) -> Unit = {},
     onDownloadSearchResult: (SearchResult, MediaMode) -> Unit = { _, _ -> },
+    onDownloadSearchResultWithConfig: (SearchResult, DownloadConfig) -> Unit = { res, cfg -> onDownloadSearchResult(res, cfg.mode) },
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onEnqueue: () -> Unit,
     onCreateFolder: (MediaMode, String) -> Unit,
@@ -342,8 +348,59 @@ fun HomeScreen(
                 )
             }
 
+            // Sugerencias de autocompletado en vivo al escribir
+            if (searchSuggestions.isNotEmpty() && searchResults.isEmpty() && !isSearching && !searchLooksLikeUrl) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        searchSuggestions.take(6).forEachIndexed { idx, suggestion ->
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectSuggestion(suggestion) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = "Completar búsqueda",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { onSearchQueryChange(suggestion) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Historial local reciente (sin cuentas, borrable)
-            if (recentSearches.isNotEmpty() && searchResults.isEmpty() && !isSearching) {
+            if (recentSearches.isNotEmpty() && searchResults.isEmpty() && searchSuggestions.isEmpty() && !isSearching) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -598,7 +655,7 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             val ctaLabel = when {
                 isResolvingLinks -> "ANALIZANDO PLAYLIST..."
@@ -607,12 +664,27 @@ fun HomeScreen(
                 activeCount > 0 -> "AÑADIR A COLA"
                 else -> "DESCARGAR AHORA"
             }
-            PrimaryActionButton(
-                text = ctaLabel,
-                icon = Icons.Rounded.Download,
-                enabled = extractedUrls.isNotEmpty() && engineState.phase == EnginePhase.READY && !isResolvingLinks,
-                onClick = onEnqueue
-            )
+            if (extractedUrls.isNotEmpty()) {
+                PrimaryActionButton(
+                    text = ctaLabel,
+                    icon = Icons.Rounded.Download,
+                    enabled = engineState.phase == EnginePhase.READY && !isResolvingLinks,
+                    onClick = onEnqueue
+                )
+            } else {
+                // Botón sobrio cuando no hay enlace pegado para no ser insistente al usar YtDw como reproductor
+                FilledTonalButton(
+                    onClick = onEnqueue,
+                    enabled = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Pega un enlace para descargar")
+                }
+            }
         }
 
         // Indicadores rápidos tocables
@@ -646,21 +718,22 @@ fun HomeScreen(
         Spacer(Modifier.height(10.dp))
     }
 
-    // Hoja rápida al tocar el botón descargar de un resultado del buscador
+    // Hoja completa al tocar el botón descargar de un resultado del buscador (calidad, formato y carpeta)
     searchResultForDownloadSheet?.let { selected ->
+        var sheetConfig by remember(selected.videoId) { mutableStateOf(config) }
+        val sheetFolders = if (sheetConfig.mode == MediaMode.AUDIO) audioFolders else videoFolders
+
         ModalBottomSheet(
             onDismissRequest = { searchResultForDownloadSheet = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
-            val videoLabel = config.videoQuality.maxHeight?.let { "${it}p MP4" } ?: "Máxima MP4"
-            val audioLabel = "${config.audioFormat.extension.uppercase()} • ${config.audioBitrate.kbps} kbps"
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 26.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = selected.title,
@@ -668,31 +741,86 @@ fun HomeScreen(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    overflow = TextOverflow.Ellipsis
                 )
-                SheetActionRow(
-                    title = "Descargar Audio",
-                    subtitle = "$audioLabel • ${config.customFolder ?: "Automático"}",
-                    icon = Icons.Rounded.AudioFile,
-                    tint = MaterialTheme.colorScheme.primary,
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModeSelectorTile(
+                        label = "Solo Audio",
+                        icon = Icons.Rounded.AudioFile,
+                        selected = sheetConfig.mode == MediaMode.AUDIO,
+                        onClick = { sheetConfig = sheetConfig.copy(mode = MediaMode.AUDIO, customFolder = null) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ModeSelectorTile(
+                        label = "Video MP4",
+                        icon = Icons.Rounded.VideoFile,
+                        selected = sheetConfig.mode == MediaMode.VIDEO,
+                        onClick = { sheetConfig = sheetConfig.copy(mode = MediaMode.VIDEO, customFolder = null) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (sheetConfig.mode == MediaMode.AUDIO) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Formato de audio", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        ChipRow(
+                            items = AudioFormat.entries,
+                            selected = sheetConfig.audioFormat,
+                            labelOf = { it.extension.uppercase() },
+                            onSelect = { sheetConfig = sheetConfig.copy(audioFormat = it) }
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Calidad de audio", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        ChipRow(
+                            items = AudioBitrate.entries,
+                            selected = sheetConfig.audioBitrate,
+                            labelOf = { "${it.kbps} kbps" },
+                            onSelect = { sheetConfig = sheetConfig.copy(audioBitrate = it) }
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Resolución de video", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        ChipRow(
+                            items = VideoQuality.entries,
+                            selected = sheetConfig.videoQuality,
+                            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Máxima" },
+                            onSelect = { sheetConfig = sheetConfig.copy(videoQuality = it) }
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Carpeta de destino", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    val folderOptions = remember(sheetFolders) { listOf<String?>(null) + sheetFolders.map { it.name } }
+                    ChipRow(
+                        items = folderOptions,
+                        selected = sheetConfig.customFolder,
+                        labelOf = { it ?: "Automático" },
+                        onSelect = { sheetConfig = sheetConfig.copy(customFolder = it) }
+                    )
+                }
+
+                Button(
                     onClick = {
                         searchResultForDownloadSheet = null
-                        onDownloadSearchResult(selected, MediaMode.AUDIO)
-                    }
-                )
+                        onDownloadSearchResultWithConfig(selected, sheetConfig)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Descargar ahora")
+                }
+
                 SheetActionRow(
-                    title = "Descargar Video",
-                    subtitle = "$videoLabel • ${config.customFolder ?: "Automático"}",
-                    icon = Icons.Rounded.VideoFile,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    onClick = {
-                        searchResultForDownloadSheet = null
-                        onDownloadSearchResult(selected, MediaMode.VIDEO)
-                    }
-                )
-                SheetActionRow(
-                    title = "Reproducir ahora",
+                    title = "Reproducir vista previa",
                     subtitle = "Abrir en el reproductor integrado",
                     icon = Icons.Rounded.PlayArrow,
                     onClick = {

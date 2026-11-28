@@ -197,6 +197,7 @@ private fun YtDwRoot(
     val settingsSection by viewModel.settingsSection.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
@@ -386,6 +387,7 @@ private fun YtDwRoot(
                                         HomeScreen(
                                             urlInput = urlInput,
                                             searchQuery = searchQuery,
+                                            searchSuggestions = searchSuggestions,
                                             searchResults = searchResults,
                                             recentSearches = recentSearches,
                                             isSearching = isSearching,
@@ -397,9 +399,12 @@ private fun YtDwRoot(
                                             tasks = tasks,
                                             vaultItemCount = libraryState.items.size,
                                             foldersForMode = foldersForMode,
+                                            audioFolders = libraryState.audioFolders,
+                                            videoFolders = libraryState.videoFolders,
                                             hasStoragePermission = hasStoragePermission,
                                             onUrlChange = viewModel::updateUrlInput,
                                             onSearchQueryChange = viewModel::updateSearchQuery,
+                                            onSelectSuggestion = { viewModel.submitSearch(it) },
                                             onSubmitSearch = viewModel::submitSearch,
                                             onClearSearch = viewModel::clearSearch,
                                             onClearRecentSearches = viewModel::clearRecentSearches,
@@ -407,6 +412,7 @@ private fun YtDwRoot(
                                             onMoveLinksToSearch = viewModel::moveLinkInputToSearch,
                                             onPlaySearchResult = viewModel::playSearchResult,
                                             onDownloadSearchResult = viewModel::downloadSearchResult,
+                                            onDownloadSearchResultWithConfig = viewModel::downloadSearchResultWithConfig,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onEnqueue = viewModel::enqueueFromInput,
                                             onCreateFolder = viewModel::createFolder,
@@ -422,6 +428,7 @@ private fun YtDwRoot(
                                             tasks = tasks,
                                             onCancel = viewModel::cancelTask,
                                             onRetry = viewModel::retryTask,
+                                            onOpenCompletedTask = viewModel::openCompletedTask,
                                             onClearFinished = viewModel::clearFinishedTasks
                                         )
                                     }
@@ -475,21 +482,31 @@ private fun YtDwRoot(
                 }
             }
 
-            // Reproductor nativo expandido (audio y video, online y offline)
+            // Reproductor nativo expandido (estilo YouTube para video + modo música para audio/Bóveda)
             PlayerOverlay(
                 playerState = playerState,
                 exoPlayer = activeExoPlayer,
+                reduceAnimations = reduceAnimations,
+                downloadConfig = config,
+                audioFolders = libraryState.audioFolders,
+                videoFolders = libraryState.videoFolders,
                 onCollapse = { viewModel.setPlayerExpanded(false) },
                 onClose = viewModel::closePlayer,
                 onTogglePlayPause = viewModel::togglePlayPause,
                 onSeekTo = viewModel::seekPlayerTo,
+                onSeekBy = viewModel::seekPlayerBy,
                 onNext = viewModel::playerNext,
                 onPrevious = viewModel::playerPrevious,
                 onToggleShuffle = viewModel::togglePlayerShuffle,
                 onCycleRepeat = viewModel::cyclePlayerRepeat,
+                onJumpToQueuePosition = viewModel::jumpToQueuePosition,
+                onMoveQueueItem = viewModel::moveQueueItem,
                 onToggleFullscreen = viewModel::setPlayerFullscreen,
                 onSwitchOnlineMode = viewModel::switchOnlinePlayerMode,
-                onDownloadOnlineTrack = viewModel::downloadOnlineTrack
+                onSelectQuality = viewModel::selectPlayerQuality,
+                onRetryStream = viewModel::retryOnlinePlayer,
+                onPlayRelatedVideo = viewModel::playSearchResult,
+                onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig
             )
 
             // Diálogo de resolución de duplicados estilo Windows (global para Inicio, Buscador y Reproductor)

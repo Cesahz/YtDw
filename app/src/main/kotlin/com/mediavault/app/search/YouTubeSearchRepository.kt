@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 data class ResolvedPlaylistEntry(
     val videoId: String,
@@ -43,6 +44,67 @@ class YouTubeSearchRepository(
             }
 
             runCatching { queryYtDlpFallback(clean, maxResults.coerceAtMost(12)) }
+        }
+
+    suspend fun fetchSuggestions(query: String, maxSuggestions: Int = 7): List<String> =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.length < 2) return@withContext emptyList()
+            runCatching {
+                val encoded = URLEncoder.encode(clean, "UTF-8")
+                val url = URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=es&q=$encoded")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                    connectTimeout = 4_000
+                    readTimeout = 4_000
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+                    )
+                }
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching emptyList()
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                InnerTubeSearchParser.parseSuggestions(body, maxSuggestions = maxSuggestions)
+            }.getOrDefault(emptyList())
+        }
+
+    suspend fun fetchRelatedVideos(videoId: String, maxResults: Int = 14): List<SearchResult> =
+        withContext(Dispatchers.IO) {
+            if (videoId.length != 11) return@withContext emptyList()
+            runCatching {
+                val endpoint = URL("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+                val payload = """
+                    {
+                      "videoId": "$videoId",
+                      "context": {
+                        "client": {
+                          "clientName": "WEB",
+                          "clientVersion": "2.20261101.00.00",
+                          "hl": "es",
+                          "gl": "US"
+                        }
+                      }
+                    }
+                """.trimIndent()
+                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    instanceFollowRedirects = true
+                    connectTimeout = 7_000
+                    readTimeout = 9_000
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+                    )
+                    setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                }
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching emptyList()
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                InnerTubeSearchParser.parseRelatedVideos(body, excludeVideoId = videoId, maxResults = maxResults)
+            }.getOrDefault(emptyList())
         }
 
     suspend fun resolvePlaylist(playlistUrl: String): ResolvedPlaylist? = withContext(Dispatchers.IO) {
