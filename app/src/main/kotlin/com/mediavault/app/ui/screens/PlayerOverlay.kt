@@ -114,6 +114,7 @@ import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.LocalMediaThumbnail
+import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.CrimsonPrimary
@@ -335,6 +336,7 @@ fun PlayerOverlay(
                     track = track,
                     playerState = playerState,
                     exoPlayer = exoPlayer,
+                    reduceAnimations = reduceAnimations,
                     onCollapse = onCollapse,
                     onClose = onClose,
                     onTogglePlayPause = onTogglePlayPause,
@@ -522,6 +524,7 @@ private fun YouTubeStyleVideoStage(
     track: PlayableTrack,
     playerState: PlayerUiState,
     exoPlayer: ExoPlayer?,
+    reduceAnimations: Boolean,
     onCollapse: () -> Unit,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -757,14 +760,21 @@ private fun YouTubeStyleVideoStage(
             )
         )
 
-        // Zona inferior desplazable: metadatos, acciones discretas y videos relacionados ("A continuación")
-        LazyColumn(
+        // Zona inferior desplazable con fondo OLED vivo (cintas carmesí y partículas sutiles)
+        ReactiveOledBackground(
+            selectedTabIndex = 2,
+            isActivityActive = playerState.isPlaying,
+            completionPulseCount = 0,
+            reduceAnimations = reduceAnimations,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .weight(1f)
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             item(key = "header_meta") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -957,6 +967,7 @@ private fun YouTubeStyleVideoStage(
                 }
             }
         }
+        }
     }
 }
 
@@ -987,21 +998,19 @@ private fun AudioMusicPlayerStage(
     val sliderPos = if (dragging) dragPos else playerState.positionMs.toFloat().coerceIn(0f, duration.toFloat())
     val hasPlaylistControls = track.isLocal && playerState.queueState.tracks.size > 1
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF1A070B),
-                        Color(0xFF090406),
-                        Color.Black
-                    )
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
+    ReactiveOledBackground(
+        selectedTabIndex = 1,
+        isActivityActive = playerState.isPlaying,
+        completionPulseCount = 0,
+        reduceAnimations = reduceAnimations,
+        modifier = Modifier.fillMaxSize()
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1324,6 +1333,7 @@ private fun AudioMusicPlayerStage(
 
             Spacer(Modifier.height(16.dp))
         }
+    }
     }
 }
 

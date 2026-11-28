@@ -73,6 +73,7 @@ class YtDwPlayerController(
     private var progressJob: Job? = null
     private var resolveJob: Job? = null
     private var relatedJob: Job? = null
+    private var autoRefreshAttemptedKey: String? = null
 
     private val _activeExoPlayer = MutableStateFlow<ExoPlayer?>(null)
     val activeExoPlayer: StateFlow<ExoPlayer?> = _activeExoPlayer.asStateFlow()
@@ -101,21 +102,46 @@ class YtDwPlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             stopProgressTicker()
-            // Si falló un stream adaptativo en línea y existe fallback muxed, intentar automáticamente una vez
             val current = _uiState.value
             val stream = current.resolvedStream
             val track = current.currentTrack
-            if (track != null && !track.isLocal && stream != null && !stream.muxedFallbackUrl.isNullOrBlank() &&
-                track.sourceUri != stream.muxedFallbackUrl
-            ) {
-                val fallbackTrack = track.copy(sourceUri = stream.muxedFallbackUrl!!)
-                _uiState.value = current.copy(
-                    currentTrack = fallbackTrack,
-                    errorMessage = null,
-                    isBuffering = true
-                )
-                startHttpSingleSource(fallbackTrack, stream.userAgent, resumePosMs = current.positionMs)
-                return
+            val resumeAt = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: current.positionMs
+
+            if (track != null && !track.isLocal) {
+                val vid = track.videoId
+                val url = track.originalUrl
+                val refreshKey = "${vid}_${track.isVideo}_${current.selectedVideoHeight}"
+                val isRecoverableHttp = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+
+                // Auto-recuperación transparente: si el CDN devolvió 403/HTTP inválido (p. ej. al cambiar
+                // de Video a Solo audio), refresca el stream y retoma en el mismo segundo sin mostrar error.
+                if (isRecoverableHttp && vid != null && url != null && autoRefreshAttemptedKey != refreshKey) {
+                    autoRefreshAttemptedKey = refreshKey
+                    refreshOnlineStreamAtPosition(
+                        track = track,
+                        videoId = vid,
+                        originalUrl = url,
+                        audioOnly = !track.isVideo,
+                        resumePosMs = resumeAt
+                    )
+                    return
+                }
+
+                // Segundo respaldo: intentar fallback muxed si aún no se probó
+                if (stream != null && !stream.muxedFallbackUrl.isNullOrBlank() &&
+                    track.sourceUri != stream.muxedFallbackUrl
+                ) {
+                    val fallbackTrack = track.copy(sourceUri = stream.muxedFallbackUrl!!)
+                    _uiState.value = current.copy(
+                        currentTrack = fallbackTrack,
+                        errorMessage = null,
+                        isBuffering = true
+                    )
+                    startHttpSingleSource(fallbackTrack, stream.userAgent, resumePosMs = resumeAt)
+                    return
+                }
             }
 
             _uiState.value = _uiState.value.copy(
@@ -184,6 +210,7 @@ class YtDwPlayerController(
     fun playOnlineSearchResult(result: SearchResult, audioOnly: Boolean = false) {
         resolveJob?.cancel()
         relatedJob?.cancel()
+        autoRefreshAttemptedKey = null
 
         val subtitle = listOf(result.channelName, result.durationLabel)
             .filter { it.isNotBlank() }
@@ -305,8 +332,9 @@ class YtDwPlayerController(
     }
 
     /**
-     * Cambia al instante entre Video y Solo Audio conservando el segundo exacto,
-     * reutilizando el stream ya resuelto en memoria (0 consultas extra de red).
+     * Cambia entre Video y Solo Audio conservando el segundo exacto.
+     * Cierra limpiamente el socket anterior antes de iniciar la nueva fuente y, ante cualquier
+     * rechazo HTTP del CDN, re-resuelve automáticamente el stream sin interrumpir al usuario.
      */
     fun switchOnlineStreamMode(audioOnly: Boolean) {
         val current = _uiState.value
@@ -320,7 +348,10 @@ class YtDwPlayerController(
 
         val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: current.positionMs
         val updatedTrack = track.copy(isVideo = !audioOnly)
+        autoRefreshAttemptedKey = null
         mainScope.launch {
+            exoPlayer?.stop()
+            exoPlayer?.clearMediaItems()
             _uiState.value = current.copy(
                 currentTrack = updatedTrack,
                 isFullscreenVideo = if (audioOnly) false else current.isFullscreenVideo,
@@ -328,6 +359,43 @@ class YtDwPlayerController(
                 errorMessage = null
             )
             playResolvedOnlineStream(updatedTrack, stream, current.selectedVideoHeight, resumePosMs = currentPos)
+        }
+    }
+
+    private fun refreshOnlineStreamAtPosition(
+        track: PlayableTrack,
+        videoId: String,
+        originalUrl: String,
+        audioOnly: Boolean,
+        resumePosMs: Long
+    ) {
+        resolveJob?.cancel()
+        resolveJob = mainScope.launch {
+            exoPlayer?.stop()
+            exoPlayer?.clearMediaItems()
+            _uiState.value = _uiState.value.copy(
+                isBuffering = true,
+                errorMessage = null
+            )
+            val fresh = streamResolver.resolve(videoId, originalUrl, audioOnly)
+            if (fresh == null || !fresh.isPlayable) {
+                _uiState.value = _uiState.value.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = "No se pudo reconectar el stream. Toca Reintentar."
+                )
+                return@launch
+            }
+            val current = _uiState.value
+            val chosenHeight = fresh.selectVideoVariant(current.selectedVideoHeight)?.height
+                ?: current.selectedVideoHeight
+            _uiState.value = current.copy(
+                resolvedStream = fresh,
+                availableVideoQualities = fresh.videoVariants.map { it.height },
+                selectedVideoHeight = chosenHeight,
+                errorMessage = null
+            )
+            playResolvedOnlineStream(track, fresh, chosenHeight, resumePosMs = resumePosMs)
         }
     }
 
@@ -341,7 +409,10 @@ class YtDwPlayerController(
         if (track.isLocal || !track.isVideo) return
 
         val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: current.positionMs
+        autoRefreshAttemptedKey = null
         mainScope.launch {
+            exoPlayer?.stop()
+            exoPlayer?.clearMediaItems()
             _uiState.value = current.copy(
                 selectedVideoHeight = height,
                 isBuffering = true,
