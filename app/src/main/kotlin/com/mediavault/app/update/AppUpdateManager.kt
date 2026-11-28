@@ -28,7 +28,7 @@ enum class AppUpdatePhase {
 
 data class AppUpdateState(
     val phase: AppUpdatePhase = AppUpdatePhase.IDLE,
-    val currentVersion: String = "0.2.2-rc.1",
+    val currentVersion: String = "0.2.2",
     val repoSlug: String = "",
     val release: AppReleaseInfo? = null,
     val downloadProgress: Float = 0f,

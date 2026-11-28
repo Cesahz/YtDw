@@ -11,7 +11,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F4F4F7?style=for-the-badge)](LICENSE)
 
-[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión](docs/releases/v0.2.1.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión](docs/releases/v0.2.2.md) · [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -60,6 +60,7 @@
 
 | Versión | Notas |
 | :--- | :--- |
+| `v0.2.2` | [docs/releases/v0.2.2.md](docs/releases/v0.2.2.md) |
 | `v0.2.1` | [docs/releases/v0.2.1.md](docs/releases/v0.2.1.md) |
 | `v0.2.0` | [docs/releases/v0.2.0.md](docs/releases/v0.2.0.md) |
 | `v0.1.2` | [docs/releases/v0.1.2.md](docs/releases/v0.1.2.md) |
