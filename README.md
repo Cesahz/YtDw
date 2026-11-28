@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/ytdw-icon.png" width="112" alt="YtDw Icon" />
+
 # YtDw
 
 **Native Android Audio & Video Download Manager**  
