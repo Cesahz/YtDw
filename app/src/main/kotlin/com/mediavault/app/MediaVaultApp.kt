@@ -8,6 +8,7 @@ import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.app.engine.AndroidEngineBridge
 import com.mediavault.app.service.DownloadForegroundService
+import com.mediavault.app.update.AppUpdateManager
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.queue.DownloadQueueEngine
 import com.mediavault.core.storage.VaultPathPolicy
@@ -34,6 +35,8 @@ class MediaVaultApp : Application() {
         private set
     lateinit var queueEngine: DownloadQueueEngine
         private set
+    lateinit var appUpdateManager: AppUpdateManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -50,6 +53,7 @@ class MediaVaultApp : Application() {
             executor = engineBridge,
             maxConcurrentDownloads = DownloadConfig.MAX_WORKERS
         )
+        appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME)
 
         // Inicializacion en segundo plano al arrancar y persistencia reactiva del historial en Room
         appScope.launch {

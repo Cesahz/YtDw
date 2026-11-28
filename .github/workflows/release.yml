@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-release:
-    name: Build & Publish Signed arm64 APK
+    name: Test, Build & Publish Signed YtDw APK
     runs-on: ubuntu-latest
 
     steps:
@@ -46,32 +46,35 @@ jobs:
           if [[ "$TAG" == v* ]]; then
             VER="${TAG#v}"
           else
-            VER="0.1.0-manual.${GITHUB_RUN_NUMBER}"
+            VER="1.0.0-manual.${GITHUB_RUN_NUMBER}"
             TAG="v${VER}"
           fi
           IS_PRERELEASE="false"
           if [[ "$TAG" == *"-alpha"* || "$TAG" == *"-beta"* || "$TAG" == *"-rc"* ]]; then
             IS_PRERELEASE="true"
           fi
+          VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Run unit tests & build signed release APK
+      - name: Run unit & Compose UI tests + build signed release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           APP_VERSION_NAME: ${{ steps.meta.outputs.version }}
-          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          GITHUB_REPO: ${{ github.repository }}
         run: |
-          gradle :core:test :app:assembleRelease --no-daemon
+          gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
       - name: Prepare release artifacts
         run: |
           mkdir -p release-assets
-          APK_OUT="release-assets/app-${{ steps.meta.outputs.tag }}-arm64-v8a.apk"
+          APK_OUT="release-assets/YtDw-${{ steps.meta.outputs.tag }}-arm64-v8a.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh release-assets
@@ -81,7 +84,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: ${{ steps.meta.outputs.tag }}
+          name: YtDw ${{ steps.meta.outputs.tag }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: |

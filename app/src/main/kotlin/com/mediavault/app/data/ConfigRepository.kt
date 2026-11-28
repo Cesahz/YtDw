@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.mediavault.app.BuildConfig
 import com.mediavault.core.model.AudioBitrate
 import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
@@ -38,6 +39,8 @@ class ConfigRepository(private val context: Context) {
         val CUSTOM_FOLDER = stringPreferencesKey("custom_folder")
         val GENERATE_M3U8 = booleanPreferencesKey("generate_m3u8")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val INCLUDE_PRERELEASES = booleanPreferencesKey("include_prereleases")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -71,6 +74,14 @@ class ConfigRepository(private val context: Context) {
             ?: ThemeMode.OLED_DARK
     }
 
+    val githubRepoFlow: Flow<String> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.GITHUB_REPO]?.takeIf { it.isNotBlank() } ?: BuildConfig.GITHUB_REPO
+    }
+
+    val includePrereleasesFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.INCLUDE_PRERELEASES] ?: false
+    }
+
     suspend fun save(config: DownloadConfig) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.MODE] = config.mode.name
@@ -91,6 +102,20 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveThemeMode(themeMode: ThemeMode) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = themeMode.name
+        }
+    }
+
+    suspend fun saveGithubRepo(repoSlug: String) {
+        context.configDataStore.edit { prefs ->
+            val trimmed = repoSlug.trim()
+            if (trimmed.isBlank()) prefs.remove(Keys.GITHUB_REPO)
+            else prefs[Keys.GITHUB_REPO] = trimmed
+        }
+    }
+
+    suspend fun saveIncludePrereleases(enabled: Boolean) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.INCLUDE_PRERELEASES] = enabled
         }
     }
 }
