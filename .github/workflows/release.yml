@@ -24,6 +24,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Cache Robolectric Android runtime jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-m2-sdk34-v1
+          restore-keys: |
+            robolectric-m2-sdk34-
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
