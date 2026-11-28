@@ -38,6 +38,51 @@ class VaultLibraryRepository(
         File(policy.tempDir()).mkdirs()
         File(policy.tempDir(), ".nomedia").runCatching { createNewFile() }
         File(policy.metaDir(), ".nomedia").runCatching { createNewFile() }
+        migrateLegacySinglesFolder(MediaMode.AUDIO)
+        migrateLegacySinglesFolder(MediaMode.VIDEO)
+    }
+
+    /**
+     * Migra automáticamente la carpeta heredada `sueltos/` de versiones previas hacia `General/`
+     * para mantener una biblioteca limpia y uniforme sin perder ningún archivo descargado.
+     */
+    private fun migrateLegacySinglesFolder(mode: MediaMode) {
+        val root = File(policy.mediaRoot(mode))
+        val legacyDir = File(root, "sueltos")
+        if (!legacyDir.isDirectory) return
+
+        val children = legacyDir.listFiles().orEmpty()
+        val mediaFiles = children.filter { it.isFile && isMediaFile(it, mode) }
+        if (mediaFiles.isEmpty()) {
+            children.forEach { it.delete() }
+            legacyDir.delete()
+            return
+        }
+
+        val targetDir = File(root, policy.singlesFolderName)
+        if (!targetDir.exists()) targetDir.mkdirs()
+
+        val movedPaths = mutableListOf<String>()
+        for (file in mediaFiles) {
+            val dest = File(targetDir, file.name)
+            val ok = file.renameTo(dest) || runCatching {
+                file.copyTo(dest, overwrite = true)
+                file.delete()
+            }.getOrDefault(false)
+            if (ok) movedPaths += dest.absolutePath
+        }
+
+        // Eliminar playlist vieja y carpeta legacy si ya quedó vacía
+        File(legacyDir, "playlist.m3u8").delete()
+        val remaining = legacyDir.listFiles()
+        if (remaining == null || remaining.isEmpty()) {
+            legacyDir.delete()
+        }
+
+        if (movedPaths.isNotEmpty()) {
+            if (mode == MediaMode.AUDIO) rebuildM3u8(targetDir)
+            scanFiles(movedPaths)
+        }
     }
 
     fun listFolders(mode: MediaMode): List<VaultFolderInfo> {

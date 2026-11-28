@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 class DownloadForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var collectorJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -41,8 +42,14 @@ class DownloadForegroundService : Service() {
             app.queueEngine.tasks.value
                 .filter { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.POST_PROCESSING }
                 .forEach { app.queueEngine.cancel(it.id) }
+            collectorJob?.cancel()
+            collectorJob = null
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (collectorJob?.isActive == true) {
             return START_NOT_STICKY
         }
 
@@ -57,7 +64,7 @@ class DownloadForegroundService : Service() {
             startForeground(NOTIFICATION_ID, initialNotif)
         }
 
-        serviceScope.launch {
+        collectorJob = serviceScope.launch {
             app.queueEngine.tasks.collectLatest { tasks ->
                 val active = tasks.filter {
                     it.status == DownloadStatus.QUEUED ||
@@ -66,6 +73,7 @@ class DownloadForegroundService : Service() {
                 }
 
                 if (active.isEmpty()) {
+                    collectorJob = null
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return@collectLatest

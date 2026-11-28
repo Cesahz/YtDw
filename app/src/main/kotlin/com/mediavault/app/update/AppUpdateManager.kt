@@ -28,7 +28,7 @@ enum class AppUpdatePhase {
 
 data class AppUpdateState(
     val phase: AppUpdatePhase = AppUpdatePhase.IDLE,
-    val currentVersion: String = "0.1.1",
+    val currentVersion: String = "0.1.2",
     val repoSlug: String = "",
     val release: AppReleaseInfo? = null,
     val downloadProgress: Float = 0f,
@@ -216,6 +216,27 @@ class AppUpdateManager(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+    }
+
+    /**
+     * Limpia APKs de actualización ya instalados o temporales residuales de cacheDir/updates/.
+     */
+    fun cleanupStaleApks(): Long {
+        val updatesDir = File(context.cacheDir, "updates")
+        if (!updatesDir.isDirectory) return 0L
+        var freed = 0L
+        updatesDir.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name.endsWith(".apk") || file.name.endsWith(".tmp"))) {
+                val len = file.length()
+                if (file.delete()) freed += len
+            }
+        }
+        return freed
+    }
+
+    fun updatesCacheSizeBytes(): Long {
+        val updatesDir = File(context.cacheDir, "updates")
+        return com.mediavault.core.storage.TempStorageCleaner.calculateSizeBytes(updatesDir)
     }
 
     private fun fetchRelease(repoSlug: String, includePrereleases: Boolean): AppReleaseInfo? {

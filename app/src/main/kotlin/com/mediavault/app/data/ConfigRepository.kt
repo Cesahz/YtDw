@@ -41,6 +41,7 @@ class ConfigRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val INCLUDE_PRERELEASES = booleanPreferencesKey("include_prereleases")
+        val REACTIVE_BACKGROUND = booleanPreferencesKey("reactive_background")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -82,6 +83,10 @@ class ConfigRepository(private val context: Context) {
         prefs[Keys.INCLUDE_PRERELEASES] ?: false
     }
 
+    val reactiveBackgroundFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.REACTIVE_BACKGROUND] ?: true
+    }
+
     suspend fun save(config: DownloadConfig) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.MODE] = config.mode.name
@@ -116,6 +121,12 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveIncludePrereleases(enabled: Boolean) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.INCLUDE_PRERELEASES] = enabled
+        }
+    }
+
+    suspend fun saveReactiveBackground(enabled: Boolean) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.REACTIVE_BACKGROUND] = enabled
         }
     }
 }
