@@ -147,12 +147,15 @@ class VaultLibraryRepository(
         return null
     }
 
-    fun moveItemToFolder(itemPath: String, mode: MediaMode, targetFolderName: String): Boolean {
+    fun moveItemToFolder(itemPath: String, mode: MediaMode, targetFolderName: String): Boolean =
+        moveItemToFolderReturningFile(itemPath, mode, targetFolderName) != null
+
+    fun moveItemToFolderReturningFile(itemPath: String, mode: MediaMode, targetFolderName: String): File? {
         val src = File(itemPath)
-        if (!src.isFile) return false
-        val targetDir = createFolder(mode, targetFolderName) ?: return false
+        if (!src.isFile) return null
+        val targetDir = createFolder(mode, targetFolderName) ?: return null
         val dest = File(targetDir, src.name)
-        if (src.absolutePath == dest.absolutePath) return true
+        if (src.absolutePath == dest.absolutePath) return dest
 
         val moved = src.renameTo(dest) || runCatching {
             src.copyTo(dest, overwrite = true)
@@ -165,8 +168,48 @@ class VaultLibraryRepository(
                 rebuildM3u8(targetDir)
             }
             scanFiles(listOf(dest.absolutePath))
+            return dest
         }
-        return moved
+        return null
+    }
+
+    fun copyItemToFolder(itemPath: String, mode: MediaMode, targetFolderName: String): File? {
+        val src = File(itemPath)
+        if (!src.isFile) return null
+        val targetDir = createFolder(mode, targetFolderName) ?: return null
+        val dest = File(targetDir, src.name)
+        if (src.absolutePath == dest.absolutePath) return dest
+
+        val copied = runCatching {
+            src.copyTo(dest, overwrite = true)
+            true
+        }.getOrDefault(false)
+
+        if (copied) {
+            if (mode == MediaMode.AUDIO) {
+                rebuildM3u8(targetDir)
+            }
+            scanFiles(listOf(dest.absolutePath))
+            return dest
+        }
+        return null
+    }
+
+    fun findMostRecentFile(mode: MediaMode, folderName: String?, sinceMillis: Long): File? {
+        val root = File(policy.mediaRoot(mode))
+        if (!root.isDirectory) return null
+        val threshold = sinceMillis - 5_000L
+        val dirsToCheck = if (!folderName.isNullOrBlank()) {
+            val specific = File(root, folderName)
+            if (specific.isDirectory) listOf(specific) else root.listFiles()?.filter { it.isDirectory }.orEmpty()
+        } else {
+            root.listFiles()?.filter { it.isDirectory }.orEmpty()
+        }
+        return dirsToCheck
+            .asSequence()
+            .flatMap { it.listFiles().orEmpty().asSequence() }
+            .filter { it.isFile && isMediaFile(it, mode) && it.lastModified() >= threshold }
+            .maxByOrNull { it.lastModified() }
     }
 
     fun deleteItem(item: VaultMediaItem): Boolean {

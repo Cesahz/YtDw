@@ -859,7 +859,7 @@ fun formatBytes(bytes: Long): String {
 }
 
 internal object ThumbnailMemoryCache {
-    private val cache = LruCache<String, ImageBitmap>(20)
+    private val cache = LruCache<String, ImageBitmap>(36)
     fun get(url: String): ImageBitmap? = cache.get(url)
     fun put(url: String, bmp: ImageBitmap) { cache.put(url, bmp) }
     fun clear() { cache.evictAll() }

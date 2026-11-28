@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,28 +16,47 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileCopy
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -52,10 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -64,7 +86,9 @@ import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.PrimaryActionButton
+import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.SectionCard
+import com.mediavault.app.ui.components.SheetActionRow
 import com.mediavault.app.ui.components.StatPill
 import com.mediavault.app.ui.components.StatusBanner
 import com.mediavault.app.ui.theme.StatusDownloading
@@ -80,12 +104,21 @@ import com.mediavault.core.model.MediaMode
 import com.mediavault.core.model.VideoQuality
 import com.mediavault.core.queue.DownloadStatus
 import com.mediavault.core.queue.DownloadTask
+import com.mediavault.core.search.SearchResult
+import com.mediavault.core.storage.DuplicateAction
+import com.mediavault.core.storage.DuplicateConflict
 import com.mediavault.core.url.UrlExtractor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     urlInput: String,
+    searchQuery: String = "",
+    searchResults: List<SearchResult> = emptyList(),
+    recentSearches: List<String> = emptyList(),
+    isSearching: Boolean = false,
+    searchError: String? = null,
+    isResolvingLinks: Boolean = false,
     config: DownloadConfig,
     engineState: EngineState,
     appUpdateState: AppUpdateState,
@@ -94,6 +127,14 @@ fun HomeScreen(
     foldersForMode: List<VaultFolderInfo>,
     hasStoragePermission: Boolean,
     onUrlChange: (String) -> Unit,
+    onSearchQueryChange: (String) -> Unit = {},
+    onSubmitSearch: (String?) -> Unit = {},
+    onClearSearch: () -> Unit = {},
+    onClearRecentSearches: () -> Unit = {},
+    onMoveSearchToLinks: () -> Unit = {},
+    onMoveLinksToSearch: () -> Unit = {},
+    onPlaySearchResult: (SearchResult) -> Unit = {},
+    onDownloadSearchResult: (SearchResult, MediaMode) -> Unit = { _, _ -> },
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onEnqueue: () -> Unit,
     onCreateFolder: (MediaMode, String) -> Unit,
@@ -104,9 +145,16 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val extractedUrls = remember(urlInput) { UrlExtractor.extract(urlInput) }
+    val hasPlaylistUrl = remember(extractedUrls) { extractedUrls.any { UrlExtractor.isPlaylistUrl(it) } }
+    val searchLooksLikeUrl = remember(searchQuery) { UrlExtractor.extract(searchQuery).isNotEmpty() }
+    val linkLooksLikeKeywords = remember(urlInput, extractedUrls) {
+        urlInput.trim().length >= 3 && extractedUrls.isEmpty() && !urlInput.contains("://")
+    }
+
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
+    var searchResultForDownloadSheet by remember { mutableStateOf<SearchResult?>(null) }
 
     val queuedCount = tasks.count { it.status == DownloadStatus.QUEUED }
     val activeCount = tasks.count {
@@ -225,10 +273,176 @@ fun HomeScreen(
             )
         }
 
-        // Tarjeta principal minimalista
+        // Tarjeta 1: Buscador nativo de YouTube + vista previa y reproducción inmediata
         SectionCard(
-            title = "Nueva descarga",
-            icon = Icons.Rounded.Link
+            title = "Buscar en YouTube",
+            icon = Icons.Rounded.Search,
+            trailing = if (searchResults.isNotEmpty() || searchQuery.isNotEmpty()) {
+                {
+                    TextButton(onClick = onClearSearch) {
+                        Text("Limpiar")
+                    }
+                }
+            } else null
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Canción, artista o video...") },
+                shape = MaterialTheme.shapes.medium,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(null) }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = onClearSearch) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Limpiar búsqueda")
+                            }
+                        }
+                        IconButton(
+                            onClick = { onSubmitSearch(null) },
+                            enabled = searchQuery.isNotBlank() && !isSearching
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Buscar",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            )
+
+            // Heurística discreta si pegaron una URL en el buscador
+            if (searchLooksLikeUrl) {
+                Spacer(Modifier.height(8.dp))
+                AssistChip(
+                    onClick = onMoveSearchToLinks,
+                    label = { Text("Detectamos un enlace • Mover a Enlace directo") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        leadingIconContentColor = MaterialTheme.colorScheme.primary
+                    )
+                )
+            }
+
+            // Historial local reciente (sin cuentas, borrable)
+            if (recentSearches.isNotEmpty() && searchResults.isEmpty() && !isSearching) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Recientes",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "Borrar",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = onClearRecentSearches)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (term in recentSearches) {
+                        AssistChip(
+                            onClick = { onSubmitSearch(term) },
+                            label = {
+                                Text(
+                                    text = term,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (isSearching) {
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (!searchError.isNullOrBlank() && !isSearching) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = searchError,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = StatusError
+                )
+            }
+
+            if (searchResults.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "Toca un resultado para reproducirlo o el botón lateral para descargar",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    searchResults.take(15).forEachIndexed { index, item ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                            )
+                        }
+                        SearchResultRow(
+                            result = item,
+                            onPlay = { onPlaySearchResult(item) },
+                            onDownload = { searchResultForDownloadSheet = item }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Tarjeta 2: Enlace directo, lote o lista de reproducción
+        SectionCard(
+            title = "Enlace directo o playlist",
+            icon = if (hasPlaylistUrl) Icons.AutoMirrored.Rounded.PlaylistPlay else Icons.Rounded.Link
         ) {
             OutlinedTextField(
                 value = urlInput,
@@ -237,7 +451,7 @@ fun HomeScreen(
                 minLines = 2,
                 maxLines = 4,
                 placeholder = {
-                    Text("Pega un enlace o lista de reproducción...")
+                    Text("Pega uno o varios enlaces, o una playlist de YouTube...")
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -275,16 +489,43 @@ fun HomeScreen(
                 }
             )
 
+            // Heurística discreta si escribieron texto libre en el campo de enlaces
+            if (linkLooksLikeKeywords) {
+                Spacer(Modifier.height(8.dp))
+                AssistChip(
+                    onClick = onMoveLinksToSearch,
+                    label = { Text("¿Buscas un título? Buscar en YouTube") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
+            }
+
             if (extractedUrls.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
+                val badgeText = when {
+                    hasPlaylistUrl -> "Playlist detectada • Se organizará en su carpeta"
+                    extractedUrls.size == 1 -> "1 enlace válido detectado"
+                    else -> "${extractedUrls.size} enlaces válidos detectados"
+                }
                 Text(
-                    text = if (extractedUrls.size == 1) {
-                        "1 enlace válido detectado"
-                    } else {
-                        "${extractedUrls.size} enlaces válidos detectados"
-                    },
+                    text = badgeText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = StatusSuccess
+                    color = if (hasPlaylistUrl) MaterialTheme.colorScheme.primary else StatusSuccess
+                )
+            }
+
+            if (isResolvingLinks) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape),
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -360,6 +601,8 @@ fun HomeScreen(
             Spacer(Modifier.height(18.dp))
 
             val ctaLabel = when {
+                isResolvingLinks -> "ANALIZANDO PLAYLIST..."
+                hasPlaylistUrl -> "DESCARGAR PLAYLIST"
                 extractedUrls.size > 1 -> "AÑADIR ${extractedUrls.size} A LA COLA"
                 activeCount > 0 -> "AÑADIR A COLA"
                 else -> "DESCARGAR AHORA"
@@ -367,7 +610,7 @@ fun HomeScreen(
             PrimaryActionButton(
                 text = ctaLabel,
                 icon = Icons.Rounded.Download,
-                enabled = extractedUrls.isNotEmpty() && engineState.phase == EnginePhase.READY,
+                enabled = extractedUrls.isNotEmpty() && engineState.phase == EnginePhase.READY && !isResolvingLinks,
                 onClick = onEnqueue
             )
         }
@@ -401,6 +644,64 @@ fun HomeScreen(
         }
 
         Spacer(Modifier.height(10.dp))
+    }
+
+    // Hoja rápida al tocar el botón descargar de un resultado del buscador
+    searchResultForDownloadSheet?.let { selected ->
+        ModalBottomSheet(
+            onDismissRequest = { searchResultForDownloadSheet = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            val videoLabel = config.videoQuality.maxHeight?.let { "${it}p MP4" } ?: "Máxima MP4"
+            val audioLabel = "${config.audioFormat.extension.uppercase()} • ${config.audioBitrate.kbps} kbps"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = selected.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                SheetActionRow(
+                    title = "Descargar Audio",
+                    subtitle = "$audioLabel • ${config.customFolder ?: "Automático"}",
+                    icon = Icons.Rounded.AudioFile,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        searchResultForDownloadSheet = null
+                        onDownloadSearchResult(selected, MediaMode.AUDIO)
+                    }
+                )
+                SheetActionRow(
+                    title = "Descargar Video",
+                    subtitle = "$videoLabel • ${config.customFolder ?: "Automático"}",
+                    icon = Icons.Rounded.VideoFile,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    onClick = {
+                        searchResultForDownloadSheet = null
+                        onDownloadSearchResult(selected, MediaMode.VIDEO)
+                    }
+                )
+                SheetActionRow(
+                    title = "Reproducir ahora",
+                    subtitle = "Abrir en el reproductor integrado",
+                    icon = Icons.Rounded.PlayArrow,
+                    onClick = {
+                        searchResultForDownloadSheet = null
+                        onPlaySearchResult(selected)
+                    }
+                )
+            }
+        }
     }
 
     if (showOptionsSheet) {
@@ -554,6 +855,232 @@ fun HomeScreen(
             }
         )
     }
+}
+
+@Composable
+private fun SearchResultRow(
+    result: SearchResult,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onPlay)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 104.dp, height = 60.dp)
+                .clip(RoundedCornerShape(10.dp))
+        ) {
+            RemoteThumbnail(
+                thumbnailUrl = result.thumbnailUrl,
+                mode = MediaMode.VIDEO,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (result.durationLabel.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(5.dp),
+                    color = Color.Black.copy(alpha = 0.78f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                ) {
+                    Text(
+                        text = result.durationLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (result.isLive) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = result.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = result.channelName,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        ) {
+            IconButton(
+                onClick = onDownload,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "Descargar resultado",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Diálogo de resolución de archivos duplicados estilo Windows:
+ * evita descargas redundantes ofreciendo Omitir, Copiar localmente, Mover localmente o Descargar de nuevo.
+ */
+@Composable
+fun DuplicateConflictDialog(
+    conflict: DuplicateConflict,
+    totalRemaining: Int,
+    onResolve: (action: DuplicateAction, applyToAll: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var applyToAll by remember(conflict) { mutableStateOf(false) }
+    val displayTitle = conflict.existing.title.ifBlank { conflict.candidate.title }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = StatusQueued,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = if (totalRemaining > 1) {
+                    "Archivo duplicado ($totalRemaining pendientes)"
+                } else {
+                    "Archivo ya descargado"
+                },
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Ya existe en: ${conflict.existing.folderName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = StatusSuccess
+                        )
+                        Text(
+                            text = "Carpeta destino: ${conflict.candidate.targetFolder}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (totalRemaining > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { applyToAll = !applyToAll },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = applyToAll,
+                            onCheckedChange = { applyToAll = it }
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Aplicar a los ${totalRemaining - 1} duplicado(s) restantes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onResolve(DuplicateAction.SKIP, applyToAll) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Omitir")
+                    }
+
+                    if (!conflict.sameFolder) {
+                        FilledTonalButton(
+                            onClick = { onResolve(DuplicateAction.COPY_LOCAL, applyToAll) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.FileCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Copiar aquí (sin descargar)")
+                        }
+
+                        OutlinedButton(
+                            onClick = { onResolve(DuplicateAction.MOVE_LOCAL, applyToAll) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.DriveFileMove,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Mover aquí")
+                        }
+                    }
+
+                    Button(
+                        onClick = { onResolve(DuplicateAction.REDOWNLOAD, applyToAll) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Descargar de nuevo")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 @Composable

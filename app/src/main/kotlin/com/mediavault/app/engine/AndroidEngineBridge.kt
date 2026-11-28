@@ -1,6 +1,8 @@
 package com.mediavault.app.engine
 
 import android.content.Context
+import com.mediavault.app.data.DownloadedMediaDao
+import com.mediavault.app.data.DownloadedMediaEntity
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.core.engine.CommandBuilder
 import com.mediavault.core.engine.EngineDiagnostics
@@ -17,6 +19,7 @@ import com.mediavault.core.storage.VaultPathPolicy
 import com.mediavault.core.update.AtomicEngineUpdater
 import com.mediavault.core.update.BinaryDownloader
 import com.mediavault.core.update.UpdateResult
+import com.mediavault.core.url.UrlExtractor
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -53,7 +56,8 @@ data class EngineState(
 class AndroidEngineBridge(
     private val context: Context,
     private val policy: VaultPathPolicy,
-    private val libraryRepo: VaultLibraryRepository
+    private val libraryRepo: VaultLibraryRepository,
+    private val downloadedMediaDao: DownloadedMediaDao? = null
 ) : DownloadExecutor {
 
     private val initMutex = Mutex()
@@ -183,12 +187,14 @@ class AndroidEngineBridge(
         }
 
         withContext(Dispatchers.IO) {
+            val startedAt = System.currentTimeMillis()
             val qjsBin = findQuickJsBinary()?.absolutePath
             val fullArgs = CommandBuilder.build(
                 url = task.url,
                 config = task.config,
                 paths = policy,
-                enginePaths = EnginePaths(ffmpegDir = null, quickJsBin = qjsBin)
+                enginePaths = EnginePaths(ffmpegDir = null, quickJsBin = qjsBin),
+                bypassArchive = task.bypassArchive
             )
 
             // YoutubeDLRequest recibe la URL aparte; omitimos el "--", url final de CommandBuilder
@@ -206,8 +212,11 @@ class AndroidEngineBridge(
                 }
             }
 
+            var capturedOutputPath: String? = null
+
             try {
                 YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
+                    extractOutputPath(line)?.let { capturedOutputPath = it }
                     val parsed = ProgressParser.parse(line)
                     if (parsed != ProgressEvent.Ignored) {
                         onProgress(parsed)
@@ -225,7 +234,7 @@ class AndroidEngineBridge(
                     }
                 }
 
-                // Post-paso liviano: refrescar .m3u8 y MediaStore para que el reproductor vea las pistas
+                // Post-paso liviano: refrescar .m3u8, MediaStore e índice de duplicados
                 withPostProcessSlot {
                     if (task.config.mode == MediaMode.AUDIO && task.config.generateM3u8ForAudio) {
                         libraryRepo.rebuildAllAudioPlaylists()
@@ -234,12 +243,81 @@ class AndroidEngineBridge(
                     if (targetRoot.isDirectory) {
                         targetRoot.listFiles()?.filter { it.isDirectory }?.forEach { libraryRepo.scanFolder(it) }
                     }
+                    val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
+                    if (videoId != null && downloadedMediaDao != null) {
+                        val outputFile = capturedOutputPath
+                            ?.let { File(it) }
+                            ?.takeIf { it.isFile }
+                            ?: libraryRepo.findMostRecentFile(task.config.mode, task.config.customFolder, startedAt)
+                        if (outputFile != null) {
+                            downloadedMediaDao.upsert(
+                                DownloadedMediaEntity(
+                                    videoId = videoId,
+                                    mode = task.config.mode.name,
+                                    isClip = false,
+                                    title = task.title.ifBlank { outputFile.nameWithoutExtension },
+                                    folderName = outputFile.parentFile?.name
+                                        ?: task.config.customFolder
+                                        ?: policy.singlesFolderName,
+                                    filePath = outputFile.absolutePath,
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
                 }
             } catch (cancel: CancellationException) {
                 runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) }
                 throw cancel
             }
         }
+    }
+
+    /**
+     * Resuelve una URL directa de streaming reproducible para ExoPlayer sin descargar el archivo a disco.
+     */
+    suspend fun resolvePlayableStream(url: String, audioOnly: Boolean): String? = withContext(Dispatchers.IO) {
+        if (!ensureInitialized()) return@withContext null
+        runCatching {
+            val qjsBin = findQuickJsBinary()?.absolutePath
+            val formatSelector = if (audioOnly) {
+                "bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best"
+            } else {
+                "best[height<=720][ext=mp4][acodec!=none][vcodec!=none]/best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]/best"
+            }
+            val request = YoutubeDLRequest(url).apply {
+                addOption("--no-playlist")
+                addOption("--no-warnings")
+                addOption("-f", formatSelector)
+                addOption("--get-url")
+                if (!qjsBin.isNullOrBlank()) {
+                    addOption("--js-runtimes", "quickjs:$qjsBin")
+                    addOption("--remote-components", "ejs:github")
+                }
+            }
+            val response = YoutubeDL.getInstance().execute(request)
+            response.out.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+        }.getOrNull()
+    }
+
+    private fun extractOutputPath(line: String): String? {
+        val mergerIdx = line.indexOf("[Merger] Merging formats into \"")
+        if (mergerIdx >= 0) {
+            val start = mergerIdx + "[Merger] Merging formats into \"".length
+            val end = line.lastIndexOf('"')
+            if (end > start) return line.substring(start, end)
+        }
+        val extractIdx = line.indexOf("[ExtractAudio] Destination: ")
+        if (extractIdx >= 0) {
+            return line.substring(extractIdx + "[ExtractAudio] Destination: ".length).trim().takeIf { it.isNotEmpty() }
+        }
+        val dlIdx = line.indexOf("[download] Destination: ")
+        if (dlIdx >= 0) {
+            return line.substring(dlIdx + "[download] Destination: ".length).trim().takeIf { it.isNotEmpty() }
+        }
+        return null
     }
 
     suspend fun repairSplitVideos(): RepairSummary = withContext(Dispatchers.IO) {

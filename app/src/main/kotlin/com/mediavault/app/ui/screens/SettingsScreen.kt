@@ -2,6 +2,7 @@ package com.mediavault.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -27,6 +28,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Speed
@@ -43,6 +47,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +67,7 @@ import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.ui.SettingsSection
+import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.SectionCard
 import com.mediavault.app.ui.components.SettingsCategoryRow
@@ -73,15 +79,17 @@ import com.mediavault.app.ui.theme.StatusSuccess
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.DownloadConfig
+import com.mediavault.core.update.ChangelogEntry
 
 @Composable
 fun SettingsScreen(
     section: SettingsSection,
     config: DownloadConfig,
     themeMode: ThemeMode,
-    reactiveBackground: Boolean = true,
+    reduceAnimations: Boolean = false,
     engineState: EngineState,
     appUpdateState: AppUpdateState,
+    changelogs: List<ChangelogEntry> = emptyList(),
     githubRepo: String,
     includePrereleases: Boolean,
     vaultRootPath: String,
@@ -91,7 +99,7 @@ fun SettingsScreen(
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
-    onToggleReactiveBackground: (Boolean) -> Unit = {},
+    onToggleReduceAnimations: (Boolean) -> Unit = {},
     onCheckAppUpdate: () -> Unit,
     onDownloadAndInstallAppUpdate: () -> Unit,
     onInstallDownloadedApk: () -> Unit,
@@ -103,14 +111,21 @@ fun SettingsScreen(
     onRequestStoragePermission: () -> Unit
 ) {
     if (section != SettingsSection.HUB) {
-        BackHandler { onSelectSection(SettingsSection.HUB) }
+        BackHandler {
+            val target = if (section == SettingsSection.CHANGELOGS) {
+                SettingsSection.ABOUT
+            } else {
+                SettingsSection.HUB
+            }
+            onSelectSection(target)
+        }
     }
 
     AnimatedContent(
         targetState = section,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val enteringSub = targetState != SettingsSection.HUB
+            val enteringSub = targetState.ordinal > initialState.ordinal
             val slideSpec = tween<IntOffset>(durationMillis = 230, easing = FastOutSlowInEasing)
             val fadeSpec = tween<Float>(durationMillis = 190)
             if (enteringSub) {
@@ -174,16 +189,24 @@ fun SettingsScreen(
 
                 SettingsSection.APPEARANCE -> AppearanceSubScreen(
                     themeMode = themeMode,
-                    reactiveBackground = reactiveBackground,
+                    reduceAnimations = reduceAnimations,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onThemeChange = onThemeChange,
-                    onToggleReactiveBackground = onToggleReactiveBackground
+                    onToggleReduceAnimations = onToggleReduceAnimations
                 )
 
                 SettingsSection.ABOUT -> AboutSubScreen(
                     githubRepo = githubRepo,
                     engineVersion = engineState.ytdlpVersion,
+                    changelogCount = changelogs.size,
+                    onOpenChangelogs = { onSelectSection(SettingsSection.CHANGELOGS) },
                     onBack = { onSelectSection(SettingsSection.HUB) }
+                )
+
+                SettingsSection.CHANGELOGS -> ChangelogsSubScreen(
+                    changelogs = changelogs,
+                    installedVersion = "v${BuildConfig.VERSION_NAME}",
+                    onBack = { onSelectSection(SettingsSection.ABOUT) }
                 )
             }
 
@@ -249,7 +272,7 @@ private fun SettingsHub(
 
     SettingsCategoryRow(
         title = "Acerca de YtDw",
-        subtitle = "Versión ${BuildConfig.VERSION_NAME}",
+        subtitle = "Versión ${BuildConfig.VERSION_NAME} • Historial de cambios",
         icon = Icons.Rounded.Info,
         accent = MaterialTheme.colorScheme.onSurfaceVariant,
         onClick = { onSelectSection(SettingsSection.ABOUT) }
@@ -606,22 +629,22 @@ private fun UpdatesSubScreen(
 @Composable
 private fun AppearanceSubScreen(
     themeMode: ThemeMode,
-    reactiveBackground: Boolean,
+    reduceAnimations: Boolean,
     onBack: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
-    onToggleReactiveBackground: (Boolean) -> Unit
+    onToggleReduceAnimations: (Boolean) -> Unit
 ) {
     SubScreenHeader(title = "Apariencia", onBack = onBack)
 
     SectionCard(
-        title = "Efectos OLED",
+        title = "Movimiento y rendimiento",
         icon = Icons.Rounded.AutoAwesome
     ) {
         ToggleRow(
-            title = "Fondo reactivo al tacto",
-            subtitle = "Auras carmesí en movimiento que reaccionan a tus toques",
-            checked = reactiveBackground,
-            onCheckedChange = onToggleReactiveBackground
+            title = "Reducir animaciones",
+            subtitle = "Desactiva la nebulosa y partículas OLED para ahorrar batería",
+            checked = reduceAnimations,
+            onCheckedChange = onToggleReduceAnimations
         )
     }
 
@@ -690,6 +713,8 @@ private fun AppearanceSubScreen(
 private fun AboutSubScreen(
     githubRepo: String,
     engineVersion: String,
+    changelogCount: Int,
+    onOpenChangelogs: () -> Unit,
     onBack: () -> Unit
 ) {
     SubScreenHeader(title = "Acerca de YtDw", onBack = onBack)
@@ -705,7 +730,7 @@ private fun AboutSubScreen(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Gestor local de descargas de audio y video con interfaz OLED Material 3, organización por carpetas y actualización directa desde GitHub Releases.",
+            text = "Gestor local de descargas y reproductor nativo de audio y video con interfaz OLED Material 3, búsqueda integrada, protección contra duplicados y actualización directa desde GitHub Releases.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -720,5 +745,135 @@ private fun AboutSubScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+
+    SettingsCategoryRow(
+        title = "Historial de cambios",
+        subtitle = if (changelogCount > 0) {
+            "$changelogCount versión(es) documentadas sin conexión"
+        } else {
+            "Consultar novedades por versión"
+        },
+        icon = Icons.Rounded.History,
+        onClick = onOpenChangelogs
+    )
+}
+
+@Composable
+private fun ChangelogsSubScreen(
+    changelogs: List<ChangelogEntry>,
+    installedVersion: String,
+    onBack: () -> Unit
+) {
+    SubScreenHeader(title = "Historial de cambios", onBack = onBack)
+
+    if (changelogs.isEmpty()) {
+        EmptyState(
+            icon = Icons.Rounded.History,
+            title = "Sin registros disponibles",
+            text = "Las notas de versión se incluirán automáticamente al compilar los lanzamientos."
+        )
+        return
+    }
+
+    changelogs.forEachIndexed { index, entry ->
+        val isInstalled = entry.versionTag.equals(installedVersion, ignoreCase = true)
+        var expanded by remember(entry.versionTag) { mutableStateOf(index == 0 || isInstalled) }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize()
+                .clickable { expanded = !expanded },
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(
+                width = if (isInstalled) 1.2.dp else 1.dp,
+                color = if (isInstalled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                }
+            )
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = entry.versionTag,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (isInstalled) {
+                            Surface(
+                                shape = CircleShape,
+                                color = StatusSuccess.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "Instalada",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = StatusSuccess,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Contraer" else "Expandir",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (entry.summary.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = entry.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (expanded) Int.MAX_VALUE else 2
+                    )
+                }
+
+                if (expanded && entry.sections.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (sec in entry.sections) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = sec.heading,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                for (item in sec.items) {
+                                    Text(
+                                        text = "• $item",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

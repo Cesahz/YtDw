@@ -42,6 +42,8 @@ class ConfigRepository(private val context: Context) {
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val INCLUDE_PRERELEASES = booleanPreferencesKey("include_prereleases")
         val REACTIVE_BACKGROUND = booleanPreferencesKey("reactive_background")
+        val REDUCE_ANIMATIONS = booleanPreferencesKey("reduce_animations")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -83,8 +85,18 @@ class ConfigRepository(private val context: Context) {
         prefs[Keys.INCLUDE_PRERELEASES] ?: false
     }
 
-    val reactiveBackgroundFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
-        prefs[Keys.REACTIVE_BACKGROUND] ?: true
+    val reduceAnimationsFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.REDUCE_ANIMATIONS] ?: !(prefs[Keys.REACTIVE_BACKGROUND] ?: true)
+    }
+
+    val recentSearchesFlow: Flow<List<String>> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.RECENT_SEARCHES]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.take(MAX_RECENT_SEARCHES)
+            .orEmpty()
     }
 
     suspend fun save(config: DownloadConfig) {
@@ -124,9 +136,46 @@ class ConfigRepository(private val context: Context) {
         }
     }
 
-    suspend fun saveReactiveBackground(enabled: Boolean) {
+    suspend fun saveReduceAnimations(enabled: Boolean) {
         context.configDataStore.edit { prefs ->
-            prefs[Keys.REACTIVE_BACKGROUND] = enabled
+            prefs[Keys.REDUCE_ANIMATIONS] = enabled
+            prefs[Keys.REACTIVE_BACKGROUND] = !enabled
         }
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val clean = query.trim().replace('\n', ' ')
+        if (clean.isEmpty()) return
+        context.configDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCHES]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) }
+                .orEmpty()
+            val updated = (listOf(clean) + current).take(MAX_RECENT_SEARCHES)
+            prefs[Keys.RECENT_SEARCHES] = updated.joinToString("\n")
+        }
+    }
+
+    suspend fun removeRecentSearch(query: String) {
+        context.configDataStore.edit { prefs ->
+            val updated = prefs[Keys.RECENT_SEARCHES]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(query.trim(), ignoreCase = true) }
+                .orEmpty()
+            if (updated.isEmpty()) prefs.remove(Keys.RECENT_SEARCHES)
+            else prefs[Keys.RECENT_SEARCHES] = updated.joinToString("\n")
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.configDataStore.edit { prefs ->
+            prefs.remove(Keys.RECENT_SEARCHES)
+        }
+    }
+
+    companion object {
+        private const val MAX_RECENT_SEARCHES = 8
     }
 }

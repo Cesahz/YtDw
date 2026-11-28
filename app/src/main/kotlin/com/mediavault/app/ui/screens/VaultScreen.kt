@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -80,6 +82,8 @@ private enum class VaultFilter(val label: String) {
 @Composable
 fun VaultScreen(
     libraryState: VaultLibraryUiState,
+    onPlayItem: (VaultMediaItem, List<VaultMediaItem>) -> Unit = { _, _ -> },
+    onShufflePlay: (List<VaultMediaItem>) -> Unit = {},
     onCreateFolder: (MediaMode, String) -> Unit,
     onMoveItem: (VaultMediaItem, String) -> Unit,
     onDeleteItem: (VaultMediaItem) -> Unit,
@@ -139,6 +143,15 @@ fun VaultScreen(
                 modifier = Modifier.weight(1f)
             )
             Row {
+                if (filteredItems.isNotEmpty()) {
+                    IconButton(onClick = { onShufflePlay(filteredItems) }) {
+                        Icon(
+                            Icons.Rounded.Shuffle,
+                            contentDescription = "Reproducir en aleatorio",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 IconButton(onClick = onRebuildPlaylists) {
                     Icon(
                         Icons.AutoMirrored.Rounded.PlaylistPlay,
@@ -150,7 +163,7 @@ fun VaultScreen(
                     Icon(
                         Icons.Rounded.CreateNewFolder,
                         contentDescription = "Nueva carpeta",
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.secondary
                     )
                 }
             }
@@ -215,7 +228,7 @@ fun VaultScreen(
                 items(filteredItems, key = { it.path }) { item ->
                     VaultItemCard(
                         item = item,
-                        onOpen = { openMediaExternally(context, item) },
+                        onOpen = { onPlayItem(item, filteredItems) },
                         onMoreActions = { selectedItemForSheet = item }
                     )
                 }
@@ -246,10 +259,19 @@ fun VaultScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
                 SheetActionRow(
-                    title = "Reproducir",
-                    subtitle = "Abrir con tu reproductor favorito",
+                    title = "Reproducir en YtDw",
+                    subtitle = "Reproductor nativo integrado",
                     icon = Icons.Rounded.PlayArrow,
                     tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        selectedItemForSheet = null
+                        onPlayItem(target, filteredItems)
+                    }
+                )
+                SheetActionRow(
+                    title = "Abrir con otra app",
+                    subtitle = "Usar reproductor externo del sistema",
+                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = {
                         selectedItemForSheet = null
                         openMediaExternally(context, target)

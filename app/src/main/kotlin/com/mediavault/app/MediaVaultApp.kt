@@ -9,6 +9,8 @@ import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.app.engine.AndroidEngineBridge
 import com.mediavault.app.engine.MediaMetadataResolver
+import com.mediavault.app.player.YtDwPlayerController
+import com.mediavault.app.search.YouTubeSearchRepository
 import com.mediavault.app.service.DownloadForegroundService
 import com.mediavault.app.ui.components.ThumbnailMemoryCache
 import com.mediavault.app.update.AppUpdateManager
@@ -42,6 +44,10 @@ class MediaVaultApp : Application() {
         private set
     lateinit var engineBridge: AndroidEngineBridge
         private set
+    lateinit var searchRepo: YouTubeSearchRepository
+        private set
+    lateinit var playerController: YtDwPlayerController
+        private set
     lateinit var queueEngine: DownloadQueueEngine
         private set
     lateinit var appUpdateManager: AppUpdateManager
@@ -66,7 +72,9 @@ class MediaVaultApp : Application() {
         configRepo = ConfigRepository(this)
         database = VaultDatabase.build(this)
         libraryRepo = VaultLibraryRepository(this, vaultPolicy)
-        engineBridge = AndroidEngineBridge(this, vaultPolicy, libraryRepo)
+        engineBridge = AndroidEngineBridge(this, vaultPolicy, libraryRepo, database.downloadedMediaDao())
+        searchRepo = YouTubeSearchRepository(engineBridge)
+        playerController = YtDwPlayerController(this, engineBridge)
         queueEngine = DownloadQueueEngine(
             scope = appScope,
             executor = engineBridge,
@@ -161,14 +169,24 @@ class MediaVaultApp : Application() {
         )
     }
 
-    fun enqueueDownloads(urls: List<String>, config: DownloadConfig) {
+    fun enqueueDownloads(
+        urls: List<String>,
+        config: DownloadConfig,
+        bypassArchive: Boolean = false,
+        prefilledMeta: Map<String, Pair<String, String?>> = emptyMap()
+    ) {
         if (urls.isEmpty()) return
         DownloadForegroundService.start(this)
-        val created = queueEngine.enqueue(urls, config)
+        val created = queueEngine.enqueue(urls, config, bypassArchive = bypassArchive)
         for (task in created) {
-            appScope.launch {
-                val meta = MediaMetadataResolver.resolve(task.url)
-                queueEngine.updateMetadata(task.id, meta.title, meta.thumbnailUrl)
+            val known = prefilledMeta[task.url]
+            if (known != null) {
+                queueEngine.updateMetadata(task.id, known.first, known.second)
+            } else {
+                appScope.launch {
+                    val meta = MediaMetadataResolver.resolve(task.url)
+                    queueEngine.updateMetadata(task.id, meta.title, meta.thumbnailUrl)
+                }
             }
         }
     }

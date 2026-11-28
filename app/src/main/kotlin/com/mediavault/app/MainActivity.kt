@@ -1,7 +1,9 @@
 package com.mediavault.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -47,6 +49,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -54,8 +57,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.ui.SettingsSection
@@ -63,7 +70,10 @@ import com.mediavault.app.ui.VaultTab
 import com.mediavault.app.ui.VaultViewModel
 import com.mediavault.app.ui.components.ActiveTransferBar
 import com.mediavault.app.ui.components.ReactiveOledBackground
+import com.mediavault.app.ui.screens.DuplicateConflictDialog
 import com.mediavault.app.ui.screens.HomeScreen
+import com.mediavault.app.ui.screens.MiniPlayerBar
+import com.mediavault.app.ui.screens.PlayerOverlay
 import com.mediavault.app.ui.screens.QueueScreen
 import com.mediavault.app.ui.screens.SettingsScreen
 import com.mediavault.app.ui.screens.VaultScreen
@@ -180,19 +190,54 @@ private fun YtDwRoot(
     themeMode: ThemeMode,
     onRequestStoragePermission: () -> Unit
 ) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val settingsSection by viewModel.settingsSection.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val isResolvingLinks by viewModel.isResolvingLinks.collectAsStateWithLifecycle()
+    val pendingConflicts by viewModel.pendingConflicts.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
     val engineState by viewModel.engineState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val changelogs by viewModel.changelogs.collectAsStateWithLifecycle()
     val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
     val includePrereleases by viewModel.includePrereleases.collectAsStateWithLifecycle()
-    val reactiveBackground by viewModel.reactiveBackground.collectAsStateWithLifecycle()
+    val reduceAnimations by viewModel.reduceAnimations.collectAsStateWithLifecycle()
+    val completedPulseCount by viewModel.completedPulseCount.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val activeExoPlayer by viewModel.activeExoPlayer.collectAsStateWithLifecycle()
+
+    // Rotación a horizontal y barras inmersivas para pantalla completa de video
+    LaunchedEffect(playerState.isFullscreenVideo) {
+        val act = activity ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+        if (playerState.isFullscreenVideo) {
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedback) {
@@ -214,7 +259,12 @@ private fun YtDwRoot(
         } ?: activeTasks.firstOrNull()
     }
 
-    ReactiveOledBackground(enabled = reactiveBackground) {
+    ReactiveOledBackground(
+        selectedTabIndex = selectedTab.ordinal,
+        isActivityActive = activeTasks.isNotEmpty() || playerState.isPlaying,
+        completionPulseCount = completedPulseCount,
+        reduceAnimations = reduceAnimations
+    ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
 
@@ -228,6 +278,13 @@ private fun YtDwRoot(
                                 activeTask = currentTransfer,
                                 activeCount = activeTasks.size,
                                 onClick = { viewModel.selectTab(VaultTab.QUEUE) }
+                            )
+                            MiniPlayerBar(
+                                playerState = playerState,
+                                onExpand = { viewModel.setPlayerExpanded(true) },
+                                onTogglePlayPause = viewModel::togglePlayPause,
+                                onNext = viewModel::playerNext,
+                                onClose = viewModel::closePlayer
                             )
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
@@ -293,6 +350,13 @@ private fun YtDwRoot(
                                     activeCount = activeTasks.size,
                                     onClick = { viewModel.selectTab(VaultTab.QUEUE) }
                                 )
+                                MiniPlayerBar(
+                                    playerState = playerState,
+                                    onExpand = { viewModel.setPlayerExpanded(true) },
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onNext = viewModel::playerNext,
+                                    onClose = viewModel::closePlayer
+                                )
                             }
 
                             AnimatedContent(
@@ -321,6 +385,12 @@ private fun YtDwRoot(
                                         }
                                         HomeScreen(
                                             urlInput = urlInput,
+                                            searchQuery = searchQuery,
+                                            searchResults = searchResults,
+                                            recentSearches = recentSearches,
+                                            isSearching = isSearching,
+                                            searchError = searchError,
+                                            isResolvingLinks = isResolvingLinks,
                                             config = config,
                                             engineState = engineState,
                                             appUpdateState = appUpdateState,
@@ -329,6 +399,14 @@ private fun YtDwRoot(
                                             foldersForMode = foldersForMode,
                                             hasStoragePermission = hasStoragePermission,
                                             onUrlChange = viewModel::updateUrlInput,
+                                            onSearchQueryChange = viewModel::updateSearchQuery,
+                                            onSubmitSearch = viewModel::submitSearch,
+                                            onClearSearch = viewModel::clearSearch,
+                                            onClearRecentSearches = viewModel::clearRecentSearches,
+                                            onMoveSearchToLinks = viewModel::moveSearchQueryToLinks,
+                                            onMoveLinksToSearch = viewModel::moveLinkInputToSearch,
+                                            onPlaySearchResult = viewModel::playSearchResult,
+                                            onDownloadSearchResult = viewModel::downloadSearchResult,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onEnqueue = viewModel::enqueueFromInput,
                                             onCreateFolder = viewModel::createFolder,
@@ -351,6 +429,8 @@ private fun YtDwRoot(
                                     VaultTab.VAULT -> {
                                         VaultScreen(
                                             libraryState = libraryState,
+                                            onPlayItem = viewModel::playVaultItem,
+                                            onShufflePlay = viewModel::shufflePlayVault,
                                             onCreateFolder = viewModel::createFolder,
                                             onMoveItem = viewModel::moveItem,
                                             onDeleteItem = viewModel::deleteItem,
@@ -363,9 +443,10 @@ private fun YtDwRoot(
                                             section = settingsSection,
                                             config = config,
                                             themeMode = themeMode,
-                                            reactiveBackground = reactiveBackground,
+                                            reduceAnimations = reduceAnimations,
                                             engineState = engineState,
                                             appUpdateState = appUpdateState,
+                                            changelogs = changelogs,
                                             githubRepo = githubRepo,
                                             includePrereleases = includePrereleases,
                                             vaultRootPath = viewModel.vaultRootPath,
@@ -375,7 +456,7 @@ private fun YtDwRoot(
                                             onSelectSection = viewModel::setSettingsSection,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onThemeChange = viewModel::setThemeMode,
-                                            onToggleReactiveBackground = viewModel::setReactiveBackground,
+                                            onToggleReduceAnimations = viewModel::setReduceAnimations,
                                             onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
                                             onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
                                             onInstallDownloadedApk = viewModel::triggerInstallDownloadedApk,
@@ -392,6 +473,34 @@ private fun YtDwRoot(
                         }
                     }
                 }
+            }
+
+            // Reproductor nativo expandido (audio y video, online y offline)
+            PlayerOverlay(
+                playerState = playerState,
+                exoPlayer = activeExoPlayer,
+                onCollapse = { viewModel.setPlayerExpanded(false) },
+                onClose = viewModel::closePlayer,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onSeekTo = viewModel::seekPlayerTo,
+                onNext = viewModel::playerNext,
+                onPrevious = viewModel::playerPrevious,
+                onToggleShuffle = viewModel::togglePlayerShuffle,
+                onCycleRepeat = viewModel::cyclePlayerRepeat,
+                onToggleFullscreen = viewModel::setPlayerFullscreen,
+                onSwitchOnlineMode = viewModel::switchOnlinePlayerMode,
+                onDownloadOnlineTrack = viewModel::downloadOnlineTrack
+            )
+
+            // Diálogo de resolución de duplicados estilo Windows (global para Inicio, Buscador y Reproductor)
+            val currentConflict = pendingConflicts.firstOrNull()
+            if (currentConflict != null) {
+                DuplicateConflictDialog(
+                    conflict = currentConflict,
+                    totalRemaining = pendingConflicts.size,
+                    onResolve = viewModel::resolveDuplicateConflict,
+                    onDismiss = viewModel::dismissAllDuplicateConflicts
+                )
             }
         }
     }

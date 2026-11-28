@@ -18,7 +18,10 @@ import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
+import com.mediavault.app.player.PlayerUiState
+import com.mediavault.app.ui.screens.DuplicateConflictDialog
 import com.mediavault.app.ui.screens.HomeScreen
+import com.mediavault.app.ui.screens.MiniPlayerBar
 import com.mediavault.app.ui.screens.QueueScreen
 import com.mediavault.app.ui.screens.SettingsScreen
 import com.mediavault.app.ui.screens.VaultScreen
@@ -28,9 +31,18 @@ import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
+import com.mediavault.core.player.PlayableTrack
+import com.mediavault.core.player.PlaybackQueueState
 import com.mediavault.core.queue.DownloadStatus
 import com.mediavault.core.queue.DownloadTask
+import com.mediavault.core.search.SearchResult
+import com.mediavault.core.storage.DuplicateAction
+import com.mediavault.core.storage.DuplicateConflict
+import com.mediavault.core.storage.IndexedMediaRecord
+import com.mediavault.core.storage.PendingDownloadCandidate
 import com.mediavault.core.update.AppReleaseInfo
+import com.mediavault.core.update.ChangelogEntry
+import com.mediavault.core.update.ChangelogSection
 import com.mediavault.core.update.SemanticVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,7 +60,7 @@ class YtDwUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun homeScreenRendersYtDwBrandAndOpensOptionsSheet() {
+    fun homeScreenRendersTwoCardsAndOpensOptionsSheet() {
         var currentConfig by mutableStateOf(DownloadConfig(mode = MediaMode.AUDIO, audioFormat = AudioFormat.M4A))
 
         composeRule.setContent {
@@ -56,8 +68,8 @@ class YtDwUiTest {
                 HomeScreen(
                     urlInput = "https://youtu.be/dQw4w9WgXcQ",
                     config = currentConfig,
-                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.01", ffmpegReady = true),
-                    appUpdateState = AppUpdateState(currentVersion = "0.1.0"),
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23", ffmpegReady = true),
+                    appUpdateState = AppUpdateState(currentVersion = "0.2.0"),
                     tasks = emptyList(),
                     vaultItemCount = 3,
                     foldersForMode = listOf(
@@ -84,9 +96,10 @@ class YtDwUiTest {
         }
 
         composeRule.onNodeWithText("YTDW").assertIsDisplayed()
-        composeRule.onNodeWithText("Nueva descarga").assertIsDisplayed()
-        composeRule.onNodeWithText("1 enlace válido detectado").assertIsDisplayed()
-        composeRule.onNodeWithText("Calidad y carpeta").assertIsDisplayed()
+        composeRule.onNodeWithText("Buscar en YouTube").assertIsDisplayed()
+        composeRule.onNodeWithText("Enlace directo o playlist").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("1 enlace válido detectado").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Calidad y carpeta").performScrollTo().assertIsDisplayed()
 
         // Abrir hoja modal de opciones y seleccionar OPUS
         composeRule.onNodeWithText("Calidad y carpeta").performScrollTo().performClick()
@@ -99,6 +112,103 @@ class YtDwUiTest {
         composeRule.waitForIdle()
 
         assertEquals(AudioFormat.OPUS, currentConfig.audioFormat)
+    }
+
+    @Test
+    fun homeScreenDisplaysSearchResultsAndPlaylistBadge() {
+        var playedId: String? = null
+        val sampleResult = SearchResult(
+            videoId = "fregObNcHC8",
+            title = "Nirvana - The Man Who Sold The World",
+            channelName = "Nirvana",
+            durationLabel = "4:21",
+            thumbnailUrl = "https://i.ytimg.com/vi/fregObNcHC8/hqdefault.jpg"
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                HomeScreen(
+                    urlInput = "https://www.youtube.com/playlist?list=PL1234567890",
+                    searchQuery = "Nirvana unplugged",
+                    searchResults = listOf(sampleResult),
+                    config = DownloadConfig(),
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.2.0"),
+                    tasks = emptyList(),
+                    vaultItemCount = 2,
+                    foldersForMode = emptyList(),
+                    hasStoragePermission = true,
+                    onUrlChange = {},
+                    onPlaySearchResult = { playedId = it.videoId },
+                    onUpdateConfig = {},
+                    onEnqueue = {},
+                    onCreateFolder = { _, _ -> },
+                    onRequestStoragePermission = {},
+                    onOpenUpdates = {},
+                    onOpenQueue = {},
+                    onOpenVault = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Nirvana - The Man Who Sold The World").assertIsDisplayed()
+        composeRule.onNodeWithText("4:21").assertIsDisplayed()
+        composeRule.onNodeWithText("Nirvana - The Man Who Sold The World").performClick()
+        assertEquals("fregObNcHC8", playedId)
+
+        composeRule.onNodeWithText("Playlist detectada • Se organizará en su carpeta")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("DESCARGAR PLAYLIST")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun duplicateConflictDialogAppliesWindowsStyleActionToRemaining() {
+        var chosenAction: DuplicateAction? = null
+        var appliedAll = false
+
+        val conflict = DuplicateConflict(
+            candidate = PendingDownloadCandidate(
+                url = "https://www.youtube.com/watch?v=fregObNcHC8",
+                videoId = "fregObNcHC8",
+                title = "Nirvana - Unplugged",
+                mode = MediaMode.AUDIO,
+                targetFolder = "Rock Acústico"
+            ),
+            existing = IndexedMediaRecord(
+                videoId = "fregObNcHC8",
+                mode = MediaMode.AUDIO,
+                title = "Nirvana - The Man Who Sold The World",
+                folderName = "General",
+                filePath = "/Download/media/audio/General/Nirvana.m4a"
+            ),
+            sameFolder = false
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                DuplicateConflictDialog(
+                    conflict = conflict,
+                    totalRemaining = 3,
+                    onResolve = { action, all ->
+                        chosenAction = action
+                        appliedAll = all
+                    },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Archivo duplicado (3 pendientes)").assertIsDisplayed()
+        composeRule.onNodeWithText("Ya existe en: General").assertIsDisplayed()
+        composeRule.onNodeWithText("Carpeta destino: Rock Acústico").assertIsDisplayed()
+        composeRule.onNodeWithText("Aplicar a los 2 duplicado(s) restantes").performClick()
+        composeRule.onNodeWithText("Copiar aquí (sin descargar)").performClick()
+
+        assertEquals(DuplicateAction.COPY_LOCAL, chosenAction)
+        assertTrue(appliedAll)
     }
 
     @Test
@@ -122,10 +232,10 @@ class YtDwUiTest {
                 HomeScreen(
                     urlInput = "",
                     config = DownloadConfig(),
-                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.01"),
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23"),
                     appUpdateState = AppUpdateState(
                         phase = AppUpdatePhase.UPDATE_AVAILABLE,
-                        currentVersion = "1.0.0",
+                        currentVersion = "0.2.0",
                         release = fakeRelease
                     ),
                     tasks = emptyList(),
@@ -150,6 +260,63 @@ class YtDwUiTest {
     }
 
     @Test
+    fun settingsScreenNavigatesFromAboutToOfflineChangelogs() {
+        var currentSection by mutableStateOf(SettingsSection.ABOUT)
+        val entries = listOf(
+            ChangelogEntry(
+                versionTag = "v0.2.0",
+                semVer = SemanticVersion(0, 2, 0),
+                title = "YtDw v0.2.0",
+                summary = "Buscador nativo y reproductor integrado.",
+                sections = listOf(
+                    ChangelogSection(
+                        heading = "Nuevas funciones",
+                        items = listOf("Buscador nativo de YouTube", "Reproductor Media3")
+                    )
+                )
+            )
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                SettingsScreen(
+                    section = currentSection,
+                    config = DownloadConfig(),
+                    themeMode = ThemeMode.OLED_DARK,
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23", ffmpegReady = true),
+                    appUpdateState = AppUpdateState(currentVersion = "0.2.0"),
+                    changelogs = entries,
+                    githubRepo = "Cesahz/YtDw",
+                    includePrereleases = false,
+                    vaultRootPath = "/storage/emulated/0/Download/media",
+                    freeStorageGb = 42.5,
+                    hasStoragePermission = true,
+                    onSelectSection = { currentSection = it },
+                    onUpdateConfig = {},
+                    onThemeChange = {},
+                    onCheckAppUpdate = {},
+                    onDownloadAndInstallAppUpdate = {},
+                    onInstallDownloadedApk = {},
+                    onSaveGithubRepo = {},
+                    onTogglePrereleases = {},
+                    onUpdateYtDlp = {},
+                    onRepairSplitVideos = {},
+                    onRequestStoragePermission = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Acerca de YtDw").assertIsDisplayed()
+        composeRule.onNodeWithText("Historial de cambios").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(SettingsSection.CHANGELOGS, currentSection)
+        composeRule.onNodeWithText("v0.2.0").assertIsDisplayed()
+        composeRule.onNodeWithText("Buscador nativo y reproductor integrado.").assertIsDisplayed()
+        composeRule.onNodeWithText("• Buscador nativo de YouTube").assertIsDisplayed()
+    }
+
+    @Test
     fun settingsScreenNavigatesFromHubToUpdatesAndBack() {
         var currentSection by mutableStateOf(SettingsSection.HUB)
         var checkedUpdate = false
@@ -160,8 +327,8 @@ class YtDwUiTest {
                     section = currentSection,
                     config = DownloadConfig(),
                     themeMode = ThemeMode.OLED_DARK,
-                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.01", ffmpegReady = true),
-                    appUpdateState = AppUpdateState(currentVersion = "0.1.0"),
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23", ffmpegReady = true),
+                    appUpdateState = AppUpdateState(currentVersion = "0.2.0"),
                     githubRepo = "Cesahz/YtDw",
                     includePrereleases = false,
                     vaultRootPath = "/storage/emulated/0/Download/media",
@@ -206,7 +373,9 @@ class YtDwUiTest {
     }
 
     @Test
-    fun vaultScreenOpensActionSheetForItem() {
+    fun vaultScreenPlaysNativelyAndOpensActionSheetForItem() {
+        var playedPath: String? = null
+        var shuffledCount = 0
         val sampleItem = VaultMediaItem(
             name = "Tema de prueba.m4a",
             path = "/storage/emulated/0/Download/media/audio/General/Tema de prueba.m4a",
@@ -233,6 +402,8 @@ class YtDwUiTest {
                         items = listOf(sampleItem),
                         freeStorageGb = 12.4
                     ),
+                    onPlayItem = { item, _ -> playedPath = item.path },
+                    onShufflePlay = { shuffledCount = it.size },
                     onCreateFolder = { _, _ -> },
                     onMoveItem = { _, _ -> },
                     onDeleteItem = {},
@@ -244,12 +415,62 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Bóveda").assertIsDisplayed()
         composeRule.onNodeWithText("Tema de prueba.m4a").assertIsDisplayed()
 
+        composeRule.onNodeWithContentDescription("Reproducir en aleatorio").performClick()
+        assertEquals(1, shuffledCount)
+
+        composeRule.onNodeWithText("Tema de prueba.m4a").performClick()
+        assertEquals(sampleItem.path, playedPath)
+
         composeRule.onNodeWithContentDescription("Más opciones").performClick()
-        composeRule.onNodeWithText("Reproducir").assertIsDisplayed()
+        composeRule.onNodeWithText("Reproducir en YtDw").assertIsDisplayed()
+        composeRule.onNodeWithText("Abrir con otra app").assertIsDisplayed()
         composeRule.onNodeWithText("Mover a otra carpeta").assertIsDisplayed()
         composeRule.onNodeWithText("Compartir").assertIsDisplayed()
         composeRule.onNodeWithText("Detalles del archivo").assertIsDisplayed()
         composeRule.onNodeWithText("Eliminar").assertIsDisplayed()
+    }
+
+    @Test
+    fun miniPlayerBarRendersActiveTrackAndTriggersControls() {
+        var expanded = false
+        var toggled = false
+        var closed = false
+        val track = PlayableTrack(
+            id = "track-1",
+            title = "Sesión Unplugged",
+            subtitle = "General",
+            sourceUri = "/Download/media/audio/General/track.m4a",
+            isLocal = true,
+            isVideo = false
+        )
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(track)),
+            currentTrack = track,
+            isPlaying = true,
+            positionMs = 45_000L,
+            durationMs = 180_000L,
+            isExpanded = false
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                MiniPlayerBar(
+                    playerState = state,
+                    onExpand = { expanded = true },
+                    onTogglePlayPause = { toggled = true },
+                    onNext = {},
+                    onClose = { closed = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sesión Unplugged").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Pausar").performClick()
+        assertTrue(toggled)
+        composeRule.onNodeWithContentDescription("Cerrar reproductor").performClick()
+        assertTrue(closed)
+        composeRule.onNodeWithText("Sesión Unplugged").performClick()
+        assertTrue(expanded)
     }
 
     @Test
@@ -329,7 +550,7 @@ class YtDwUiTest {
                     config = DownloadConfig(),
                     themeMode = ThemeMode.OLED_DARK,
                     engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23", ffmpegReady = true),
-                    appUpdateState = AppUpdateState(currentVersion = "0.1.2"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.2.0"),
                     githubRepo = "Cesahz/YtDw",
                     includePrereleases = false,
                     vaultRootPath = "/storage/emulated/0/Download/media",

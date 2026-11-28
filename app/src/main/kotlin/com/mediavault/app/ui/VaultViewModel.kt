@@ -5,17 +5,30 @@ import android.os.Build
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.exoplayer.ExoPlayer
 import com.mediavault.app.BuildConfig
 import com.mediavault.app.MediaVaultApp
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.engine.EngineState
+import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
+import com.mediavault.core.player.PlayableTrack
+import com.mediavault.core.queue.DownloadStatus
 import com.mediavault.core.queue.DownloadTask
 import com.mediavault.core.repair.RepairSummary
+import com.mediavault.core.search.SearchResult
+import com.mediavault.core.storage.DuplicateAction
+import com.mediavault.core.storage.DuplicateConflict
+import com.mediavault.core.storage.DuplicateDetector
+import com.mediavault.core.storage.IndexedMediaRecord
+import com.mediavault.core.storage.PendingDownloadCandidate
+import com.mediavault.core.storage.VaultPathPolicy
+import com.mediavault.core.update.ChangelogEntry
+import com.mediavault.core.update.ChangelogParser
 import com.mediavault.core.update.GitHubReleaseParser
 import com.mediavault.core.update.UpdateResult
 import com.mediavault.core.url.UrlExtractor
@@ -27,6 +40,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.random.Random
 
 enum class VaultTab(val label: String) {
     HOME("Inicio"),
@@ -41,7 +56,8 @@ enum class SettingsSection(val title: String) {
     STORAGE("Almacenamiento"),
     UPDATES("Actualizaciones"),
     APPEARANCE("Apariencia"),
-    ABOUT("Acerca de YtDw")
+    ABOUT("Acerca de YtDw"),
+    CHANGELOGS("Historial de cambios")
 }
 
 data class VaultLibraryUiState(
@@ -51,6 +67,12 @@ data class VaultLibraryUiState(
     val freeStorageGb: Double = 0.0,
     val cacheSizeBytes: Long = 0L,
     val isLoading: Boolean = false
+)
+
+private data class PendingConflictContext(
+    val conflict: DuplicateConflict,
+    val config: DownloadConfig,
+    val thumbnailUrl: String?
 )
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,14 +91,21 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val includePrereleases: StateFlow<Boolean> = app.configRepo.includePrereleasesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    val reactiveBackground: StateFlow<Boolean> = app.configRepo.reactiveBackgroundFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+    val reduceAnimations: StateFlow<Boolean> = app.configRepo.reduceAnimationsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val recentSearches: StateFlow<List<String>> = app.configRepo.recentSearchesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val engineState: StateFlow<EngineState> = app.engineBridge.state
 
     val appUpdateState: StateFlow<AppUpdateState> = app.appUpdateManager.state
 
     val tasks: StateFlow<List<DownloadTask>> = app.queueEngine.tasks
+
+    val playerState: StateFlow<PlayerUiState> = app.playerController.uiState
+
+    val activeExoPlayer: StateFlow<ExoPlayer?> = app.playerController.activeExoPlayer
 
     private val _selectedTab = MutableStateFlow(VaultTab.HOME)
     val selectedTab: StateFlow<VaultTab> = _selectedTab.asStateFlow()
@@ -86,6 +115,31 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _urlInput = MutableStateFlow("")
     val urlInput: StateFlow<String> = _urlInput.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
+    val searchResults: StateFlow<List<SearchResult>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private val _isResolvingLinks = MutableStateFlow(false)
+    val isResolvingLinks: StateFlow<Boolean> = _isResolvingLinks.asStateFlow()
+
+    private val conflictContexts = mutableListOf<PendingConflictContext>()
+    private val _pendingConflicts = MutableStateFlow<List<DuplicateConflict>>(emptyList())
+    val pendingConflicts: StateFlow<List<DuplicateConflict>> = _pendingConflicts.asStateFlow()
+
+    private val _changelogs = MutableStateFlow<List<ChangelogEntry>>(emptyList())
+    val changelogs: StateFlow<List<ChangelogEntry>> = _changelogs.asStateFlow()
+
+    private val _completedPulseCount = MutableStateFlow(0)
+    val completedPulseCount: StateFlow<Int> = _completedPulseCount.asStateFlow()
 
     private val _hasStoragePermission = MutableStateFlow(checkStoragePermission())
     val hasStoragePermission: StateFlow<Boolean> = _hasStoragePermission.asStateFlow()
@@ -103,7 +157,40 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshLibrary()
+        loadChangelogs()
         checkAppUpdate(silent = true)
+        observeDownloadCompletions()
+    }
+
+    private fun observeDownloadCompletions() {
+        var lastCompletedCount = 0
+        viewModelScope.launch {
+            tasks.collect { list ->
+                val completedNow = list.count { it.status == DownloadStatus.COMPLETED }
+                if (completedNow > lastCompletedCount) {
+                    _completedPulseCount.value += 1
+                    refreshLibrary()
+                }
+                lastCompletedCount = completedNow
+            }
+        }
+    }
+
+    private fun loadChangelogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = runCatching {
+                val assetManager = app.assets
+                val files = assetManager.list("changelogs").orEmpty()
+                val byName = LinkedHashMap<String, String>()
+                for (name in files) {
+                    if (!name.endsWith(".md", ignoreCase = true)) continue
+                    val content = assetManager.open("changelogs/$name").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    byName[name] = content
+                }
+                ChangelogParser.parseAll(byName)
+            }.getOrDefault(emptyList())
+            _changelogs.value = loaded
+        }
     }
 
     fun selectTab(tab: VaultTab) {
@@ -128,6 +215,63 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateUrlInput(value: String) {
         _urlInput.value = value
+    }
+
+    fun updateSearchQuery(value: String) {
+        _searchQuery.value = value
+        if (value.isBlank()) {
+            _searchError.value = null
+        }
+    }
+
+    fun submitSearch(overrideQuery: String? = null) {
+        val q = (overrideQuery ?: _searchQuery.value).trim()
+        if (q.isEmpty()) return
+        if (overrideQuery != null) {
+            _searchQuery.value = q
+        }
+        viewModelScope.launch {
+            _isSearching.value = true
+            _searchError.value = null
+            app.configRepo.addRecentSearch(q)
+            val result = app.searchRepo.search(q)
+            result.onSuccess { list ->
+                _searchResults.value = list
+                if (list.isEmpty()) {
+                    _searchError.value = "No se encontraron resultados para \"$q\""
+                }
+            }.onFailure { err ->
+                _searchError.value = "Error al buscar: ${err.message ?: "verifica tu conexión"}"
+            }
+            _isSearching.value = false
+        }
+    }
+
+    fun clearSearch() {
+        _searchQuery.value = ""
+        _searchResults.value = emptyList()
+        _searchError.value = null
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch {
+            app.configRepo.clearRecentSearches()
+        }
+    }
+
+    fun moveSearchQueryToLinks() {
+        val raw = _searchQuery.value.trim()
+        if (raw.isEmpty()) return
+        val extracted = UrlExtractor.extract(raw)
+        _urlInput.value = if (extracted.isNotEmpty()) extracted.joinToString("\n") else raw
+        clearSearch()
+    }
+
+    fun moveLinkInputToSearch() {
+        val raw = _urlInput.value.trim()
+        if (raw.isEmpty()) return
+        _urlInput.value = ""
+        submitSearch(raw)
     }
 
     fun receiveSharedText(sharedText: String) {
@@ -180,9 +324,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setReactiveBackground(enabled: Boolean) {
+    fun setReduceAnimations(enabled: Boolean) {
         viewModelScope.launch {
-            app.configRepo.saveReactiveBackground(enabled)
+            app.configRepo.saveReduceAnimations(enabled)
         }
     }
 
@@ -242,11 +386,311 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val activeConfig = config.value
-        app.enqueueDownloads(urls, activeConfig)
         _urlInput.value = ""
-        _feedbackMessage.value = "${urls.size} tarea(s) enviada(s) a la cola"
-        _selectedTab.value = VaultTab.QUEUE
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _isResolvingLinks.value = true
+            try {
+                val candidates = mutableListOf<PendingDownloadCandidate>()
+                val configByUrl = HashMap<String, DownloadConfig>()
+                val metaByUrl = HashMap<String, Pair<String, String?>>()
+                val fallbackDirectUrls = mutableListOf<String>()
+
+                for (url in urls) {
+                    if (UrlExtractor.isPlaylistUrl(url)) {
+                        val resolved = app.searchRepo.resolvePlaylist(url)
+                        if (resolved != null && resolved.entries.isNotEmpty()) {
+                            val folder = activeConfig.customFolder
+                                ?: resolved.playlistTitle?.let { VaultPathPolicy.sanitizeFolderName(it) }
+                                ?: app.vaultPolicy.singlesFolderName
+                            val playlistConfig = activeConfig.copy(customFolder = folder)
+                            for (entry in resolved.entries) {
+                                candidates += PendingDownloadCandidate(
+                                    url = entry.url,
+                                    videoId = entry.videoId,
+                                    title = entry.title,
+                                    mode = playlistConfig.mode,
+                                    targetFolder = folder
+                                )
+                                configByUrl[entry.url] = playlistConfig
+                                metaByUrl[entry.url] = entry.title to entry.thumbnailUrl
+                            }
+                        } else {
+                            fallbackDirectUrls += url
+                        }
+                    } else {
+                        val vid = UrlExtractor.extractYouTubeVideoId(url)
+                        val folder = activeConfig.customFolder ?: app.vaultPolicy.singlesFolderName
+                        candidates += PendingDownloadCandidate(
+                            url = url,
+                            videoId = vid,
+                            title = vid?.let { "Video $it" } ?: url,
+                            mode = activeConfig.mode,
+                            targetFolder = folder
+                        )
+                        configByUrl[url] = activeConfig
+                    }
+                }
+
+                if (fallbackDirectUrls.isNotEmpty()) {
+                    app.enqueueDownloads(fallbackDirectUrls, activeConfig)
+                }
+
+                val enqueuedCount = processCandidatesWithDuplicateCheck(
+                    candidates = candidates,
+                    configByUrl = configByUrl,
+                    prefilledMeta = metaByUrl
+                ) + fallbackDirectUrls.size
+
+                if (enqueuedCount > 0) {
+                    _feedbackMessage.value = "$enqueuedCount tarea(s) enviada(s) a la cola"
+                    if (_pendingConflicts.value.isEmpty()) {
+                        _selectedTab.value = VaultTab.QUEUE
+                    }
+                }
+            } finally {
+                _isResolvingLinks.value = false
+            }
+        }
     }
+
+    fun downloadSearchResult(result: SearchResult, mode: MediaMode) {
+        val targetConfig = config.value.copy(mode = mode)
+        val folder = targetConfig.customFolder ?: app.vaultPolicy.singlesFolderName
+        val candidate = PendingDownloadCandidate(
+            url = result.url,
+            videoId = result.videoId,
+            title = result.title,
+            mode = mode,
+            targetFolder = folder
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val enqueued = processCandidatesWithDuplicateCheck(
+                candidates = listOf(candidate),
+                configByUrl = mapOf(result.url to targetConfig),
+                prefilledMeta = mapOf(result.url to (result.title to result.thumbnailUrl))
+            )
+            if (enqueued > 0) {
+                _feedbackMessage.value = "Añadido a la cola: ${result.title}"
+            }
+        }
+    }
+
+    fun downloadOnlineTrack(track: PlayableTrack, mode: MediaMode) {
+        val url = track.originalUrl ?: return
+        val targetConfig = config.value.copy(mode = mode)
+        val folder = targetConfig.customFolder ?: app.vaultPolicy.singlesFolderName
+        val candidate = PendingDownloadCandidate(
+            url = url,
+            videoId = track.videoId ?: UrlExtractor.extractYouTubeVideoId(url),
+            title = track.title,
+            mode = mode,
+            targetFolder = folder
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val enqueued = processCandidatesWithDuplicateCheck(
+                candidates = listOf(candidate),
+                configByUrl = mapOf(url to targetConfig),
+                prefilledMeta = mapOf(url to (track.title to track.thumbnailUrl))
+            )
+            if (enqueued > 0) {
+                _feedbackMessage.value = "Descargando ${if (mode == MediaMode.AUDIO) "audio" else "video"}: ${track.title}"
+            }
+        }
+    }
+
+    private suspend fun processCandidatesWithDuplicateCheck(
+        candidates: List<PendingDownloadCandidate>,
+        configByUrl: Map<String, DownloadConfig>,
+        prefilledMeta: Map<String, Pair<String, String?>>
+    ): Int {
+        if (candidates.isEmpty()) return 0
+        val existingRecords = app.database.downloadedMediaDao().getAll().mapNotNull { entity ->
+            val parsedMode = runCatching { MediaMode.valueOf(entity.mode) }.getOrNull() ?: return@mapNotNull null
+            IndexedMediaRecord(
+                videoId = entity.videoId,
+                mode = parsedMode,
+                isClip = entity.isClip,
+                title = entity.title,
+                folderName = entity.folderName,
+                filePath = entity.filePath
+            )
+        }
+
+        val conflicts = DuplicateDetector.findConflicts(
+            candidates = candidates,
+            existingIndex = existingRecords,
+            fileExists = { path -> File(path).isFile }
+        )
+
+        val conflictUrls = conflicts.map { it.candidate.url }.toSet()
+        val cleanByConfig = candidates
+            .filter { it.url !in conflictUrls }
+            .groupBy { configByUrl[it.url] ?: config.value }
+
+        var enqueued = 0
+        for ((cfg, group) in cleanByConfig) {
+            val groupUrls = group.map { it.url }
+            app.enqueueDownloads(
+                urls = groupUrls,
+                config = cfg,
+                bypassArchive = false,
+                prefilledMeta = prefilledMeta
+            )
+            enqueued += groupUrls.size
+        }
+
+        if (conflicts.isNotEmpty()) {
+            synchronized(conflictContexts) {
+                for (conflict in conflicts) {
+                    val cfg = (configByUrl[conflict.candidate.url] ?: config.value)
+                        .copy(customFolder = conflict.candidate.targetFolder)
+                    val thumb = prefilledMeta[conflict.candidate.url]?.second
+                        ?: conflict.candidate.videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+                    conflictContexts += PendingConflictContext(conflict, cfg, thumb)
+                }
+                _pendingConflicts.value = conflictContexts.map { it.conflict }
+            }
+        }
+        return enqueued
+    }
+
+    fun resolveDuplicateConflict(action: DuplicateAction, applyToAll: Boolean) {
+        val batch: List<PendingConflictContext> = synchronized(conflictContexts) {
+            if (conflictContexts.isEmpty()) return
+            val taken = if (applyToAll) {
+                val copy = conflictContexts.toList()
+                conflictContexts.clear()
+                copy
+            } else {
+                listOf(conflictContexts.removeAt(0))
+            }
+            _pendingConflicts.value = conflictContexts.map { it.conflict }
+            taken
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            var copied = 0
+            var moved = 0
+            var redownloaded = 0
+            var skipped = 0
+
+            for (ctx in batch) {
+                val conflict = ctx.conflict
+                when (action) {
+                    DuplicateAction.SKIP -> skipped++
+                    DuplicateAction.COPY_LOCAL -> {
+                        val dest = app.libraryRepo.copyItemToFolder(
+                            itemPath = conflict.existing.filePath,
+                            mode = conflict.candidate.mode,
+                            targetFolderName = conflict.candidate.targetFolder
+                        )
+                        if (dest != null) copied++ else skipped++
+                    }
+                    DuplicateAction.MOVE_LOCAL -> {
+                        val dest = app.libraryRepo.moveItemToFolderReturningFile(
+                            itemPath = conflict.existing.filePath,
+                            mode = conflict.candidate.mode,
+                            targetFolderName = conflict.candidate.targetFolder
+                        )
+                        if (dest != null) {
+                            app.database.downloadedMediaDao().updateLocation(
+                                oldPath = conflict.existing.filePath,
+                                newFolder = conflict.candidate.targetFolder,
+                                newPath = dest.absolutePath,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            moved++
+                        } else {
+                            skipped++
+                        }
+                    }
+                    DuplicateAction.REDOWNLOAD -> {
+                        val title = conflict.existing.title.ifBlank { conflict.candidate.title }
+                        app.enqueueDownloads(
+                            urls = listOf(conflict.candidate.url),
+                            config = ctx.config,
+                            bypassArchive = true,
+                            prefilledMeta = mapOf(conflict.candidate.url to (title to ctx.thumbnailUrl))
+                        )
+                        redownloaded++
+                    }
+                }
+            }
+
+            if (copied > 0 || moved > 0) {
+                refreshLibraryInternal()
+            }
+
+            _feedbackMessage.value = when {
+                copied > 0 -> "$copied archivo(s) copiado(s) localmente sin descargar"
+                moved > 0 -> "$moved archivo(s) movido(s) a la carpeta destino"
+                redownloaded > 0 -> "$redownloaded archivo(s) enviado(s) a descargar de nuevo"
+                skipped > 0 -> "$skipped duplicado(s) omitido(s)"
+                else -> null
+            }
+        }
+    }
+
+    fun dismissAllDuplicateConflicts() {
+        synchronized(conflictContexts) {
+            conflictContexts.clear()
+            _pendingConflicts.value = emptyList()
+        }
+    }
+
+    // Reproductor nativo (online + Bóveda offline)
+    fun playSearchResult(result: SearchResult) {
+        app.playerController.playOnlineSearchResult(result, audioOnly = false)
+    }
+
+    fun playVaultItem(item: VaultMediaItem, visibleItems: List<VaultMediaItem>) {
+        val sameMode = visibleItems.filter { it.mode == item.mode }.ifEmpty { listOf(item) }
+        val tracks = sameMode.map { it.toPlayableTrack() }
+        val startIdx = sameMode.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
+        app.playerController.playOfflineQueue(
+            tracks = tracks,
+            startIndex = startIdx,
+            shuffle = false,
+            expandPlayer = item.mode == MediaMode.VIDEO
+        )
+    }
+
+    fun shufflePlayVault(visibleItems: List<VaultMediaItem>) {
+        val audioOnly = visibleItems.filter { it.mode == MediaMode.AUDIO }
+        val target = audioOnly.ifEmpty { visibleItems }
+        if (target.isEmpty()) return
+        val tracks = target.map { it.toPlayableTrack() }
+        val randomStart = Random.nextInt(tracks.size)
+        app.playerController.playOfflineQueue(
+            tracks = tracks,
+            startIndex = randomStart,
+            shuffle = true,
+            expandPlayer = false
+        )
+        _feedbackMessage.value = "Reproducción aleatoria (${tracks.size} pistas)"
+    }
+
+    fun togglePlayPause() = app.playerController.togglePlayPause()
+    fun seekPlayerTo(ms: Long) = app.playerController.seekTo(ms)
+    fun playerNext() = app.playerController.next()
+    fun playerPrevious() = app.playerController.previous()
+    fun togglePlayerShuffle() = app.playerController.toggleShuffle()
+    fun cyclePlayerRepeat() = app.playerController.cycleRepeatMode()
+    fun setPlayerExpanded(expanded: Boolean) = app.playerController.setExpanded(expanded)
+    fun setPlayerFullscreen(fullscreen: Boolean) = app.playerController.setFullscreenVideo(fullscreen)
+    fun switchOnlinePlayerMode(audioOnly: Boolean) = app.playerController.switchOnlineStreamMode(audioOnly)
+    fun closePlayer() = app.playerController.stopAndClose()
+
+    private fun VaultMediaItem.toPlayableTrack(): PlayableTrack = PlayableTrack(
+        id = path,
+        title = name.substringBeforeLast('.').ifBlank { name },
+        subtitle = folderName,
+        sourceUri = path,
+        isLocal = true,
+        isVideo = mode == MediaMode.VIDEO,
+        folderName = folderName
+    )
 
     fun retryTask(task: DownloadTask) {
         app.retryDownload(task.id)
@@ -299,15 +743,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun moveItem(item: VaultMediaItem, targetFolder: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = app.libraryRepo.moveItemToFolder(item.path, item.mode, targetFolder)
+            val dest = app.libraryRepo.moveItemToFolderReturningFile(item.path, item.mode, targetFolder)
+            if (dest != null) {
+                app.database.downloadedMediaDao().updateLocation(
+                    oldPath = item.path,
+                    newFolder = targetFolder,
+                    newPath = dest.absolutePath,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
             refreshLibraryInternal()
-            _feedbackMessage.value = if (ok) "Movido a $targetFolder" else "No se pudo mover el archivo"
+            _feedbackMessage.value = if (dest != null) "Movido a $targetFolder" else "No se pudo mover el archivo"
         }
     }
 
     fun deleteItem(item: VaultMediaItem) {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = app.libraryRepo.deleteItem(item)
+            if (ok) {
+                app.database.downloadedMediaDao().deleteByPath(item.path)
+            }
             refreshLibraryInternal()
             _feedbackMessage.value = if (ok) "Archivo eliminado" else "No se pudo eliminar"
         }

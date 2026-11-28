@@ -13,8 +13,8 @@ android {
         applicationId = "com.ytdw.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 102
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.2"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 200
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.0"
 
         val defaultGithubRepo = System.getenv("GITHUB_REPO")?.takeIf { it.isNotBlank() } ?: "Cesahz/YtDw"
         buildConfigField("String", "GITHUB_REPO", "\"$defaultGithubRepo\"")
@@ -76,6 +76,23 @@ android {
             isIncludeAndroidResources = true
         }
     }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(layout.buildDirectory.dir("generated/changelogs/assets"))
+        }
+    }
+}
+
+val syncReleaseChangelogs by tasks.registering(Copy::class) {
+    from(rootProject.file("docs/releases")) {
+        include("*.md")
+    }
+    into(layout.buildDirectory.dir("generated/changelogs/assets/changelogs"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncReleaseChangelogs)
 }
 
 dependencies {
@@ -98,6 +115,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.session)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
