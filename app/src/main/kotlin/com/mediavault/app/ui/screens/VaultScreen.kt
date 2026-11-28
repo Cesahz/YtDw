@@ -98,11 +98,14 @@ fun VaultScreen(
     var newFolderMode by remember { mutableStateOf(MediaMode.AUDIO) }
 
     val availableFolders = remember(libraryState, filter) {
-        when (filter) {
-            VaultFilter.ALL -> (libraryState.audioFolders + libraryState.videoFolders).map { it.name }.distinct()
-            VaultFilter.AUDIO -> libraryState.audioFolders.map { it.name }
-            VaultFilter.VIDEO -> libraryState.videoFolders.map { it.name }
+        val raw = when (filter) {
+            VaultFilter.ALL -> libraryState.audioFolders + libraryState.videoFolders
+            VaultFilter.AUDIO -> libraryState.audioFolders
+            VaultFilter.VIDEO -> libraryState.videoFolders
         }
+        raw.filter { it.itemCount > 0 || !it.name.equals("General", ignoreCase = true) }
+            .map { it.name }
+            .distinct()
     }
 
     val filteredItems = remember(libraryState.items, filter, selectedFolder, query) {

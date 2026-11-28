@@ -3,6 +3,7 @@ package com.mediavault.app.engine
 import android.content.Context
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.core.engine.CommandBuilder
+import com.mediavault.core.engine.EngineDiagnostics
 import com.mediavault.core.engine.EnginePaths
 import com.mediavault.core.engine.ProgressEvent
 import com.mediavault.core.engine.ProgressParser
@@ -28,6 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -55,6 +57,7 @@ class AndroidEngineBridge(
 ) : DownloadExecutor {
 
     private val initMutex = Mutex()
+    private val updateMutex = Mutex()
     private val _state = MutableStateFlow(EngineState())
     val state: StateFlow<EngineState> = _state.asStateFlow()
 
@@ -89,58 +92,85 @@ class AndroidEngineBridge(
     }
 
     /**
-     * Actualiza yt-dlp:
-     * 1. Intenta primero el actualizador integrado de youtubedl-android (canal STABLE).
-     * 2. Si falla (ej. HTTP 403 por rate-limit de GitHub API en red movil), ejecuta
-     *    AtomicEngineUpdater contra /releases/latest/download/ con SHA-256 y rollback.
+     * Actualiza yt-dlp de forma confiable:
+     * 1. Intenta el actualizador integrado de youtubedl-android.
+     * 2. Verifica la versión REAL del binario ejecutando `--version` (evitando falsos positivos de caché).
+     * 3. Si falla (ej. rate-limit HTTP 403) o el binario sigue antiguo, ejecuta AtomicEngineUpdater
+     *    directamente contra `/releases/latest/download/` con verificación SHA-256 y rollback.
      */
-    suspend fun updateYtDlp(nightly: Boolean = false): UpdateResult = withContext(Dispatchers.IO) {
-        if (!ensureInitialized()) {
-            return@withContext UpdateResult.Failed("Motor no inicializado")
-        }
-        _state.value = _state.value.copy(phase = EnginePhase.UPDATING, lastMessage = "Actualizando yt-dlp...")
+    suspend fun updateYtDlp(nightly: Boolean = false): UpdateResult = updateMutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (!ensureInitialized()) {
+                return@withContext UpdateResult.Failed("Motor no inicializado")
+            }
+            _state.value = _state.value.copy(phase = EnginePhase.UPDATING, lastMessage = "Actualizando yt-dlp...")
 
-        val channel = if (nightly) YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
-        val nativeAttempt = runCatching {
-            YoutubeDL.getInstance().updateYoutubeDL(context, channel)
-            resolveYtDlpVersion()
-        }
+            val channel = if (nightly) YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
+            val nativeStatus = runCatching {
+                YoutubeDL.getInstance().updateYoutubeDL(context, channel)
+            }.getOrNull()
 
-        if (nativeAttempt.isSuccess) {
-            val ver = nativeAttempt.getOrThrow()
-            _state.value = _state.value.copy(
-                phase = EnginePhase.READY,
-                ytdlpVersion = ver,
-                lastMessage = "yt-dlp actualizado ($ver)"
+            val versionAfterNative = resolveYtDlpVersion()
+            val needsDirectDownload = nativeStatus == null ||
+                (nativeStatus == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE &&
+                    EngineDiagnostics.isVersionOutdated(versionAfterNative)) ||
+                EngineDiagnostics.isVersionOutdated(versionAfterNative)
+
+            if (!needsDirectDownload) {
+                val msg = if (nativeStatus == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE) {
+                    "yt-dlp ya está actualizado ($versionAfterNative)"
+                } else {
+                    "yt-dlp actualizado ($versionAfterNative)"
+                }
+                _state.value = _state.value.copy(
+                    phase = EnginePhase.READY,
+                    ytdlpVersion = versionAfterNative,
+                    lastMessage = msg
+                )
+                return@withContext UpdateResult.Updated(versionAfterNative)
+            }
+
+            // Descarga directa sin límite de API GitHub con validación SHA-256 y rollback atómico
+            val binaryUrl = if (nightly) {
+                "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp"
+            } else {
+                AtomicEngineUpdater.DEFAULT_BINARY_URL
+            }
+            val checksumsUrl = if (nightly) {
+                "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/SHA2-256SUMS"
+            } else {
+                AtomicEngineUpdater.DEFAULT_CHECKSUMS_URL
+            }
+
+            val targetBin = File(context.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
+            val updater = AtomicEngineUpdater(
+                downloader = HttpBinaryDownloader(),
+                smokeTester = { candidate ->
+                    if (isValidYtDlpZipApp(candidate)) "verified" else null
+                },
+                binaryUrl = binaryUrl,
+                checksumsUrl = checksumsUrl
             )
-            return@withContext UpdateResult.Updated(ver)
-        }
-
-        // Fallback directo sin API rate-limited usando AtomicEngineUpdater de :core
-        val targetBin = File(context.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
-        val updater = AtomicEngineUpdater(
-            downloader = HttpBinaryDownloader(),
-            smokeTester = {
-                runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
-            }
-        )
-        val fallbackResult = updater.update(targetBin)
-        when (fallbackResult) {
-            is UpdateResult.Updated -> {
-                _state.value = _state.value.copy(
-                    phase = EnginePhase.READY,
-                    ytdlpVersion = fallbackResult.version,
-                    lastMessage = "yt-dlp actualizado (${fallbackResult.version})"
-                )
-            }
-            is UpdateResult.Failed -> {
-                _state.value = _state.value.copy(
-                    phase = EnginePhase.READY,
-                    lastMessage = "Update fallo: ${fallbackResult.reason}"
-                )
+            when (val fallbackResult = updater.update(targetBin)) {
+                is UpdateResult.Updated -> {
+                    val actualVer = resolveYtDlpVersion()
+                    _state.value = _state.value.copy(
+                        phase = EnginePhase.READY,
+                        ytdlpVersion = actualVer,
+                        lastMessage = "yt-dlp actualizado ($actualVer)"
+                    )
+                    UpdateResult.Updated(actualVer)
+                }
+                is UpdateResult.Failed -> {
+                    _state.value = _state.value.copy(
+                        phase = EnginePhase.READY,
+                        ytdlpVersion = versionAfterNative,
+                        lastMessage = "No se pudo actualizar: ${fallbackResult.reason}"
+                    )
+                    fallbackResult
+                }
             }
         }
-        fallbackResult
     }
 
     override suspend fun execute(
@@ -240,6 +270,12 @@ class AndroidEngineBridge(
     }
 
     private fun resolveYtDlpVersion(): String {
+        val liveBinary = runCatching {
+            val req = YoutubeDLRequest(emptyList()).apply { addOption("--version") }
+            YoutubeDL.getInstance().execute(req).out.trim().lineSequence().firstOrNull()?.trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        if (liveBinary != null) return liveBinary
+
         val primary = runCatching { YoutubeDL.getInstance().version(context) }
             .getOrNull()
             ?.trim()
@@ -250,13 +286,18 @@ class AndroidEngineBridge(
             .getOrNull()
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-        if (secondary != null) return secondary
+        return secondary ?: "Integrada"
+    }
 
-        val fallback = runCatching {
-            val req = YoutubeDLRequest(emptyList()).apply { addOption("--version") }
-            YoutubeDL.getInstance().execute(req).out.trim().lineSequence().firstOrNull()?.trim()
-        }.getOrNull()?.takeIf { it.isNotEmpty() }
-        return fallback ?: "Integrada"
+    private fun isValidYtDlpZipApp(file: File): Boolean {
+        if (!file.isFile || file.length() < 100_000L) return false
+        return runCatching {
+            val header = ByteArray(64)
+            val read = FileInputStream(file).use { it.read(header) }
+            if (read < 4) return@runCatching false
+            val text = String(header, 0, read, Charsets.US_ASCII)
+            text.startsWith("#!") || (header[0] == 0x50.toByte() && header[1] == 0x4B.toByte())
+        }.getOrDefault(false)
     }
 
     private fun findQuickJsBinary(): File? {
@@ -273,7 +314,8 @@ class AndroidEngineBridge(
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
-                    readTimeout = 30_000
+                    readTimeout = 45_000
+                    setRequestProperty("User-Agent", "YtDw-Updater/0.1")
                 }
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) return false
                 conn.inputStream.use { input ->
@@ -290,7 +332,8 @@ class AndroidEngineBridge(
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
-                    readTimeout = 15_000
+                    readTimeout = 20_000
+                    setRequestProperty("User-Agent", "YtDw-Updater/0.1")
                 }
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
                 conn.inputStream.bufferedReader().use { it.readText() }

@@ -226,8 +226,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun retryTask(task: DownloadTask) {
-        app.enqueueDownloads(listOf(task.url), task.config)
-        _feedbackMessage.value = "Reintentando descarga"
+        app.retryDownload(task.id)
+        _feedbackMessage.value = "Reintentando en la misma tarea"
     }
 
     fun cancelTask(taskId: String) {

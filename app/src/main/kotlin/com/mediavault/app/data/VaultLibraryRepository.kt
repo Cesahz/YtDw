@@ -32,8 +32,8 @@ class VaultLibraryRepository(
 ) {
 
     fun ensureBaseDirectories() {
-        File(policy.mediaRoot(MediaMode.AUDIO), policy.singlesFolderName).mkdirs()
-        File(policy.mediaRoot(MediaMode.VIDEO), policy.singlesFolderName).mkdirs()
+        File(policy.mediaRoot(MediaMode.AUDIO)).mkdirs()
+        File(policy.mediaRoot(MediaMode.VIDEO)).mkdirs()
         File(policy.metaDir()).mkdirs()
         File(policy.tempDir()).mkdirs()
         File(policy.tempDir(), ".nomedia").runCatching { createNewFile() }
@@ -46,8 +46,11 @@ class VaultLibraryRepository(
 
         return root.listFiles()
             ?.filter { it.isDirectory && !it.name.startsWith(".") }
-            ?.map { dir ->
+            ?.mapNotNull { dir ->
                 val mediaFiles = dir.listFiles()?.filter { it.isFile && isMediaFile(it, mode) }.orEmpty()
+                if (mediaFiles.isEmpty() && dir.name.equals("sueltos", ignoreCase = true)) {
+                    return@mapNotNull null
+                }
                 val totalSize = mediaFiles.sumOf { it.length() }
                 VaultFolderInfo(
                     mode = mode,

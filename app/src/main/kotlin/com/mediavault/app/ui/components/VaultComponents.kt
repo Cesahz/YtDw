@@ -1,6 +1,21 @@
 package com.mediavault.app.ui.components
 
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import com.mediavault.core.model.MediaMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -530,18 +545,24 @@ fun ActiveTransferBar(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        RemoteThumbnail(
+                            thumbnailUrl = activeTask.thumbnailUrl,
+                            mode = activeTask.config.mode,
+                            modifier = Modifier
+                                .size(width = 44.dp, height = 34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
                         Text(
-                            text = playlistPrefix + activeTask.title.ifBlank { activeTask.url },
+                            text = playlistPrefix + activeTask.title.ifBlank { "Obteniendo título..." },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "${activeTask.progressPercent.toInt()}% • ${activeTask.speedLabel.ifBlank { "--" }}$etaLabel",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -759,4 +780,66 @@ fun formatBytes(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024.0) return "%.1f MB".format(mb)
     return "%.2f GB".format(mb / 1024.0)
+}
+
+private object ThumbnailMemoryCache {
+    private val cache = LruCache<String, ImageBitmap>(40)
+    fun get(url: String): ImageBitmap? = cache.get(url)
+    fun put(url: String, bmp: ImageBitmap) { cache.put(url, bmp) }
+}
+
+@Composable
+fun RemoteThumbnail(
+    thumbnailUrl: String?,
+    mode: MediaMode,
+    modifier: Modifier = Modifier
+) {
+    var bitmap by remember(thumbnailUrl) {
+        mutableStateOf(thumbnailUrl?.let { ThumbnailMemoryCache.get(it) })
+    }
+
+    LaunchedEffect(thumbnailUrl) {
+        val url = thumbnailUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (bitmap != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 5_000
+                    readTimeout = 5_000
+                }
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+                conn.inputStream.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            ThumbnailMemoryCache.put(url, loaded)
+            bitmap = loaded
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        val current = bitmap
+        if (current != null) {
+            Image(
+                bitmap = current,
+                contentDescription = "Portada",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+        } else {
+            Icon(
+                imageVector = if (mode == MediaMode.AUDIO) Icons.Rounded.AudioFile else Icons.Rounded.VideoFile,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
 }

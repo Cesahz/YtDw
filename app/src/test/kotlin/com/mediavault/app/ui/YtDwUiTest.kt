@@ -209,8 +209,8 @@ class YtDwUiTest {
     fun vaultScreenOpensActionSheetForItem() {
         val sampleItem = VaultMediaItem(
             name = "Tema de prueba.m4a",
-            path = "/storage/emulated/0/Download/media/audio/sueltos/Tema de prueba.m4a",
-            folderName = "sueltos",
+            path = "/storage/emulated/0/Download/media/audio/General/Tema de prueba.m4a",
+            folderName = "General",
             mode = MediaMode.AUDIO,
             sizeBytes = 4_500_000L,
             lastModified = 1_700_000_000_000L
@@ -223,8 +223,8 @@ class YtDwUiTest {
                         audioFolders = listOf(
                             VaultFolderInfo(
                                 mode = MediaMode.AUDIO,
-                                name = "sueltos",
-                                path = "/Download/media/audio/sueltos",
+                                name = "General",
+                                path = "/Download/media/audio/General",
                                 itemCount = 1,
                                 totalBytes = 4_500_000L,
                                 hasPlaylistM3u8 = false
@@ -280,5 +280,41 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Descargas activas en segundo plano").assertIsDisplayed()
         composeRule.onNodeWithText("Sesión acústica en vivo").assertIsDisplayed()
         composeRule.onNodeWithText("Descargando").assertIsDisplayed()
+    }
+
+    @Test
+    fun queueScreenExpandsScrollableErrorDetailsAndRetriesInPlace() {
+        var retriedId: String? = null
+        val failedTask = DownloadTask(
+            id = "t-err",
+            url = "https://youtu.be/fregObNcHC8",
+            config = DownloadConfig(mode = MediaMode.AUDIO, audioFormat = AudioFormat.M4A),
+            status = DownloadStatus.FAILED,
+            title = "Tema Acústico Oficial",
+            errorMessage = "Error de conexión temporal",
+            fullErrorLog = "WARNING: outdated\nERROR: Error de conexión temporal",
+            attemptCount = 2,
+            errorHistory = listOf("Intento 1: Timeout", "Intento 2: Error de conexión temporal")
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                QueueScreen(
+                    tasks = listOf(failedTask),
+                    onCancel = {},
+                    onRetry = { retriedId = it.id },
+                    onClearFinished = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Tema Acústico Oficial").assertIsDisplayed()
+        composeRule.onNodeWithText("Error de conexión temporal").assertIsDisplayed()
+        composeRule.onNodeWithText("Ver detalles").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ocultar detalles").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("Reintentar").performClick()
+        assertEquals("t-err", retriedId)
     }
 }

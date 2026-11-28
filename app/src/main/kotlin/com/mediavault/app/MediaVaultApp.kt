@@ -7,8 +7,10 @@ import com.mediavault.app.data.DownloadRecordEntity
 import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.app.engine.AndroidEngineBridge
+import com.mediavault.app.engine.MediaMetadataResolver
 import com.mediavault.app.service.DownloadForegroundService
 import com.mediavault.app.update.AppUpdateManager
+import com.mediavault.core.engine.EngineDiagnostics
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.queue.DownloadQueueEngine
 import com.mediavault.core.storage.VaultPathPolicy
@@ -55,9 +57,14 @@ class MediaVaultApp : Application() {
         )
         appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME)
 
-        // Inicializacion en segundo plano al arrancar y persistencia reactiva del historial en Room
+        // Inicialización en segundo plano y actualización silenciosa del motor si está desactualizado
         appScope.launch {
-            engineBridge.ensureInitialized()
+            if (engineBridge.ensureInitialized()) {
+                val ver = engineBridge.state.value.ytdlpVersion
+                if (EngineDiagnostics.isVersionOutdated(ver)) {
+                    engineBridge.updateYtDlp(nightly = false)
+                }
+            }
         }
         appScope.launch {
             val dao = database.downloadRecordDao()
@@ -85,6 +92,23 @@ class MediaVaultApp : Application() {
     fun enqueueDownloads(urls: List<String>, config: DownloadConfig) {
         if (urls.isEmpty()) return
         DownloadForegroundService.start(this)
-        queueEngine.enqueue(urls, config)
+        val created = queueEngine.enqueue(urls, config)
+        for (task in created) {
+            appScope.launch {
+                val meta = MediaMetadataResolver.resolve(task.url)
+                queueEngine.updateMetadata(task.id, meta.title, meta.thumbnailUrl)
+            }
+        }
+    }
+
+    fun retryDownload(taskId: String) {
+        val existing = queueEngine.tasks.value.firstOrNull { it.id == taskId } ?: return
+        DownloadForegroundService.start(this)
+        if (queueEngine.retry(taskId) && existing.title.isBlank()) {
+            appScope.launch {
+                val meta = MediaMetadataResolver.resolve(existing.url)
+                queueEngine.updateMetadata(existing.id, meta.title, meta.thumbnailUrl)
+            }
+        }
     }
 }

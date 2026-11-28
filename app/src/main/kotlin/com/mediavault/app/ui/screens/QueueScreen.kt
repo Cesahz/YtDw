@@ -1,5 +1,6 @@
 package com.mediavault.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -12,18 +13,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -35,6 +40,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +50,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mediavault.app.ui.components.EmptyState
+import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusDownloading
@@ -94,7 +103,7 @@ fun QueueScreen(
             EmptyState(
                 icon = Icons.Rounded.HourglassEmpty,
                 title = "Sin descargas en cola",
-                text = "Pega un link o playlist desde Inicio, o comparte directo desde YouTube."
+                text = "Pega un enlace o playlist desde Inicio, o comparte directo desde YouTube."
             )
         } else {
             LazyColumn(
@@ -120,6 +129,8 @@ private fun QueueTaskCard(
     onCancel: () -> Unit,
     onRetry: () -> Unit
 ) {
+    var showErrorDetails by remember(task.id) { mutableStateOf(false) }
+
     val statusColor = when (task.status) {
         DownloadStatus.DOWNLOADING, DownloadStatus.POST_PROCESSING -> StatusDownloading
         DownloadStatus.QUEUED -> StatusQueued
@@ -128,7 +139,7 @@ private fun QueueTaskCard(
     }
 
     val statusText = when (task.status) {
-        DownloadStatus.QUEUED -> "En cola"
+        DownloadStatus.QUEUED -> if (task.attemptCount > 1) "Reintentando" else "En cola"
         DownloadStatus.DOWNLOADING -> "Descargando"
         DownloadStatus.POST_PROCESSING -> task.stageLabel.ifBlank { "Procesando archivo" }
         DownloadStatus.COMPLETED -> "Completado"
@@ -142,6 +153,16 @@ private fun QueueTaskCard(
         label = "taskProgress"
     )
 
+    val displayTitle = remember(task.title, task.playlistIndex, task.playlistTotal) {
+        val prefix = if (task.playlistIndex != null && task.playlistTotal != null) {
+            "[${task.playlistIndex}/${task.playlistTotal}] "
+        } else {
+            ""
+        }
+        val cleanTitle = task.title.trim().ifBlank { "Obteniendo título..." }
+        prefix + cleanTitle
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -154,37 +175,42 @@ private fun QueueTaskCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = if (task.config.mode == MediaMode.AUDIO) {
-                        Icons.Rounded.AudioFile
-                    } else {
-                        Icons.Rounded.VideoFile
-                    },
-                    contentDescription = null,
-                    tint = statusColor,
-                    modifier = Modifier.size(22.dp)
+                RemoteThumbnail(
+                    thumbnailUrl = task.thumbnailUrl,
+                    mode = task.config.mode,
+                    modifier = Modifier
+                        .size(width = 68.dp, height = 50.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
+
                 Column(modifier = Modifier.weight(1f)) {
-                    val prefix = if (task.playlistIndex != null && task.playlistTotal != null) {
-                        "[${task.playlistIndex}/${task.playlistTotal}] "
-                    } else ""
                     Text(
-                        text = prefix + task.title.ifBlank { task.url },
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(2.dp))
                     val meta = buildString {
-                        append(if (task.config.mode == MediaMode.AUDIO) task.config.audioFormat.extension.uppercase() else "${task.config.videoQuality.maxHeight ?: "MAX"}p MP4")
+                        append(
+                            if (task.config.mode == MediaMode.AUDIO) {
+                                "${task.config.audioFormat.extension.uppercase()} • ${task.config.audioBitrate.kbps} kbps"
+                            } else {
+                                "${task.config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máxima"} MP4"
+                            }
+                        )
                         task.config.customFolder?.let { append(" • $it") }
+                        if (task.attemptCount > 1) append(" • Intento ${task.attemptCount}")
                     }
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -229,6 +255,15 @@ private fun QueueTaskCard(
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                } else if (!task.fullErrorLog.isNullOrBlank() || task.errorHistory.isNotEmpty()) {
+                    TextButton(onClick = { showErrorDetails = !showErrorDetails }) {
+                        Text(if (showErrorDetails) "Ocultar detalles" else "Ver detalles")
+                        Icon(
+                            imageVector = if (showErrorDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -252,9 +287,47 @@ private fun QueueTaskCard(
                     text = task.errorMessage!!,
                     style = MaterialTheme.typography.bodyMedium,
                     color = StatusError,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            AnimatedVisibility(visible = showErrorDetails) {
+                val detailBody = buildString {
+                    if (task.errorHistory.size > 1) {
+                        appendLine("Historial de intentos:")
+                        task.errorHistory.forEach { appendLine("• $it") }
+                        appendLine()
+                    }
+                    if (!task.fullErrorLog.isNullOrBlank()) {
+                        append(task.fullErrorLog)
+                    }
+                }.trim()
+
+                if (detailBody.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 150.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = detailBody,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
     }
