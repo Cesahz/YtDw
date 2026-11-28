@@ -61,3 +61,8 @@ git push origin --tags
 ```
 
 A partir de ese momento, cada vez que subas un nuevo tag (`git tag -a v1.0.1 -m "Release v1.0.1" && git push origin v1.0.1`), GitHub Actions generará el Release firmado y todos los teléfonos con **YtDw** instalado recibirán el aviso de actualización dentro de la propia aplicación para instalarla en un toque.
+
+## Contribuciones y licencia
+
+- Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para guías de desarrollo, pruebas y formato de commits.
+- Distribuido bajo licencia MIT. Copyright (c) 2026 **Cesahz**. Consulta [LICENSE](LICENSE).
