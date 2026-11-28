@@ -46,7 +46,7 @@ jobs:
           if [[ "$TAG" == v* ]]; then
             VER="${TAG#v}"
           else
-            VER="1.0.0-manual.${GITHUB_RUN_NUMBER}"
+            VER="0.1.0-manual.${GITHUB_RUN_NUMBER}"
             TAG="v${VER}"
           fi
           IS_PRERELEASE="false"

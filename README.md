@@ -13,7 +13,7 @@ Pure OLED Dark (`#000000`) & Crimson (`#FF3B4E`) Material 3 · Embedded `yt-dlp`
 [![Architecture](https://img.shields.io/badge/Target-arm64--v8a-121217?style=for-the-badge)](https://developer.android.com/ndk/guides/abis)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F4F4F7?style=for-the-badge)](LICENSE)
 
-[Descargas (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión](docs/releases/v1.0.0.md) · [Guía de contribución](CONTRIBUTING.md)
+[Descargas (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión](docs/releases/v0.1.0.md) · [Guía de contribución](CONTRIBUTING.md)
 
 </div>
 
@@ -149,7 +149,7 @@ Cada vez que se publica un tag semántico (`v*`), el workflow [`.github/workflow
 
 | Versión | Estado | Notas |
 | :--- | :--- | :--- |
-| `v1.0.0` | Estable | [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md) |
+| `v0.1.0` | Actual | [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md) |
 | `v0.1.0-alpha.2` | Preliminar | [docs/releases/v0.1.0-alpha.2.md](docs/releases/v0.1.0-alpha.2.md) |
 | `v0.1.0-alpha.1` | Preliminar | [docs/releases/v0.1.0-alpha.1.md](docs/releases/v0.1.0-alpha.1.md) |
 

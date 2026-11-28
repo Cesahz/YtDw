@@ -57,7 +57,7 @@ class YtDwUiTest {
                     urlInput = "https://youtu.be/dQw4w9WgXcQ",
                     config = currentConfig,
                     engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.01", ffmpegReady = true),
-                    appUpdateState = AppUpdateState(currentVersion = "1.0.0"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.1.0"),
                     tasks = emptyList(),
                     vaultItemCount = 3,
                     foldersForMode = listOf(
@@ -161,7 +161,7 @@ class YtDwUiTest {
                     config = DownloadConfig(),
                     themeMode = ThemeMode.OLED_DARK,
                     engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.01", ffmpegReady = true),
-                    appUpdateState = AppUpdateState(currentVersion = "1.0.0"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.1.0"),
                     githubRepo = "Cesahz/YtDw",
                     includePrereleases = false,
                     vaultRootPath = "/storage/emulated/0/Download/media",
