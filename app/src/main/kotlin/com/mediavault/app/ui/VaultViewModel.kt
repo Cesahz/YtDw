@@ -11,6 +11,7 @@ import com.mediavault.app.MediaVaultApp
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
+import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.update.AppUpdateState
@@ -39,10 +40,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Collections
 import kotlin.random.Random
 
 enum class VaultTab(val label: String) {
@@ -98,6 +101,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val recentSearches: StateFlow<List<String>> = app.configRepo.recentSearchesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val pinnedFolders: StateFlow<Set<String>> = app.configRepo.pinnedFoldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val vaultSortOrder: StateFlow<VaultSortOrder> = app.configRepo.vaultSortOrderFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VaultSortOrder.RECENT)
+
+    private val requestedCoverBackfills = Collections.synchronizedSet(HashSet<String>())
 
     val engineState: StateFlow<EngineState> = app.engineBridge.state
 
@@ -167,6 +178,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         loadChangelogs()
         checkAppUpdate(silent = true)
         observeDownloadCompletions()
+        observeCoverArtUpdates()
+    }
+
+    private fun observeCoverArtUpdates() {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.coverArtRevision.drop(1).collect {
+                refreshLibraryInternal()
+            }
+        }
     }
 
     private fun observeDownloadCompletions() {
@@ -357,6 +377,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun setReduceAnimations(enabled: Boolean) {
         viewModelScope.launch {
             app.configRepo.saveReduceAnimations(enabled)
+        }
+    }
+
+    fun togglePinnedFolder(folderName: String) {
+        viewModelScope.launch {
+            app.configRepo.togglePinnedFolder(folderName)
+        }
+    }
+
+    fun setVaultSortOrder(order: VaultSortOrder) {
+        viewModelScope.launch {
+            app.configRepo.saveVaultSortOrder(order)
         }
     }
 
@@ -727,7 +759,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun openCompletedTask(task: DownloadTask) {
         viewModelScope.launch(Dispatchers.IO) {
-            val allItems = app.libraryRepo.listAllItems(task.config.mode)
+            val allItems = enrichItemsWithCoverArt(app.libraryRepo.listAllItems(task.config.mode))
             val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
             val indexed = videoId?.let {
                 app.database.downloadedMediaDao().findByVideoIdAndMode(it, task.config.mode.name)
@@ -741,7 +773,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             name = f.name,
                             path = f.absolutePath,
                             sizeBytes = f.length(),
-                            lastModified = f.lastModified()
+                            lastModified = f.lastModified(),
+                            videoId = rec.videoId,
+                            coverPath = app.coverArtStore.existingCoverFile(rec.videoId)?.absolutePath
                         )
                     }
             } ?: task.title.trim().takeIf { it.length >= 4 }?.let { title ->
@@ -767,6 +801,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         sourceUri = path,
         isLocal = true,
         isVideo = mode == MediaMode.VIDEO,
+        thumbnailUrl = coverPath,
+        videoId = videoId,
         folderName = folderName
     )
 
@@ -790,11 +826,32 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun refreshLibraryInternal() {
+    private suspend fun refreshLibraryInternal() {
         app.libraryRepo.ensureBaseDirectories()
-        val audioFolders = app.libraryRepo.listFolders(MediaMode.AUDIO)
-        val videoFolders = app.libraryRepo.listFolders(MediaMode.VIDEO)
-        val items = app.libraryRepo.listAllItems(null)
+        val rawAudioFolders = app.libraryRepo.listFolders(MediaMode.AUDIO)
+        val rawVideoFolders = app.libraryRepo.listFolders(MediaMode.VIDEO)
+        val items = enrichItemsWithCoverArt(app.libraryRepo.listAllItems(null))
+        val itemsByModeFolder = items.groupBy { it.mode to it.folderName }
+
+        val audioFolders = rawAudioFolders.map { folder ->
+            val folderItems = itemsByModeFolder[folder.mode to folder.name].orEmpty()
+            val preview = folderItems.firstOrNull { !it.coverPath.isNullOrBlank() } ?: folderItems.firstOrNull()
+            folder.copy(
+                previewCoverPath = preview?.coverPath,
+                previewMediaPath = preview?.path ?: folder.previewMediaPath,
+                latestModified = folderItems.maxOfOrNull { it.lastModified } ?: folder.latestModified
+            )
+        }
+        val videoFolders = rawVideoFolders.map { folder ->
+            val folderItems = itemsByModeFolder[folder.mode to folder.name].orEmpty()
+            val preview = folderItems.firstOrNull { !it.coverPath.isNullOrBlank() } ?: folderItems.firstOrNull()
+            folder.copy(
+                previewCoverPath = preview?.coverPath,
+                previewMediaPath = preview?.path ?: folder.previewMediaPath,
+                latestModified = folderItems.maxOfOrNull { it.lastModified } ?: folder.latestModified
+            )
+        }
+
         val freeGb = app.libraryRepo.freeStorageGb()
         val cacheBytes = app.calculateCacheAndTempBytes()
         _libraryState.value = VaultLibraryUiState(
@@ -806,6 +863,62 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = false
         )
     }
+
+    private suspend fun enrichItemsWithCoverArt(rawItems: List<VaultMediaItem>): List<VaultMediaItem> {
+        if (rawItems.isEmpty()) return emptyList()
+        val indexed = runCatching { app.database.downloadedMediaDao().getAll() }.getOrDefault(emptyList())
+        val completed = runCatching { app.database.downloadRecordDao().getCompletedOnce() }.getOrDefault(emptyList())
+
+        val vidByPath = HashMap<String, String>(indexed.size)
+        val vidByNormTitle = HashMap<String, String>(indexed.size + completed.size)
+        for (rec in indexed) {
+            if (rec.videoId.isBlank()) continue
+            vidByPath[rec.filePath] = rec.videoId
+            val normTitle = normalizeMediaLookupKey(rec.title)
+            if (normTitle.length >= 4) vidByNormTitle.putIfAbsent(normTitle, rec.videoId)
+            val fileBase = normalizeMediaLookupKey(File(rec.filePath).nameWithoutExtension)
+            if (fileBase.length >= 4) vidByNormTitle.putIfAbsent(fileBase, rec.videoId)
+        }
+        for (rec in completed) {
+            val vid = UrlExtractor.extractYouTubeVideoId(rec.url) ?: continue
+            val normTitle = normalizeMediaLookupKey(rec.title)
+            if (normTitle.length >= 4) vidByNormTitle.putIfAbsent(normTitle, vid)
+        }
+
+        val missingIdsToFetch = mutableListOf<String>()
+        val enriched = rawItems.map { item ->
+            val baseName = item.name.substringBeforeLast('.').ifBlank { item.name }
+            val resolvedVid = item.videoId
+                ?: vidByPath[item.path]
+                ?: vidByNormTitle[normalizeMediaLookupKey(baseName)]
+            val coverFile = app.coverArtStore.existingCoverFile(resolvedVid)
+            if (resolvedVid != null && coverFile == null && requestedCoverBackfills.add(resolvedVid)) {
+                missingIdsToFetch += resolvedVid
+            }
+            item.copy(
+                videoId = resolvedVid,
+                coverPath = coverFile?.absolutePath
+            )
+        }
+
+        if (missingIdsToFetch.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                var savedAny = false
+                for (vid in missingIdsToFetch) {
+                    if (app.coverArtStore.saveCoverForVideoId(vid) != null) {
+                        savedAny = true
+                    }
+                }
+                if (savedAny) {
+                    app.notifyCoverArtUpdated()
+                }
+            }
+        }
+        return enriched
+    }
+
+    private fun normalizeMediaLookupKey(raw: String): String =
+        raw.lowercase().replace(Regex("[^a-z0-9]"), "")
 
     fun createFolder(mode: MediaMode, name: String) {
         viewModelScope.launch(Dispatchers.IO) {

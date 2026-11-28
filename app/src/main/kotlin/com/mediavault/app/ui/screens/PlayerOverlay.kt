@@ -2,6 +2,8 @@ package com.mediavault.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -19,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,17 +30,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,6 +96,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +107,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -107,6 +116,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -133,7 +143,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Mini reproductor OLED acoplado sobre la barra de navegación.
+ * Mini reproductor OLED flotante con bordes redondeados y barra de progreso integrada.
  */
 @Composable
 fun MiniPlayerBar(
@@ -160,35 +170,31 @@ fun MiniPlayerBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
                     .clickable(onClick = onExpand),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f))
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.5.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        strokeCap = StrokeCap.Butt
-                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         val thumbModifier = Modifier
                             .size(width = if (track.isVideo) 56.dp else 44.dp, height = 44.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(10.dp))
                         val thumbMode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO
                         if (track.isLocal) {
                             LocalMediaThumbnail(
                                 filePath = track.sourceUri,
                                 mode = thumbMode,
+                                coverPath = track.thumbnailUrl,
                                 modifier = thumbModifier,
                                 iconSizeDp = 20
                             )
@@ -234,7 +240,7 @@ fun MiniPlayerBar(
                                 Icon(
                                     imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -257,6 +263,19 @@ fun MiniPlayerBar(
                             )
                         }
                     }
+
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 5.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                        strokeCap = StrokeCap.Round
+                    )
                 }
             }
         }
@@ -377,7 +396,7 @@ fun PlayerOverlay(
         }
     }
 
-    // Hoja desplegable con la cola de reproducción reordenable de Bóveda (para modo Audio)
+    // Hoja desplegable amplia con cola de reproducción de arrastre largo + auto-scroll
     if (showAudioQueueSheet && track != null && track.isLocal) {
         ModalBottomSheet(
             onDismissRequest = { showAudioQueueSheet = false },
@@ -385,9 +404,17 @@ fun PlayerOverlay(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             val ordered = playerState.queueState.orderedTracks
+            val queueListState = rememberLazyListState()
+            val dragState = rememberQueueDragDropState(
+                listState = queueListState,
+                itemCount = ordered.size,
+                headerCount = 0,
+                onMove = onMoveQueueItem
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .fillMaxHeight(0.76f)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -410,17 +437,20 @@ fun PlayerOverlay(
                     )
                 }
                 LazyColumn(
+                    state = queueListState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp),
+                        .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    itemsIndexed(ordered, key = { idx, item -> "${item.id}_$idx" }) { index, qTrack ->
+                    itemsIndexed(ordered, key = { _, item -> item.id }) { index, qTrack ->
                         ReorderableQueueRow(
+                            index = index,
                             track = qTrack,
                             isCurrent = index == playerState.queueState.orderPosition,
                             canMoveUp = index > 0,
                             canMoveDown = index < ordered.lastIndex,
+                            dragState = dragState,
                             onSelect = { onJumpToQueuePosition(index) },
                             onMoveUp = { onMoveQueueItem(index, index - 1) },
                             onMoveDown = { onMoveQueueItem(index, index + 1) }
@@ -761,6 +791,14 @@ private fun YouTubeStyleVideoStage(
         )
 
         // Zona inferior desplazable con fondo OLED vivo (cintas carmesí y partículas sutiles)
+        val videoListState = rememberLazyListState()
+        val videoQueueSize = if (track.isLocal) playerState.queueState.orderedTracks.size else 0
+        val videoDragState = rememberQueueDragDropState(
+            listState = videoListState,
+            itemCount = videoQueueSize,
+            headerCount = 2,
+            onMove = onMoveQueueItem
+        )
         ReactiveOledBackground(
             selectedTabIndex = 2,
             isActivityActive = playerState.isPlaying,
@@ -771,6 +809,7 @@ private fun YouTubeStyleVideoStage(
                 .weight(1f)
         ) {
             LazyColumn(
+                state = videoListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -954,12 +993,14 @@ private fun YouTubeStyleVideoStage(
                     }
                 }
 
-                itemsIndexed(orderedQueue, key = { idx, item -> "${item.id}_$idx" }) { index, qTrack ->
+                itemsIndexed(orderedQueue, key = { _, item -> item.id }) { index, qTrack ->
                     ReorderableQueueRow(
+                        index = index,
                         track = qTrack,
                         isCurrent = index == playerState.queueState.orderPosition,
                         canMoveUp = index > 0,
                         canMoveDown = index < orderedQueue.lastIndex,
+                        dragState = videoDragState,
                         onSelect = { onJumpToQueuePosition(index) },
                         onMoveUp = { onMoveQueueItem(index, index - 1) },
                         onMoveDown = { onMoveQueueItem(index, index + 1) }
@@ -993,6 +1034,7 @@ private fun AudioMusicPlayerStage(
 ) {
     var dragging by remember(track.id) { mutableStateOf(false) }
     var dragPos by remember(track.id) { mutableFloatStateOf(0f) }
+    var coverAccent by remember(track.id) { mutableStateOf<Color?>(null) }
 
     val duration = playerState.durationMs.coerceAtLeast(1L)
     val sliderPos = if (dragging) dragPos else playerState.positionMs.toFloat().coerceIn(0f, duration.toFloat())
@@ -1003,6 +1045,7 @@ private fun AudioMusicPlayerStage(
         isActivityActive = playerState.isPlaying,
         completionPulseCount = 0,
         reduceAnimations = reduceAnimations,
+        overrideAccent = coverAccent,
         modifier = Modifier.fillMaxSize()
     ) {
         Box(
@@ -1011,329 +1054,379 @@ private fun AudioMusicPlayerStage(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                IconButton(onClick = onCollapse) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Minimizar",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = if (track.isLocal) "REPRODUCIENDO DESDE BÓVEDA" else "SOLO AUDIO EN LÍNEA",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (!track.folderName.isNullOrBlank()) {
-                        Text(
-                            text = track.folderName!!,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cerrar reproductor",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // Carátula con aura rítmica OLED y partículas luminosas al ritmo de la reproducción
-            Box(
-                modifier = Modifier.size(278.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                RhythmicAudioAura(
-                    isPlaying = playerState.isPlaying,
-                    reduceAnimations = reduceAnimations,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Surface(
-                    modifier = Modifier.size(224.dp),
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(
-                        width = if (playerState.isPlaying) 1.6.dp else 1.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (playerState.isPlaying) 0.65f else 0.30f)
-                    )
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (track.isLocal) {
-                            LocalMediaThumbnail(
-                                filePath = track.sourceUri,
-                                mode = MediaMode.AUDIO,
-                                modifier = Modifier.fillMaxSize(),
-                                iconSizeDp = 70
-                            )
-                        } else if (!track.thumbnailUrl.isNullOrBlank()) {
-                            RemoteThumbnail(
-                                thumbnailUrl = track.thumbnailUrl,
-                                mode = MediaMode.AUDIO,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(72.dp)
-                            )
-                        }
-                        if (playerState.isResolvingStream) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.55f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (playerState.isResolvingStream) "Conectando audio..." else track.subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            // Acciones discretas: en línea (Ver video / Descargar) o en Bóveda (Cola desplegable reordenable)
-            Spacer(Modifier.height(14.dp))
-            if (!track.isLocal) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SubtlePlayerActionPill(
-                        label = "Ver video",
-                        icon = Icons.Rounded.VideoFile,
-                        onClick = onSwitchToVideo
-                    )
-                    SubtlePlayerActionPill(
-                        label = "Descargar",
-                        icon = Icons.Rounded.Download,
-                        iconTint = MaterialTheme.colorScheme.primary,
-                        onClick = onOpenDownloadSheet
-                    )
-                }
-            } else if (playerState.queueState.tracks.isNotEmpty()) {
-                SubtlePlayerActionPill(
-                    label = "Cola de reproducción (${playerState.queueState.tracks.size})",
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    onClick = onOpenQueueSheet
-                )
-            }
+                    IconButton(onClick = onCollapse) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Minimizar",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
 
-            if (!playerState.errorMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = StatusError.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (track.isLocal) "REPRODUCIENDO DESDE BÓVEDA" else "SOLO AUDIO EN LÍNEA",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (!track.folderName.isNullOrBlank()) {
+                            Text(
+                                text = track.folderName!!,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cerrar reproductor",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Portada protagonista con proporciones estilo Spotify + aura dinámica sincronizada
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.94f)
+                            .sizeIn(maxWidth = 336.dp, maxHeight = 336.dp)
+                            .aspectRatio(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RhythmicAudioAura(
+                            isPlaying = playerState.isPlaying,
+                            reduceAnimations = reduceAnimations,
+                            overrideAccent = coverAccent,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.22f
+                                    scaleY = 1.22f
+                                }
+                        )
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shadowElevation = 14.dp,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = (coverAccent ?: MaterialTheme.colorScheme.outlineVariant)
+                                    .copy(alpha = if (playerState.isPlaying) 0.40f else 0.22f)
+                            )
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (track.isLocal) {
+                                    LocalMediaThumbnail(
+                                        filePath = track.sourceUri,
+                                        mode = MediaMode.AUDIO,
+                                        coverPath = track.thumbnailUrl,
+                                        modifier = Modifier.fillMaxSize(),
+                                        iconSizeDp = 76,
+                                        onAccentExtracted = { coverAccent = it }
+                                    )
+                                } else if (!track.thumbnailUrl.isNullOrBlank()) {
+                                    RemoteThumbnail(
+                                        thumbnailUrl = track.thumbnailUrl,
+                                        mode = MediaMode.AUDIO,
+                                        modifier = Modifier.fillMaxSize(),
+                                        onAccentExtracted = { coverAccent = it }
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(76.dp)
+                                    )
+                                }
+                                if (playerState.isResolvingStream) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.55f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Título alineado a la izquierda (proporción Spotify) + acceso rápido a la cola
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Start,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (playerState.isResolvingStream) "Conectando audio..." else track.subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (track.isLocal && playerState.queueState.tracks.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.clickable(onClick = onOpenQueueSheet),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = "Cola de reproducción",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "${playerState.queueState.tracks.size}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!track.isLocal) {
+                    Spacer(Modifier.height(12.dp))
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = playerState.errorMessage!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusError,
-                            modifier = Modifier.weight(1f)
+                        SubtlePlayerActionPill(
+                            label = "Ver video",
+                            icon = Icons.Rounded.VideoFile,
+                            onClick = onSwitchToVideo
                         )
-                        TextButton(onClick = onRetryStream) { Text("Reintentar") }
-                    }
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            Slider(
-                value = sliderPos,
-                onValueChange = {
-                    dragging = true
-                    dragPos = it
-                },
-                onValueChangeFinished = {
-                    onSeekTo(dragPos.toLong())
-                    dragging = false
-                },
-                valueRange = 0f..duration.toFloat(),
-                enabled = !playerState.isResolvingStream && playerState.durationMs > 0L,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                )
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatEta(sliderPos.toLong() / 1000L),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (playerState.durationMs > 0L) formatEta(playerState.durationMs / 1000L) else "--:--",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (track.isLocal) {
-                    IconButton(onClick = onToggleShuffle, enabled = hasPlaylistControls) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = "Modo aleatorio",
-                            tint = if (playerState.queueState.shuffleEnabled && hasPlaylistControls) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (hasPlaylistControls) 1f else 0.35f)
-                            }
-                        )
-                    }
-                    IconButton(onClick = onPrevious) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipPrevious,
-                            contentDescription = "Anterior",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                } else {
-                    IconButton(onClick = { onSeekBy(-10_000L) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Replay10,
-                            contentDescription = "Retroceder 10 segundos",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(32.dp)
+                        SubtlePlayerActionPill(
+                            label = "Descargar",
+                            icon = Icons.Rounded.Download,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            onClick = onOpenDownloadSheet
                         )
                     }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .size(66.dp)
-                        .clickable(enabled = !playerState.isResolvingStream, onClick = onTogglePlayPause)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (playerState.isResolvingStream || playerState.isBuffering) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                color = Color.White,
-                                strokeWidth = 3.dp
+                if (!playerState.errorMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = StatusError.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = playerState.errorMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusError,
+                                modifier = Modifier.weight(1f)
                             )
-                        } else {
-                            Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
-                                tint = Color.White,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            TextButton(onClick = onRetryStream) { Text("Reintentar") }
                         }
                     }
                 }
 
-                if (track.isLocal) {
-                    IconButton(onClick = onNext, enabled = playerState.queueState.hasNext) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "Siguiente",
-                            tint = if (playerState.queueState.hasNext) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                            modifier = Modifier.size(34.dp)
-                        )
+                Spacer(Modifier.height(12.dp))
+
+                Slider(
+                    value = sliderPos,
+                    onValueChange = {
+                        dragging = true
+                        dragPos = it
+                    },
+                    onValueChangeFinished = {
+                        onSeekTo(dragPos.toLong())
+                        dragging = false
+                    },
+                    valueRange = 0f..duration.toFloat(),
+                    enabled = !playerState.isResolvingStream && playerState.durationMs > 0L,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatEta(sliderPos.toLong() / 1000L),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (playerState.durationMs > 0L) formatEta(playerState.durationMs / 1000L) else "--:--",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (track.isLocal) {
+                        IconButton(onClick = onToggleShuffle, enabled = hasPlaylistControls) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = "Modo aleatorio",
+                                tint = if (playerState.queueState.shuffleEnabled && hasPlaylistControls) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (hasPlaylistControls) 1f else 0.35f)
+                                }
+                            )
+                        }
+                        IconButton(onClick = onPrevious) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Anterior",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { onSeekBy(-10_000L) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay10,
+                                contentDescription = "Retroceder 10 segundos",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onCycleRepeat) {
-                        val repeatMode = playerState.queueState.repeatMode
-                        Icon(
-                            imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                            contentDescription = "Repetición",
-                            tint = if (repeatMode != RepeatMode.OFF) {
-                                MaterialTheme.colorScheme.primary
+
+                    // Botón Play/Pausa adaptado al tema elegido (onBackground / background)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clickable(enabled = !playerState.isResolvingStream, onClick = onTogglePlayPause)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (playerState.isResolvingStream || playerState.isBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    color = MaterialTheme.colorScheme.background,
+                                    strokeWidth = 3.dp
+                                )
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                Icon(
+                                    imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
+                                    tint = MaterialTheme.colorScheme.background,
+                                    modifier = Modifier.size(38.dp)
+                                )
                             }
-                        )
+                        }
                     }
-                } else {
-                    IconButton(onClick = { onSeekBy(10_000L) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Forward10,
-                            contentDescription = "Adelantar 10 segundos",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                    if (playerState.relatedVideos.isNotEmpty()) {
-                        IconButton(onClick = { onPlayRelatedVideo(playerState.relatedVideos.first()) }) {
+
+                    if (track.isLocal) {
+                        IconButton(onClick = onNext, enabled = playerState.queueState.hasNext) {
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "Siguiente relacionado",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(32.dp)
+                                contentDescription = "Siguiente",
+                                tint = if (playerState.queueState.hasNext) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier.size(38.dp)
                             )
+                        }
+                        IconButton(onClick = onCycleRepeat) {
+                            val repeatMode = playerState.queueState.repeatMode
+                            Icon(
+                                imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                contentDescription = "Repetición",
+                                tint = if (repeatMode != RepeatMode.OFF) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { onSeekBy(10_000L) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Forward10,
+                                contentDescription = "Adelantar 10 segundos",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        if (playerState.relatedVideos.isNotEmpty()) {
+                            IconButton(onClick = { onPlayRelatedVideo(playerState.relatedVideos.first()) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Siguiente relacionado",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
+            }
         }
-    }
     }
 }
 
@@ -1758,17 +1851,32 @@ private fun PlayerDownloadOptionsSheet(
 }
 
 /**
- * Aura rítmica carmesí + anillo pulsante y motas orbitales alrededor de la carátula en reproducción.
+ * Aura rítmica adaptable + anillo pulsante y motas orbitales alrededor de la carátula en reproducción.
  * Se detiene por completo al pausar o si "Reducir animaciones" está activo.
  */
 @Composable
 private fun RhythmicAudioAura(
     isPlaying: Boolean,
     reduceAnimations: Boolean,
+    overrideAccent: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
+    val targetPrimary = overrideAccent ?: MaterialTheme.colorScheme.primary
+    val targetSecondary = if (overrideAccent != null) {
+        lerp(overrideAccent, Color.White, 0.30f)
+    } else {
+        MaterialTheme.colorScheme.secondary
+    }
+    val primary by animateColorAsState(
+        targetValue = targetPrimary,
+        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        label = "auraPrimary"
+    )
+    val secondary by animateColorAsState(
+        targetValue = targetSecondary,
+        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        label = "auraSecondary"
+    )
     val animate = isPlaying && !reduceAnimations
 
     val beatPhase: Float
@@ -1829,10 +1937,10 @@ private fun RhythmicAudioAura(
         if (animate) {
             // Anillo dinámico de borde rítmico
             drawCircle(
-                color = primary.copy(alpha = 0.22f + 0.28f * pulse),
+                color = primary.copy(alpha = 0.20f + 0.24f * pulse),
                 radius = maxR * (0.82f + 0.06f * pulse),
                 center = Offset(cx, cy),
-                style = Stroke(width = (1.6f + 1.4f * pulse).dp.toPx())
+                style = Stroke(width = (1.4f + 1.2f * pulse).dp.toPx())
             )
 
             // 10 motas luminosas en órbita fluida alrededor de la carátula
@@ -1841,7 +1949,7 @@ private fun RhythmicAudioAura(
                 val dist = maxR * (0.84f + 0.10f * sin(beatPhase + i * 0.8f))
                 val px = cx + cos(angle) * dist
                 val py = cy + sin(angle) * dist
-                val r = (2.4f + (i % 3) * 1.1f).dp.toPx() * (0.85f + 0.35f * pulse)
+                val r = (2.2f + (i % 3) * 1.1f).dp.toPx() * (0.85f + 0.35f * pulse)
                 drawCircle(
                     color = (if (i % 3 == 0) secondary else primary).copy(alpha = 0.35f + 0.40f * pulse),
                     radius = r,
@@ -1852,43 +1960,168 @@ private fun RhythmicAudioAura(
     }
 }
 
+private class QueueDragDropState(
+    val listState: LazyListState,
+    private val headerCount: Int,
+    private val itemCountProvider: () -> Int,
+    private val onMoveProvider: () -> (Int, Int) -> Unit,
+    private val edgeThresholdPx: Float,
+    private val maxScrollPerFramePx: Float
+) {
+    var draggedIndex by mutableStateOf<Int?>(null)
+        private set
+    var draggedOffsetY by mutableFloatStateOf(0f)
+        private set
+    var autoScrollSpeed by mutableFloatStateOf(0f)
+        private set
+
+    fun startDrag(index: Int) {
+        draggedIndex = index
+        draggedOffsetY = 0f
+        autoScrollSpeed = 0f
+    }
+
+    fun onDragBy(deltaY: Float) {
+        val activeIdx = draggedIndex ?: return
+        draggedOffsetY += deltaY
+        evaluateSwapAndEdgeScroll(activeIdx)
+    }
+
+    fun onAutoScrollTick(consumedPx: Float) {
+        val activeIdx = draggedIndex ?: return
+        if (consumedPx != 0f) {
+            draggedOffsetY += consumedPx
+            evaluateSwapAndEdgeScroll(activeIdx)
+        }
+    }
+
+    fun endDrag() {
+        draggedIndex = null
+        draggedOffsetY = 0f
+        autoScrollSpeed = 0f
+    }
+
+    private fun evaluateSwapAndEdgeScroll(activeIdx: Int) {
+        val layoutInfo = listState.layoutInfo
+        val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull {
+            it.index == activeIdx + headerCount
+        } ?: return
+
+        val draggedCenter = draggedInfo.offset + draggedOffsetY + draggedInfo.size / 2f
+        val viewportStart = layoutInfo.viewportStartOffset.toFloat()
+        val viewportEnd = layoutInfo.viewportEndOffset.toFloat()
+
+        autoScrollSpeed = when {
+            draggedCenter < viewportStart + edgeThresholdPx -> {
+                val ratio = ((viewportStart + edgeThresholdPx - draggedCenter) / edgeThresholdPx)
+                    .coerceIn(0.18f, 1f)
+                -ratio * maxScrollPerFramePx
+            }
+            draggedCenter > viewportEnd - edgeThresholdPx -> {
+                val ratio = ((draggedCenter - (viewportEnd - edgeThresholdPx)) / edgeThresholdPx)
+                    .coerceIn(0.18f, 1f)
+                ratio * maxScrollPerFramePx
+            }
+            else -> 0f
+        }
+
+        val count = itemCountProvider()
+        val targetInfo = layoutInfo.visibleItemsInfo.firstOrNull { other ->
+            val otherQueueIdx = other.index - headerCount
+            otherQueueIdx in 0 until count &&
+                otherQueueIdx != activeIdx &&
+                draggedCenter >= other.offset &&
+                draggedCenter <= (other.offset + other.size)
+        }
+
+        if (targetInfo != null) {
+            val targetIdx = targetInfo.index - headerCount
+            onMoveProvider().invoke(activeIdx, targetIdx)
+            draggedOffsetY += (draggedInfo.offset - targetInfo.offset)
+            draggedIndex = targetIdx
+        }
+    }
+}
+
+@Composable
+private fun rememberQueueDragDropState(
+    listState: LazyListState,
+    itemCount: Int,
+    headerCount: Int,
+    onMove: (Int, Int) -> Unit
+): QueueDragDropState {
+    val density = LocalDensity.current
+    val edgeThresholdPx = with(density) { 74.dp.toPx() }
+    val maxScrollPx = with(density) { 18.dp.toPx() }
+    val latestCount by rememberUpdatedState(itemCount)
+    val latestMove by rememberUpdatedState(onMove)
+
+    val state = remember(listState, headerCount) {
+        QueueDragDropState(
+            listState = listState,
+            headerCount = headerCount,
+            itemCountProvider = { latestCount },
+            onMoveProvider = { latestMove },
+            edgeThresholdPx = edgeThresholdPx,
+            maxScrollPerFramePx = maxScrollPx
+        )
+    }
+
+    LaunchedEffect(state.draggedIndex != null) {
+        while (state.draggedIndex != null) {
+            val speed = state.autoScrollSpeed
+            if (speed != 0f) {
+                val consumed = listState.scrollBy(speed)
+                state.onAutoScrollTick(consumed)
+            }
+            delay(16L)
+        }
+    }
+    return state
+}
+
 /**
- * Fila de cola de reproducción de Bóveda con arrastre vertical en el tirador y botones rápidos
- * para reordenar pistas exactamente como una playlist activa.
+ * Fila de cola de reproducción de Bóveda con arrastre continuo de larga distancia (con auto-scroll)
+ * y botones rápidos accesibles para reordenar pistas.
  */
 @Composable
 private fun ReorderableQueueRow(
+    index: Int,
     track: PlayableTrack,
     isCurrent: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
+    dragState: QueueDragDropState,
     onSelect: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit
 ) {
-    val density = LocalDensity.current
-    val stepPx = with(density) { 46.dp.toPx() }
-    var dragAccumulated by remember(track.id) { mutableFloatStateOf(0f) }
+    val currentIndex by rememberUpdatedState(index)
+    val isDragged = dragState.draggedIndex == index
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (isDragged) 2f else 0f)
             .graphicsLayer {
-                translationY = (dragAccumulated * 0.45f).coerceIn(-22f, 22f)
+                translationY = if (isDragged) dragState.draggedOffsetY else 0f
+                scaleX = if (isDragged) 1.025f else 1f
+                scaleY = if (isDragged) 1.025f else 1f
+                shadowElevation = if (isDragged) 16f else 0f
             }
             .clickable(onClick = onSelect),
         shape = MaterialTheme.shapes.medium,
-        color = if (isCurrent) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f)
+        color = when {
+            isDragged -> MaterialTheme.colorScheme.surfaceContainerHighest
+            isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f)
         },
         border = BorderStroke(
-            width = if (isCurrent) 1.2.dp else 1.dp,
-            color = if (isCurrent) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            width = if (isDragged || isCurrent) 1.3.dp else 1.dp,
+            color = when {
+                isDragged -> MaterialTheme.colorScheme.primary
+                isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
             }
         )
     ) {
@@ -1901,20 +2134,15 @@ private fun ReorderableQueueRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .pointerInput(track.id, canMoveUp, canMoveDown) {
+                    .size(34.dp)
+                    .pointerInput(track.id) {
                         detectVerticalDragGestures(
-                            onDragEnd = { dragAccumulated = 0f },
-                            onDragCancel = { dragAccumulated = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                dragAccumulated += dragAmount
-                                if (dragAccumulated <= -stepPx && canMoveUp) {
-                                    dragAccumulated = 0f
-                                    onMoveUp()
-                                } else if (dragAccumulated >= stepPx && canMoveDown) {
-                                    dragAccumulated = 0f
-                                    onMoveDown()
-                                }
+                            onDragStart = { dragState.startDrag(currentIndex) },
+                            onDragEnd = { dragState.endDrag() },
+                            onDragCancel = { dragState.endDrag() },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragState.onDragBy(dragAmount)
                             }
                         )
                     },
@@ -1923,7 +2151,7 @@ private fun ReorderableQueueRow(
                 Icon(
                     imageVector = Icons.Rounded.DragHandle,
                     contentDescription = "Arrastrar para reordenar",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1931,6 +2159,7 @@ private fun ReorderableQueueRow(
             LocalMediaThumbnail(
                 filePath = track.sourceUri,
                 mode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO,
+                coverPath = track.thumbnailUrl,
                 modifier = Modifier
                     .size(width = if (track.isVideo) 60.dp else 44.dp, height = 44.dp)
                     .clip(RoundedCornerShape(8.dp)),

@@ -1,5 +1,6 @@
 package com.mediavault.app.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.os.Build
@@ -10,12 +11,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.core.model.MediaMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import androidx.compose.animation.animateContentSize
@@ -590,10 +595,16 @@ fun ActiveTransferBar(
     activeTask: DownloadTask?,
     activeCount: Int,
     onClick: () -> Unit,
+    isVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(activeTask == null) {
+        if (activeTask == null) expanded = false
+    }
+
     AnimatedVisibility(
-        visible = activeTask != null,
+        visible = isVisible && activeTask != null,
         enter = expandVertically() + fadeIn(),
         exit = shrinkVertically() + fadeOut(),
         modifier = modifier
@@ -608,64 +619,151 @@ fun ActiveTransferBar(
                 "[${activeTask.playlistIndex}/${activeTask.playlistTotal}] "
             } else ""
             val etaLabel = activeTask.etaSeconds?.let { " • ETA ${formatEta(it)}" }.orEmpty()
+            val countLabel = if (activeCount > 1) "Descargando ($activeCount)" else "Descargando"
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onClick),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .animateContentSize()
+                    .clickable {
+                        if (expanded) onClick() else expanded = true
+                    },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
+                if (!expanded) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RemoteThumbnail(
-                            thumbnailUrl = activeTask.thumbnailUrl,
-                            mode = activeTask.config.mode,
+                        Box(
                             modifier = Modifier
-                                .size(width = 44.dp, height = 34.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
                         )
                         Text(
-                            text = playlistPrefix + activeTask.title.ifBlank { "Obteniendo título..." },
-                            style = MaterialTheme.typography.titleMedium,
+                            text = countLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            maxLines = 1
                         )
                         Text(
-                            text = "${activeTask.progressPercent.toInt()}% • ${activeTask.speedLabel.ifBlank { "--" }}$etaLabel",
+                            text = "${activeTask.progressPercent.toInt()}%",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1
                         )
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            strokeCap = StrokeCap.Round
+                        )
+                        IconButton(
+                            onClick = { expanded = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = "Expandir descargas",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
+                } else {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        strokeCap = StrokeCap.Round
-                    )
-                    if (activeCount > 1) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "+${activeCount - 1} tarea(s) más en cola",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RemoteThumbnail(
+                                thumbnailUrl = activeTask.thumbnailUrl,
+                                mode = activeTask.config.mode,
+                                modifier = Modifier
+                                    .size(width = 44.dp, height = 34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = playlistPrefix + activeTask.title.ifBlank { "Obteniendo título..." },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${activeTask.progressPercent.toInt()}% • ${activeTask.speedLabel.ifBlank { "--" }}$etaLabel",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
+                            IconButton(
+                                onClick = { expanded = false },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandLess,
+                                    contentDescription = "Contraer descargas",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            strokeCap = StrokeCap.Round
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (activeCount > 1) "+${activeCount - 1} tarea(s) más en cola" else "Descarga activa",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                modifier = Modifier.clickable(onClick = onClick),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "Ver cola",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -861,25 +959,44 @@ fun formatBytes(bytes: Long): String {
 }
 
 internal object ThumbnailMemoryCache {
-    private val cache = LruCache<String, ImageBitmap>(36)
-    fun get(url: String): ImageBitmap? = cache.get(url)
-    fun put(url: String, bmp: ImageBitmap) { cache.put(url, bmp) }
-    fun clear() { cache.evictAll() }
+    private val cache = LruCache<String, ImageBitmap>(96)
+    private val accentCache = LruCache<String, Color>(96)
+    fun get(key: String): ImageBitmap? = cache.get(key)
+    fun put(key: String, bmp: ImageBitmap) { cache.put(key, bmp) }
+    fun getAccent(key: String): Color? = accentCache.get(key)
+    fun putAccent(key: String, color: Color) { accentCache.put(key, color) }
+    fun clear() {
+        cache.evictAll()
+        accentCache.evictAll()
+    }
 }
 
 @Composable
 fun RemoteThumbnail(
     thumbnailUrl: String?,
     mode: MediaMode,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onAccentExtracted: ((Color?) -> Unit)? = null
 ) {
     var bitmap by remember(thumbnailUrl) {
         mutableStateOf(thumbnailUrl?.let { ThumbnailMemoryCache.get(it) })
     }
 
-    LaunchedEffect(thumbnailUrl) {
-        val url = thumbnailUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        if (bitmap != null) return@LaunchedEffect
+    LaunchedEffect(thumbnailUrl, onAccentExtracted != null) {
+        val url = thumbnailUrl?.takeIf { it.isNotBlank() } ?: run {
+            onAccentExtracted?.invoke(null)
+            return@LaunchedEffect
+        }
+        val cachedBmp = ThumbnailMemoryCache.get(url)
+        val cachedAccent = ThumbnailMemoryCache.getAccent(url)
+        if (cachedBmp != null) {
+            bitmap = cachedBmp
+            if (onAccentExtracted != null && cachedAccent != null) {
+                onAccentExtracted(cachedAccent)
+                return@LaunchedEffect
+            }
+            if (onAccentExtracted == null) return@LaunchedEffect
+        }
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -888,15 +1005,19 @@ fun RemoteThumbnail(
                     readTimeout = 5_000
                 }
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                conn.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
-                }
+                val rawBytes = conn.inputStream.use { it.readBytes() }
+                val decoded = decodeBoundedBitmap(rawBytes, maxEdgePx = 640) ?: return@runCatching null
+                val accent = if (onAccentExtracted != null) LocalCoverArtStore.extractVibrantAccentColor(decoded) else null
+                decoded.asImageBitmap() to accent
             }.getOrNull()
         }
         if (loaded != null) {
-            ThumbnailMemoryCache.put(url, loaded)
-            bitmap = loaded
+            ThumbnailMemoryCache.put(url, loaded.first)
+            loaded.second?.let { ThumbnailMemoryCache.putAccent(url, it) }
+            bitmap = loaded.first
+            onAccentExtracted?.invoke(loaded.second)
+        } else {
+            onAccentExtracted?.invoke(null)
         }
     }
 
@@ -925,29 +1046,53 @@ fun RemoteThumbnail(
 }
 
 /**
- * Extrae portadas reales embebidas (audio) o fotogramas escalados (video) de archivos locales
- * de Bóveda en segundo plano con caché LRU compartida y limpieza en `onTrimMemory`.
+ * Carga portadas locales desde el almacén persistente (`coverPath`) o, en su defecto, extrae
+ * carátulas embebidas / fotogramas de archivos de Bóveda en segundo plano con caché LRU compartida.
  */
 @Composable
 fun LocalMediaThumbnail(
     filePath: String,
     mode: MediaMode,
     modifier: Modifier = Modifier,
-    iconSizeDp: Int = 24
+    iconSizeDp: Int = 24,
+    coverPath: String? = null,
+    onAccentExtracted: ((Color?) -> Unit)? = null
 ) {
-    val cacheKey = remember(filePath, mode) { "local:${mode.name}:$filePath" }
+    val effectiveCover = coverPath?.takeIf { it.isNotBlank() }
+    val cacheKey = remember(filePath, effectiveCover, mode) { "local:${mode.name}:${effectiveCover ?: filePath}" }
     var bitmap by remember(cacheKey) {
         mutableStateOf(ThumbnailMemoryCache.get(cacheKey))
     }
 
-    LaunchedEffect(cacheKey) {
-        if (filePath.isBlank() || bitmap != null) return@LaunchedEffect
+    LaunchedEffect(cacheKey, onAccentExtracted != null) {
+        if (filePath.isBlank() && effectiveCover == null) {
+            onAccentExtracted?.invoke(null)
+            return@LaunchedEffect
+        }
+        val cachedBmp = ThumbnailMemoryCache.get(cacheKey)
+        val cachedAccent = ThumbnailMemoryCache.getAccent(cacheKey)
+        if (cachedBmp != null) {
+            bitmap = cachedBmp
+            if (onAccentExtracted != null && cachedAccent != null) {
+                onAccentExtracted(cachedAccent)
+                return@LaunchedEffect
+            }
+            if (onAccentExtracted == null) return@LaunchedEffect
+        }
         val loaded = withContext(Dispatchers.IO) {
-            extractLocalMediaBitmap(filePath, mode)
+            val rawBmp = decodeLocalCoverBitmap(effectiveCover)
+                ?: extractLocalMediaAndroidBitmap(filePath, mode)
+                ?: return@withContext null
+            val accent = if (onAccentExtracted != null) LocalCoverArtStore.extractVibrantAccentColor(rawBmp) else null
+            rawBmp.asImageBitmap() to accent
         }
         if (loaded != null) {
-            ThumbnailMemoryCache.put(cacheKey, loaded)
-            bitmap = loaded
+            ThumbnailMemoryCache.put(cacheKey, loaded.first)
+            loaded.second?.let { ThumbnailMemoryCache.putAccent(cacheKey, it) }
+            bitmap = loaded.first
+            onAccentExtracted?.invoke(loaded.second)
+        } else {
+            onAccentExtracted?.invoke(null)
         }
     }
 
@@ -975,17 +1120,38 @@ fun LocalMediaThumbnail(
     }
 }
 
-private fun extractLocalMediaBitmap(filePath: String, mode: MediaMode): ImageBitmap? {
-    val file = java.io.File(filePath)
+private fun decodeLocalCoverBitmap(coverPath: String?): Bitmap? {
+    if (coverPath.isNullOrBlank()) return null
+    val coverFile = File(coverPath)
+    if (!coverFile.isFile || coverFile.length() < 512L) return null
+    return runCatching {
+        decodeBoundedBitmap(coverFile.readBytes(), maxEdgePx = 640)
+    }.getOrNull()
+}
+
+private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > maxEdgePx * 2 || bounds.outHeight / sample > maxEdgePx * 2) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
+private fun extractLocalMediaAndroidBitmap(filePath: String, mode: MediaMode): Bitmap? {
+    if (filePath.isBlank()) return null
+    val file = File(filePath)
     if (!file.isFile) return null
     val retriever = MediaMetadataRetriever()
     return try {
         retriever.setDataSource(file.absolutePath)
-        val bmp = if (mode == MediaMode.AUDIO) {
+        if (mode == MediaMode.AUDIO) {
             val embedded = retriever.embeddedPicture
             if (embedded != null && embedded.isNotEmpty()) {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                BitmapFactory.decodeByteArray(embedded, 0, embedded.size, opts)
+                decodeBoundedBitmap(embedded, maxEdgePx = 640)
             } else {
                 null
             }
@@ -994,20 +1160,19 @@ private fun extractLocalMediaBitmap(filePath: String, mode: MediaMode): ImageBit
                 retriever.getScaledFrameAtTime(
                     2_000_000L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    280,
-                    160
+                    320,
+                    180
                 ) ?: retriever.getScaledFrameAtTime(
                     0L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    280,
-                    160
+                    320,
+                    180
                 )
             } else {
                 retriever.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             }
         }
-        bmp?.asImageBitmap()
     } catch (_: Throwable) {
         null
     } finally {

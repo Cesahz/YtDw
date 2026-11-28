@@ -3,9 +3,12 @@ package com.mediavault.app.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.webkit.MimeTypeMap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,22 +20,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -60,12 +68,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.mediavault.app.data.VaultMediaItem
+import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.ui.VaultLibraryUiState
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.SheetActionRow
+import com.mediavault.app.ui.components.SubScreenHeader
 import com.mediavault.app.ui.components.formatBytes
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.app.ui.theme.StatusSuccess
@@ -81,12 +91,27 @@ private enum class VaultFilter(val label: String) {
     VIDEO("Video")
 }
 
+private data class AggregatedVaultFolder(
+    val name: String,
+    val itemCount: Int,
+    val totalBytes: Long,
+    val latestModified: Long,
+    val previewCoverPath: String?,
+    val previewMediaPath: String?,
+    val previewMode: MediaMode,
+    val isPinned: Boolean
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VaultScreen(
     libraryState: VaultLibraryUiState,
+    pinnedFolders: Set<String> = emptySet(),
+    sortOrder: VaultSortOrder = VaultSortOrder.RECENT,
     onPlayItem: (VaultMediaItem, List<VaultMediaItem>) -> Unit = { _, _ -> },
     onShufflePlay: (List<VaultMediaItem>) -> Unit = {},
+    onTogglePinFolder: (String) -> Unit = {},
+    onChangeSortOrder: (VaultSortOrder) -> Unit = {},
     onCreateFolder: (MediaMode, String) -> Unit,
     onMoveItem: (VaultMediaItem, String) -> Unit,
     onDeleteItem: (VaultMediaItem) -> Unit,
@@ -94,8 +119,9 @@ fun VaultScreen(
 ) {
     val context = LocalContext.current
     var filter by remember { mutableStateOf(VaultFilter.ALL) }
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var openedFolder by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    var showSortSheet by remember { mutableStateOf(false) }
     var selectedItemForSheet by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToDelete by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToMove by remember { mutableStateOf<VaultMediaItem?>(null) }
@@ -104,75 +130,170 @@ fun VaultScreen(
     var newFolderName by remember { mutableStateOf("") }
     var newFolderMode by remember { mutableStateOf(MediaMode.AUDIO) }
 
-    val availableFolders = remember(libraryState, filter) {
-        val raw = when (filter) {
+    BackHandler(enabled = openedFolder != null) {
+        openedFolder = null
+    }
+
+    val folderCards = remember(libraryState, filter, pinnedFolders, sortOrder) {
+        val rawFolders = when (filter) {
             VaultFilter.ALL -> libraryState.audioFolders + libraryState.videoFolders
             VaultFilter.AUDIO -> libraryState.audioFolders
             VaultFilter.VIDEO -> libraryState.videoFolders
         }
-        raw.filter { it.itemCount > 0 || !it.name.equals("General", ignoreCase = true) }
-            .map { it.name }
-            .distinct()
+        val modeItems = libraryState.items.filter { item ->
+            when (filter) {
+                VaultFilter.ALL -> true
+                VaultFilter.AUDIO -> item.mode == MediaMode.AUDIO
+                VaultFilter.VIDEO -> item.mode == MediaMode.VIDEO
+            }
+        }
+        val itemsByFolder = modeItems.groupBy { it.folderName }
+        val grouped = rawFolders.groupBy { it.name }
+
+        val aggregated = grouped.mapNotNull { (folderName, entries) ->
+            val count = entries.sumOf { it.itemCount }
+            if (count == 0 && folderName.equals("General", ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            val totalBytes = entries.sumOf { it.totalBytes }
+            val folderItems = itemsByFolder[folderName].orEmpty()
+            val previewItem = folderItems.firstOrNull { !it.coverPath.isNullOrBlank() } ?: folderItems.firstOrNull()
+            val previewCover = previewItem?.coverPath ?: entries.firstNotNullOfOrNull { it.previewCoverPath }
+            val previewMedia = previewItem?.path ?: entries.firstNotNullOfOrNull { it.previewMediaPath }
+            val previewMode = previewItem?.mode ?: entries.first().mode
+            val latest = maxOf(
+                entries.maxOfOrNull { it.latestModified } ?: 0L,
+                folderItems.maxOfOrNull { it.lastModified } ?: 0L
+            )
+            AggregatedVaultFolder(
+                name = folderName,
+                itemCount = count,
+                totalBytes = totalBytes,
+                latestModified = latest,
+                previewCoverPath = previewCover,
+                previewMediaPath = previewMedia,
+                previewMode = previewMode,
+                isPinned = folderName in pinnedFolders
+            )
+        }
+
+        val comparator = when (sortOrder) {
+            VaultSortOrder.RECENT -> compareBy<AggregatedVaultFolder> { !it.isPinned }
+                .thenByDescending { it.latestModified }
+                .thenBy { it.name.lowercase() }
+            VaultSortOrder.NAME_AZ -> compareBy<AggregatedVaultFolder> { !it.isPinned }
+                .thenBy { it.name.lowercase() }
+            VaultSortOrder.SIZE_DESC -> compareBy<AggregatedVaultFolder> { !it.isPinned }
+                .thenByDescending { it.totalBytes }
+                .thenBy { it.name.lowercase() }
+        }
+        aggregated.sortedWith(comparator)
     }
 
-    val filteredItems = remember(libraryState.items, filter, selectedFolder, query) {
-        libraryState.items.filter { item ->
+    val filteredItems = remember(libraryState.items, filter, openedFolder, query, sortOrder) {
+        val base = libraryState.items.filter { item ->
             val modeOk = when (filter) {
                 VaultFilter.ALL -> true
                 VaultFilter.AUDIO -> item.mode == MediaMode.AUDIO
                 VaultFilter.VIDEO -> item.mode == MediaMode.VIDEO
             }
-            val folderOk = selectedFolder == null || item.folderName == selectedFolder
+            val folderOk = openedFolder == null || item.folderName == openedFolder
             val queryOk = query.isBlank() ||
                 item.name.contains(query, ignoreCase = true) ||
                 item.folderName.contains(query, ignoreCase = true)
             modeOk && folderOk && queryOk
         }
+        when (sortOrder) {
+            VaultSortOrder.RECENT -> base.sortedByDescending { it.lastModified }
+            VaultSortOrder.NAME_AZ -> base.sortedBy { it.name.lowercase() }
+            VaultSortOrder.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
+        }
     }
+
+    val showingFoldersLevel = openedFolder == null && query.isBlank()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
-        ) {
-            ScreenTitle(
-                title = "Bóveda",
-                subtitle = "${libraryState.items.size} archivo(s) • %.1f GB libres".format(libraryState.freeStorageGb),
-                modifier = Modifier.weight(1f)
-            )
-            Row {
-                if (filteredItems.isNotEmpty()) {
-                    IconButton(onClick = { onShufflePlay(filteredItems) }) {
+        if (openedFolder == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                ScreenTitle(
+                    title = "Bóveda",
+                    subtitle = "${libraryState.items.size} archivo(s) • %.1f GB libres".format(libraryState.freeStorageGb),
+                    modifier = Modifier.weight(1f)
+                )
+                Row {
+                    IconButton(onClick = { showSortSheet = true }) {
                         Icon(
-                            Icons.Rounded.Shuffle,
-                            contentDescription = "Reproducir en aleatorio",
-                            tint = MaterialTheme.colorScheme.primary
+                            Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "Ordenar Bóveda",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (filteredItems.isNotEmpty()) {
+                        IconButton(onClick = { onShufflePlay(filteredItems) }) {
+                            Icon(
+                                Icons.Rounded.Shuffle,
+                                contentDescription = "Reproducir en aleatorio",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(onClick = onRebuildPlaylists) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = "Actualizar listas .m3u8",
+                            tint = StatusSuccess
+                        )
+                    }
+                    IconButton(onClick = { showCreateFolder = true }) {
+                        Icon(
+                            Icons.Rounded.CreateNewFolder,
+                            contentDescription = "Nueva carpeta",
+                            tint = MaterialTheme.colorScheme.secondary
                         )
                     }
                 }
-                IconButton(onClick = onRebuildPlaylists) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.PlaylistPlay,
-                        contentDescription = "Actualizar listas .m3u8",
-                        tint = StatusSuccess
-                    )
-                }
-                IconButton(onClick = { showCreateFolder = true }) {
-                    Icon(
-                        Icons.Rounded.CreateNewFolder,
-                        contentDescription = "Nueva carpeta",
-                        tint = MaterialTheme.colorScheme.secondary
-                    )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SubScreenHeader(
+                    title = openedFolder!!,
+                    onBack = { openedFolder = null },
+                    modifier = Modifier.weight(1f)
+                )
+                Row {
+                    IconButton(onClick = { showSortSheet = true }) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "Ordenar Bóveda",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (filteredItems.isNotEmpty()) {
+                        IconButton(onClick = { onShufflePlay(filteredItems) }) {
+                            Icon(
+                                Icons.Rounded.Shuffle,
+                                contentDescription = "Reproducir en aleatorio",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         OutlinedTextField(
             value = query,
@@ -181,7 +302,19 @@ fun VaultScreen(
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            placeholder = { Text("Buscar por título o carpeta...") },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                    }
+                }
+            },
+            placeholder = {
+                Text(
+                    if (openedFolder == null) "Buscar por título o carpeta..."
+                    else "Buscar en $openedFolder..."
+                )
+            },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
@@ -192,48 +325,150 @@ fun VaultScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        ChipRow(
-            items = VaultFilter.entries,
-            selected = filter,
-            labelOf = { it.label },
-            onSelect = {
-                filter = it
-                selectedFolder = null
-            }
-        )
-
-        val showFolderRow = availableFolders.size > 1 ||
-            (availableFolders.size == 1 && !availableFolders.first().equals("General", ignoreCase = true))
-        if (showFolderRow) {
-            Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             ChipRow(
-                items = listOf<String?>(null) + availableFolders,
-                selected = selectedFolder,
-                labelOf = { it ?: "Todas las carpetas" },
-                onSelect = { selectedFolder = it }
+                items = VaultFilter.entries,
+                selected = filter,
+                labelOf = { it.label },
+                onSelect = { filter = it },
+                modifier = Modifier.weight(1f)
             )
+            Surface(
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .clickable { showSortSheet = true },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            ) {
+                Text(
+                    text = sortOrder.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        if (filteredItems.isEmpty()) {
-            EmptyState(
-                icon = Icons.Rounded.FolderOpen,
-                title = "Carpeta vacía",
-                text = "Tus audios y videos descargados aparecerán aquí ordenados por carpeta."
-            )
+        if (showingFoldersLevel) {
+            if (folderCards.isEmpty()) {
+                EmptyState(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = "Bóveda vacía",
+                    text = "Tus audios y videos descargados aparecerán aquí organizados en carpetas."
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(folderCards, key = { it.name }) { folder ->
+                        VaultFolderCard(
+                            folder = folder,
+                            onOpen = { openedFolder = folder.name },
+                            onTogglePin = { onTogglePinFolder(folder.name) }
+                        )
+                    }
+                }
+            }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 24.dp)
+            if (filteredItems.isEmpty()) {
+                EmptyState(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = if (query.isNotBlank()) "Sin coincidencias" else "Carpeta vacía",
+                    text = if (query.isNotBlank()) {
+                        "No se encontraron archivos para \"$query\"."
+                    } else {
+                        "Aún no hay archivos en esta carpeta."
+                    }
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(filteredItems, key = { it.path }) { item ->
+                        VaultItemCard(
+                            item = item,
+                            onOpen = { onPlayItem(item, filteredItems) },
+                            onMoreActions = { selectedItemForSheet = item }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Hoja modal de ordenación de carpetas y archivos
+    if (showSortSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSortSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filteredItems, key = { it.path }) { item ->
-                    VaultItemCard(
-                        item = item,
-                        onOpen = { onPlayItem(item, filteredItems) },
-                        onMoreActions = { selectedItemForSheet = item }
-                    )
+                Text(
+                    text = "Ordenar Bóveda",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                for (option in VaultSortOrder.entries) {
+                    val selected = option == sortOrder
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onChangeSortOrder(option)
+                                showSortSheet = false
+                            },
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (selected) {
+                                Text(
+                                    text = "Activo",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -424,6 +659,126 @@ fun VaultScreen(
 }
 
 @Composable
+private fun VaultFolderCard(
+    folder: AggregatedVaultFolder,
+    onOpen: () -> Unit,
+    onTogglePin: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (folder.isPinned) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (!folder.previewCoverPath.isNullOrBlank() || !folder.previewMediaPath.isNullOrBlank()) {
+                LocalMediaThumbnail(
+                    filePath = folder.previewMediaPath.orEmpty(),
+                    mode = folder.previewMode,
+                    coverPath = folder.previewCoverPath,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                    iconSizeDp = 26
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (folder.isPinned) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "Fijada",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "${folder.itemCount} archivo(s) • ${formatBytes(folder.totalBytes)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onTogglePin,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = if (folder.isPinned) "Desfijar carpeta ${folder.name}" else "Fijar carpeta ${folder.name}",
+                    tint = if (folder.isPinned) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 private fun VaultItemCard(
     item: VaultMediaItem,
     onOpen: () -> Unit,
@@ -449,6 +804,7 @@ private fun VaultItemCard(
             LocalMediaThumbnail(
                 filePath = item.path,
                 mode = item.mode,
+                coverPath = item.coverPath,
                 modifier = Modifier
                     .size(
                         width = if (item.mode == MediaMode.VIDEO) 74.dp else 54.dp,

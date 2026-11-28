@@ -17,9 +17,11 @@ import androidx.compose.ui.test.performSemanticsAction
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
+import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.player.PlayerUiState
+import com.mediavault.app.ui.components.ActiveTransferBar
 import com.mediavault.app.ui.screens.DuplicateConflictDialog
 import com.mediavault.app.ui.screens.HomeScreen
 import com.mediavault.app.ui.screens.MiniPlayerBar
@@ -378,6 +380,7 @@ class YtDwUiTest {
     fun vaultScreenPlaysNativelyAndOpensActionSheetForItem() {
         var playedPath: String? = null
         var shuffledCount = 0
+        var pinnedToggled: String? = null
         val sampleItem = VaultMediaItem(
             name = "Tema de prueba.m4a",
             path = "/storage/emulated/0/Download/media/audio/General/Tema de prueba.m4a",
@@ -406,6 +409,7 @@ class YtDwUiTest {
                     ),
                     onPlayItem = { item, _ -> playedPath = item.path },
                     onShufflePlay = { shuffledCount = it.size },
+                    onTogglePinFolder = { pinnedToggled = it },
                     onCreateFolder = { _, _ -> },
                     onMoveItem = { _, _ -> },
                     onDeleteItem = {},
@@ -414,7 +418,15 @@ class YtDwUiTest {
             }
         }
 
+        // Nivel 1: Tarjetas de carpetas
         composeRule.onNodeWithText("Bóveda").assertIsDisplayed()
+        composeRule.onNodeWithText("General").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Fijar carpeta General").performClick()
+        assertEquals("General", pinnedToggled)
+
+        // Entrar a la carpeta (Nivel 2)
+        composeRule.onNodeWithText("General").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Tema de prueba.m4a").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("Reproducir en aleatorio").performClick()
@@ -424,12 +436,151 @@ class YtDwUiTest {
         assertEquals(sampleItem.path, playedPath)
 
         composeRule.onNodeWithContentDescription("Más opciones").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Reproducir en YtDw").assertIsDisplayed()
         composeRule.onNodeWithText("Abrir con otra app").assertIsDisplayed()
         composeRule.onNodeWithText("Mover a otra carpeta").assertIsDisplayed()
         composeRule.onNodeWithText("Compartir").assertIsDisplayed()
         composeRule.onNodeWithText("Detalles del archivo").assertIsDisplayed()
         composeRule.onNodeWithText("Eliminar").assertIsDisplayed()
+    }
+
+    @Test
+    fun vaultScreenDisplaysPinnedBadgeAndChangesSortOrder() {
+        var currentSort by mutableStateOf(VaultSortOrder.RECENT)
+        val folders = listOf(
+            VaultFolderInfo(
+                mode = MediaMode.AUDIO,
+                name = "Rock",
+                path = "/Download/media/audio/Rock",
+                itemCount = 4,
+                totalBytes = 16_000_000L,
+                hasPlaylistM3u8 = true,
+                latestModified = 1_700_000_000_000L
+            ),
+            VaultFolderInfo(
+                mode = MediaMode.AUDIO,
+                name = "Favoritas",
+                path = "/Download/media/audio/Favoritas",
+                itemCount = 2,
+                totalBytes = 8_000_000L,
+                hasPlaylistM3u8 = true,
+                latestModified = 1_600_000_000_000L
+            )
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = folders,
+                        items = emptyList(),
+                        freeStorageGb = 50.0
+                    ),
+                    pinnedFolders = setOf("Favoritas"),
+                    sortOrder = currentSort,
+                    onChangeSortOrder = { currentSort = it },
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Favoritas").assertIsDisplayed()
+        composeRule.onNodeWithText("Fijada").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Ordenar Bóveda").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ordenar Bóveda").assertIsDisplayed()
+        composeRule.onNode(hasText("Nombre A–Z") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(VaultSortOrder.NAME_AZ, currentSort)
+    }
+
+    @Test
+    fun activeTransferBarStartsCollapsedAndExpandsToOpenQueue() {
+        var openedQueue = false
+        val task = DownloadTask(
+            id = "dl-1",
+            url = "https://youtu.be/abc12345678",
+            config = DownloadConfig(mode = MediaMode.AUDIO),
+            status = DownloadStatus.DOWNLOADING,
+            title = "Canción de prueba",
+            progressPercent = 45f,
+            speedLabel = "2.5MiB/s"
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                ActiveTransferBar(
+                    activeTask = task,
+                    activeCount = 3,
+                    onClick = { openedQueue = true },
+                    isVisible = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Descargando (3)").assertIsDisplayed()
+        composeRule.onNodeWithText("45%").assertIsDisplayed()
+
+        // Expandir indicador desplegable
+        composeRule.onNodeWithContentDescription("Expandir descargas").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Canción de prueba").assertIsDisplayed()
+        composeRule.onNodeWithText("+2 tarea(s) más en cola").assertIsDisplayed()
+        composeRule.onNodeWithText("Ver cola").performClick()
+        assertTrue(openedQueue)
+    }
+
+    @Test
+    fun audioPlayerOverlayDisplaysSpotifyLayoutAndOpensQueueSheet() {
+        var movedPair: Pair<Int, Int>? = null
+        val t1 = PlayableTrack("a1", "Wildflower", "Playlist 2026", "/a1.m4a", isLocal = true, isVideo = false, folderName = "Playlist 2026")
+        val t2 = PlayableTrack("a2", "Daylight", "Playlist 2026", "/a2.m4a", isLocal = true, isVideo = false, folderName = "Playlist 2026")
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(t1, t2), startIndex = 0),
+            currentTrack = t1,
+            isPlaying = true,
+            durationMs = 210_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onMoveQueueItem = { from, to -> movedPair = from to to },
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("REPRODUCIENDO DESDE BÓVEDA").assertIsDisplayed()
+        composeRule.onNodeWithText("Wildflower").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Pausar").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Cola de reproducción").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Cola de reproducción (2)").assertIsDisplayed()
+        composeRule.onNodeWithText("Daylight").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Subir en la cola")
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(1 to 0, movedPair)
     }
 
     @Test

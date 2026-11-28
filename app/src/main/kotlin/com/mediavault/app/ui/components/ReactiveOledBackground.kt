@@ -1,5 +1,6 @@
 package com.mediavault.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.mediavault.app.ui.theme.StatusSuccess
 import kotlin.math.PI
@@ -88,12 +90,29 @@ fun ReactiveOledBackground(
     isActivityActive: Boolean = false,
     completionPulseCount: Int = 0,
     reduceAnimations: Boolean = false,
+    overrideAccent: Color? = null,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
     val baseBg = MaterialTheme.colorScheme.background
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
+    val targetPrimary = overrideAccent ?: MaterialTheme.colorScheme.primary
+    val targetSecondary = if (overrideAccent != null) {
+        lerp(overrideAccent, Color.White, 0.28f)
+    } else {
+        MaterialTheme.colorScheme.secondary
+    }
+    val primary by animateColorAsState(
+        targetValue = targetPrimary,
+        animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+        label = "ambientPrimary"
+    )
+    val secondary by animateColorAsState(
+        targetValue = targetSecondary,
+        animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+        label = "ambientSecondary"
+    )
+    val highlightTint = if (overrideAccent != null) lerp(primary, Color.White, 0.36f) else Color(0xFFFF7A87)
+    val warmParticleTint = if (overrideAccent != null) lerp(primary, Color.White, 0.42f) else Color(0xFFFF8C96)
     val particles = remember { buildStardustParticles() }
     val ribbonPathA = remember { Path() }
     val ribbonPathB = remember { Path() }
@@ -237,7 +256,7 @@ fun ReactiveOledBackground(
                 val ribbonBrushHighlight = Brush.linearGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color(0xFFFF7A87).copy(alpha = (0.20f * energyBoost).coerceAtMost(0.34f)),
+                        highlightTint.copy(alpha = (0.20f * energyBoost).coerceAtMost(0.34f)),
                         primary.copy(alpha = (0.26f * energyBoost).coerceAtMost(0.38f)),
                         Color.Transparent
                     ),
@@ -313,7 +332,7 @@ fun ReactiveOledBackground(
                     val alpha = (p.baseAlpha * twinkle * edgeFade * energyBoost).coerceIn(0f, 0.75f)
                     if (alpha < 0.02f) continue
 
-                    val tint = if (p.warmTint) Color(0xFFFF8C96) else primary
+                    val tint = if (p.warmTint) warmParticleTint else primary
                     val center = Offset(px, py)
 
                     // Halo suave exterior

@@ -214,6 +214,8 @@ private fun YtDwRoot(
     val completedPulseCount by viewModel.completedPulseCount.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val pinnedFolders by viewModel.pinnedFolders.collectAsStateWithLifecycle()
+    val vaultSortOrder by viewModel.vaultSortOrder.collectAsStateWithLifecycle()
     val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
@@ -278,7 +280,8 @@ private fun YtDwRoot(
                             ActiveTransferBar(
                                 activeTask = currentTransfer,
                                 activeCount = activeTasks.size,
-                                onClick = { viewModel.selectTab(VaultTab.QUEUE) }
+                                onClick = { viewModel.selectTab(VaultTab.QUEUE) },
+                                isVisible = selectedTab != VaultTab.QUEUE
                             )
                             MiniPlayerBar(
                                 playerState = playerState,
@@ -349,7 +352,8 @@ private fun YtDwRoot(
                                 ActiveTransferBar(
                                     activeTask = currentTransfer,
                                     activeCount = activeTasks.size,
-                                    onClick = { viewModel.selectTab(VaultTab.QUEUE) }
+                                    onClick = { viewModel.selectTab(VaultTab.QUEUE) },
+                                    isVisible = selectedTab != VaultTab.QUEUE
                                 )
                                 MiniPlayerBar(
                                     playerState = playerState,
@@ -436,8 +440,12 @@ private fun YtDwRoot(
                                     VaultTab.VAULT -> {
                                         VaultScreen(
                                             libraryState = libraryState,
+                                            pinnedFolders = pinnedFolders,
+                                            sortOrder = vaultSortOrder,
                                             onPlayItem = viewModel::playVaultItem,
                                             onShufflePlay = viewModel::shufflePlayVault,
+                                            onTogglePinFolder = viewModel::togglePinnedFolder,
+                                            onChangeSortOrder = viewModel::setVaultSortOrder,
                                             onCreateFolder = viewModel::createFolder,
                                             onMoveItem = viewModel::moveItem,
                                             onDeleteItem = viewModel::deleteItem,
