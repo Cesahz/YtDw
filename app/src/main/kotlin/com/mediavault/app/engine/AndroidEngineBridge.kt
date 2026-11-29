@@ -208,32 +208,43 @@ class AndroidEngineBridge(
             cancelledTaskIds.remove(task.id)
             val startedAt = System.currentTimeMillis()
             val qjsBin = findQuickJsBinary()?.absolutePath
-            val fullArgs = CommandBuilder.build(
-                url = task.url,
-                config = task.config,
-                paths = policy,
-                enginePaths = EnginePaths(ffmpegDir = null, quickJsBin = qjsBin),
-                bypassArchive = task.bypassArchive
-            )
+            val isPlaylist = UrlExtractor.isPlaylistUrl(task.url) && task.config.clipRange == null
 
-            // YoutubeDLRequest recibe la URL aparte; omitimos el "--", url final de CommandBuilder
-            val optionsOnly = fullArgs.dropLast(2)
-            val request = YoutubeDLRequest(task.url)
-            var i = 0
-            while (i < optionsOnly.size) {
-                val token = optionsOnly[i]
-                if (token.startsWith("-") && i + 1 < optionsOnly.size && !optionsOnly[i + 1].startsWith("-")) {
-                    request.addOption(token, optionsOnly[i + 1])
-                    i += 2
-                } else {
-                    request.addOption(token)
-                    i += 1
+            fun buildYoutubeDlRequest(useYouTubeAltClients: Boolean): YoutubeDLRequest {
+                val effectivePaths = EnginePaths(
+                    ffmpegDir = null,
+                    quickJsBin = if (useYouTubeAltClients) null else qjsBin
+                )
+                val fullArgs = CommandBuilder.build(
+                    url = task.url,
+                    config = task.config,
+                    paths = policy,
+                    enginePaths = effectivePaths,
+                    bypassArchive = task.bypassArchive || useYouTubeAltClients
+                )
+                // YoutubeDLRequest recibe la URL aparte; omitimos el "--", url final de CommandBuilder
+                val optionsOnly = fullArgs.dropLast(2)
+                return YoutubeDLRequest(task.url).apply {
+                    var i = 0
+                    while (i < optionsOnly.size) {
+                        val token = optionsOnly[i]
+                        if (token.startsWith("-") && i + 1 < optionsOnly.size && !optionsOnly[i + 1].startsWith("-")) {
+                            addOption(token, optionsOnly[i + 1])
+                            i += 2
+                        } else {
+                            addOption(token)
+                            i += 1
+                        }
+                    }
+                    if (useYouTubeAltClients) {
+                        addOption("--extractor-args", "youtube:player_client=android_vr,tv_embedded,mweb")
+                    }
                 }
             }
 
             var capturedOutputPath: String? = null
 
-            try {
+            fun runYoutubeDl(request: YoutubeDLRequest) {
                 YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
                     if (task.id in cancelledTaskIds) return@execute
                     extractOutputPath(line)?.let { capturedOutputPath = it }
@@ -253,11 +264,34 @@ class AndroidEngineBridge(
                         )
                     }
                 }
+            }
+
+            try {
+                try {
+                    runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = false))
+                } catch (firstErr: Throwable) {
+                    if (task.id in cancelledTaskIds || firstErr is CancellationException) {
+                        throw firstErr
+                    }
+                    if (UrlExtractor.isYouTubeUrl(task.url) &&
+                        EngineDiagnostics.isYouTubeBotOrRateLimitError(firstErr.message)
+                    ) {
+                        diagnosticLogger?.log(
+                            "DOWNLOAD",
+                            "YouTube 429/bot detectado; reintentando con clientes android_vr/tv_embedded"
+                        )
+                        onProgress(ProgressEvent.Stage("Reintentando con cliente alternativo..."))
+                        capturedOutputPath = null
+                        runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = true))
+                    } else {
+                        throw firstErr
+                    }
+                }
                 if (task.id in cancelledTaskIds) {
                     throw CancellationException("Cancelado por el usuario")
                 }
 
-                // Post-paso liviano: refrescar .m3u8, MediaStore e índice de duplicados
+                // Post-paso liviano: verificar archivo real, refrescar .m3u8, MediaStore e índice de duplicados
                 withPostProcessSlot {
                     if (task.config.mode == MediaMode.AUDIO && task.config.generateM3u8ForAudio) {
                         libraryRepo.rebuildAllAudioPlaylists()
@@ -269,6 +303,24 @@ class AndroidEngineBridge(
                     val isClip = task.config.clipRange != null
                     val targetFolder = if (isClip) VaultPathPolicy.CLIPS_FOLDER_NAME else task.config.customFolder
                     val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
+                    val outputFile = capturedOutputPath
+                        ?.let { File(it) }
+                        ?.takeIf { it.isFile && it.length() > 0L }
+                        ?: libraryRepo.findMostRecentFile(
+                            mode = task.config.mode,
+                            folderName = targetFolder,
+                            sinceMillis = startedAt,
+                            expectedTitle = task.config.clipRange?.customTitle ?: task.title
+                        )
+
+                    if (outputFile == null && !isPlaylist) {
+                        diagnosticLogger?.log(
+                            "DOWNLOAD",
+                            "Descarga terminó sin archivo verificable en disco (captured=$capturedOutputPath, mode=${task.config.mode})"
+                        )
+                        throw IllegalStateException("No se generó el archivo descargado en Bóveda. Intenta de nuevo.")
+                    }
+
                     if (videoId != null) {
                         coverArtStore?.saveCoverForVideoId(videoId, task.thumbnailUrl)
                     } else if (!task.thumbnailUrl.isNullOrBlank()) {
@@ -276,37 +328,26 @@ class AndroidEngineBridge(
                         coverArtStore?.saveCoverFromUrl(genericKey, task.thumbnailUrl)
                     }
                     val indexId = videoId ?: "ext_${task.url.hashCode().toUInt().toString(16)}"
-                    if (downloadedMediaDao != null) {
-                        val outputFile = capturedOutputPath
-                            ?.let { File(it) }
-                            ?.takeIf { it.isFile }
-                            ?: libraryRepo.findMostRecentFile(
-                                mode = task.config.mode,
-                                folderName = targetFolder,
-                                sinceMillis = startedAt,
-                                expectedTitle = task.config.clipRange?.customTitle ?: task.title
+                    if (outputFile != null) {
+                        libraryRepo.scanFiles(listOf(outputFile.absolutePath))
+                        downloadedMediaDao?.upsert(
+                            DownloadedMediaEntity(
+                                videoId = indexId,
+                                mode = task.config.mode.name,
+                                isClip = isClip,
+                                title = task.config.clipRange?.customTitle?.takeIf { it.isNotBlank() }
+                                    ?: task.title.ifBlank { outputFile.nameWithoutExtension },
+                                folderName = if (isClip) {
+                                    VaultPathPolicy.CLIPS_FOLDER_NAME
+                                } else {
+                                    outputFile.parentFile?.name
+                                        ?: task.config.customFolder
+                                        ?: policy.singlesFolderName
+                                },
+                                filePath = outputFile.absolutePath,
+                                updatedAtMillis = System.currentTimeMillis()
                             )
-                        if (outputFile != null) {
-                            libraryRepo.scanFiles(listOf(outputFile.absolutePath))
-                            downloadedMediaDao.upsert(
-                                DownloadedMediaEntity(
-                                    videoId = indexId,
-                                    mode = task.config.mode.name,
-                                    isClip = isClip,
-                                    title = task.config.clipRange?.customTitle?.takeIf { it.isNotBlank() }
-                                        ?: task.title.ifBlank { outputFile.nameWithoutExtension },
-                                    folderName = if (isClip) {
-                                        VaultPathPolicy.CLIPS_FOLDER_NAME
-                                    } else {
-                                        outputFile.parentFile?.name
-                                            ?: task.config.customFolder
-                                            ?: policy.singlesFolderName
-                                    },
-                                    filePath = outputFile.absolutePath,
-                                    updatedAtMillis = System.currentTimeMillis()
-                                )
-                            )
-                        }
+                        )
                     }
                 }
             } catch (cancel: CancellationException) {
@@ -479,6 +520,102 @@ class AndroidEngineBridge(
         if (!keepOriginal && src.absolutePath != outFile.absolutePath) {
             src.delete()
             downloadedMediaDao?.deleteByPath(src.absolutePath)
+        }
+        Result.success(outFile)
+    }
+
+    /**
+     * Recorta directamente un fragmento desde la URL de stream ya activa en el reproductor
+     * usando `libffmpeg.so` (HTTP Range seek con `-ss` antes de `-i`). Evita recargar la página
+     * de YouTube y elimina los errores HTTP 429 / verificación anti-bot al recortar desde el reproductor.
+     */
+    suspend fun trimDirectStreamToClip(
+        streamUrl: String,
+        mode: MediaMode,
+        clipRange: ClipRange,
+        sourceTitle: String,
+        originalUrl: String? = null,
+        sourceVideoId: String? = null,
+        thumbnailUrl: String? = null
+    ): Result<File> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) {
+            return@withContext Result.failure(IllegalArgumentException("Stream no HTTP"))
+        }
+        val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (!ffmpegBin.isFile) {
+            return@withContext Result.failure(IllegalStateException("FFmpeg no disponible"))
+        }
+
+        val clipsDir = File(policy.clipsRoot(mode)).apply { mkdirs() }
+        val ext = if (mode == MediaMode.AUDIO) "m4a" else "mp4"
+        val rawTitle = clipRange.customTitle?.takeIf { it.isNotBlank() }
+            ?: "$sourceTitle (${ClipRange.formatShortTimestamp(clipRange.startSeconds).replace(':', '-')}-${ClipRange.formatShortTimestamp(clipRange.endSeconds).replace(':', '-')})"
+        val safeTitle = VaultPathPolicy.sanitizeFolderName(rawTitle) ?: "clip_${System.currentTimeMillis()}"
+
+        var outFile = File(clipsDir, "$safeTitle.$ext")
+        var suffix = 2
+        while (outFile.exists()) {
+            outFile = File(clipsDir, "${safeTitle}_$suffix.$ext")
+            suffix++
+        }
+
+        val startArg = ClipRange.formatTimestamp(clipRange.startSeconds)
+        val durationArg = clipRange.durationSeconds.toString()
+
+        fun runFfmpeg(args: List<String>): Pair<Int, String> {
+            val proc = ProcessBuilder(args).redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            return proc.waitFor() to out
+        }
+
+        val primaryArgs = if (mode == MediaMode.AUDIO) {
+            listOf(
+                ffmpegBin.absolutePath, "-y", "-loglevel", "error",
+                "-ss", startArg, "-i", streamUrl,
+                "-t", durationArg, "-vn", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart",
+                outFile.absolutePath
+            )
+        } else {
+            listOf(
+                ffmpegBin.absolutePath, "-y", "-loglevel", "error",
+                "-ss", startArg, "-i", streamUrl,
+                "-t", durationArg, "-c", "copy",
+                "-movflags", "+faststart",
+                outFile.absolutePath
+            )
+        }
+
+        val (code, errOut) = runFfmpeg(primaryArgs)
+        if (code != 0 || !outFile.isFile || outFile.length() < 1024L) {
+            outFile.delete()
+            val msg = errOut.ifBlank { "FFmpeg stream trim exit $code" }
+            diagnosticLogger?.log("CLIP_STREAM", "Fallback a yt-dlp para clip online: $msg")
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
+
+        libraryRepo.scanFiles(listOf(outFile.absolutePath))
+        val videoId = sourceVideoId ?: originalUrl?.let { UrlExtractor.extractYouTubeVideoId(it) }
+        if (videoId != null) {
+            coverArtStore?.saveCoverForVideoId(videoId, thumbnailUrl)
+        } else if (!thumbnailUrl.isNullOrBlank() && !originalUrl.isNullOrBlank()) {
+            val genericKey = "ext_${originalUrl.hashCode().toUInt().toString(16)}"
+            coverArtStore?.saveCoverFromUrl(genericKey, thumbnailUrl)
+        }
+        val indexId = videoId ?: originalUrl?.let { "ext_${it.hashCode().toUInt().toString(16)}" }
+        if (indexId != null) {
+            downloadedMediaDao?.upsert(
+                DownloadedMediaEntity(
+                    videoId = indexId,
+                    mode = mode.name,
+                    isClip = true,
+                    title = outFile.nameWithoutExtension,
+                    folderName = VaultPathPolicy.CLIPS_FOLDER_NAME,
+                    filePath = outFile.absolutePath,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
         }
         Result.success(outFile)
     }

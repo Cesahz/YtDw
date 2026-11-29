@@ -31,7 +31,7 @@ enum class AppUpdatePhase {
 
 data class AppUpdateState(
     val phase: AppUpdatePhase = AppUpdatePhase.IDLE,
-    val currentVersion: String = "0.3.0-rc.2",
+    val currentVersion: String = "0.3.0-rc.3",
     val repoSlug: String = "",
     val release: AppReleaseInfo? = null,
     val downloadProgress: Float = 0f,
@@ -137,7 +137,20 @@ class AppUpdateManager(
             ?.let { AtomicEngineUpdater.parseExpectedSha256(it, release.apkFileName) }
 
         // Intentar actualización ligera por parche delta (~3–6 MB) si existe para la versión instalada
+        val repoSlug = _state.value.repoSlug.trim()
         val delta = release.findDeltaForInstalledVersion(currentVersion)
+            ?: if (release.deltaPatches.isEmpty() && GitHubReleaseParser.isValidRepoSlug(repoSlug)) {
+                val fromTag = "v${currentVersion.trim().removePrefix("v").removePrefix("V")}"
+                val fileName = "YtDw-delta-from-$fromTag-to-${release.tagName}.ydelta"
+                com.mediavault.core.update.DeltaPatchInfo(
+                    fromTag = fromTag,
+                    fileName = fileName,
+                    downloadUrl = "https://github.com/$repoSlug/releases/download/${release.tagName}/$fileName",
+                    sizeBytes = 0L
+                )
+            } else {
+                null
+            }
         val installedApk = runCatching { File(context.applicationInfo.sourceDir) }.getOrNull()
             ?.takeIf { it.isFile && it.canRead() }
         if (delta != null && installedApk != null) {
@@ -212,6 +225,7 @@ class AppUpdateManager(
     ): File? {
         val patchFile = File(updatesDir, "update.ydelta")
         return try {
+            val sizeTag = if (deltaSize > 0L) " (%.1f MB)".format(deltaSize / (1024.0 * 1024.0)) else ""
             _state.value = _state.value.copy(
                 phase = AppUpdatePhase.DOWNLOADING,
                 release = release,
@@ -219,7 +233,7 @@ class AppUpdateManager(
                 downloadedBytes = 0L,
                 totalBytes = deltaSize,
                 downloadedApkPath = null,
-                message = "Descargando parche ligero ${release.tagName}..."
+                message = "Descargando parche ligero ${release.tagName}$sizeTag..."
             )
             downloadFileWithProgress(deltaUrl, deltaSize, patchFile)
             _state.value = _state.value.copy(message = "Aplicando parche delta y verificando SHA-256...")

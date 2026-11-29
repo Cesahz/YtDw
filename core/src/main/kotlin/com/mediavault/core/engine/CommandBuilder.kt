@@ -60,14 +60,12 @@ object CommandBuilder {
                         "bestvideo[height<=$h]+bestaudio/" +
                         "best[height<=$h]/best"
                 }
-                args += listOf("-f", selector, "--add-metadata")
-                if (!enginePaths.ffmpegDir.isNullOrBlank()) {
-                    args += listOf("--merge-output-format", "mp4")
-                }
+                args += listOf("-f", selector, "--add-metadata", "--merge-output-format", "mp4")
             }
         }
 
         val clip = config.clipRange
+        val isPlaylist = UrlExtractor.isPlaylistUrl(url) && clip == null
         val outputTemplate = if (clip != null) {
             paths.buildClipOutputTemplate(config.mode, clip.customTitle)
         } else {
@@ -80,14 +78,15 @@ object CommandBuilder {
             "--concurrent-fragments", "4",
             "--retries", "5",
             "--fragment-retries", "5",
-            "--ignore-errors",
+            "--no-mtime",
             "--continue",
             "--newline",
             "--progress-template", PROGRESS_TEMPLATE
         )
-        // Solo aplicar pausa entre peticiones HTTP en listas de reproducción para no frenar videos individuales
-        if (UrlExtractor.isPlaylistUrl(url)) {
-            args += listOf("--sleep-requests", "1")
+        // Solo usar --ignore-errors, --sleep-requests y --download-archive en playlists;
+        // en videos individuales evita silencios falsos de "Completado" sin archivo en disco.
+        if (isPlaylist) {
+            args += listOf("--ignore-errors", "--sleep-requests", "1")
         }
         if (clip != null) {
             args += listOf("--download-sections", clip.formatDownloadSection())
@@ -95,7 +94,7 @@ object CommandBuilder {
                 args += "--force-keyframes-at-cuts"
             }
         }
-        if (!bypassArchive && clip == null) {
+        if (isPlaylist && !bypassArchive) {
             args += listOf("--download-archive", paths.archiveFile(config.mode), "--no-overwrites")
         } else {
             args += "--force-overwrites"

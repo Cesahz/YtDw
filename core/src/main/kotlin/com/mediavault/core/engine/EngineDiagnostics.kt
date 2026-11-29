@@ -38,6 +38,19 @@ object EngineDiagnostics {
     }
 
     /**
+     * Detecta bloqueos temporales de YouTube (HTTP 429 o verificación anti-bot del cliente web)
+     * para activar un reintento automático con clientes móviles/VR alternativos sin requerir inicio de sesión.
+     */
+    fun isYouTubeBotOrRateLimitError(rawError: String?): Boolean {
+        if (rawError.isNullOrBlank()) return false
+        return rawError.contains("Sign in to confirm", ignoreCase = true) ||
+            rawError.contains("not a bot", ignoreCase = true) ||
+            rawError.contains("HTTP Error 429", ignoreCase = true) ||
+            rawError.contains("Too Many Requests", ignoreCase = true) ||
+            rawError.contains("Unable to download webpage", ignoreCase = true)
+    }
+
+    /**
      * Indica si una versión de yt-dlp (formato YYYY.MM.DD) tiene más de [maxAgeDays] días.
      */
     fun isVersionOutdated(

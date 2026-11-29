@@ -98,15 +98,17 @@ jobs:
           APK_OUT="release-assets/YtDw-${TAG}-arm64-v8a.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
 
-          # Generar parche delta ligero (~3-6 MB) respecto al último release estable si está disponible
-          PREV_STABLE=$(git tag --list 'v*' --sort=-v:refname | grep -Ev -- '-alpha|-beta|-rc' | grep -vx "$TAG" | head -n 1 || true)
-          if [ -n "$PREV_STABLE" ]; then
-            PREV_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREV_STABLE}/YtDw-${PREV_STABLE}-arm64-v8a.apk"
-            if curl -fsSL --retry 2 -o "$RUNNER_TEMP/prev.apk" "$PREV_APK_URL"; then
-              DELTA_OUT="release-assets/YtDw-delta-from-${PREV_STABLE}-to-${TAG}.ydelta"
-              python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev.apk" "$APK_OUT" "$DELTA_OUT" || rm -f "$DELTA_OUT"
+          # Generar parches delta ligeros (~2-5 MB) desde el último estable y desde el tag previo más reciente
+          PREV_STABLE=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Ev -- '-alpha|-beta|-rc' | grep -vx "$TAG" | head -n 1 || true)
+          PREV_ANY=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)
+          DELTA_BASES=$(printf "%s\n%s\n" "$PREV_STABLE" "$PREV_ANY" | awk 'NF && !seen[$0]++')
+          for BASE_TAG in $DELTA_BASES; do
+            PREV_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${BASE_TAG}/YtDw-${BASE_TAG}-arm64-v8a.apk"
+            if curl -fsSL --retry 2 -o "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$PREV_APK_URL"; then
+              DELTA_OUT="release-assets/YtDw-delta-from-${BASE_TAG}-to-${TAG}.ydelta"
+              python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$APK_OUT" "$DELTA_OUT" || rm -f "$DELTA_OUT"
             fi
-          fi
+          done
 
           (cd release-assets && sha256sum *.apk *.ydelta 2>/dev/null > SHA256SUMS.txt || sha256sum *.apk > SHA256SUMS.txt)
 

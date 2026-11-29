@@ -570,17 +570,43 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Descarga un clip recortado directamente a `Download/YtDw/clips/` sin disparar alertas de duplicado.
+     * Descarga un clip recortado directamente a `Download/YtDw/clips/`.
+     * Si el reproductor ya tiene una URL de stream directa compatible abierta, intenta primero
+     * recorte ultrarrápido con FFmpeg (sin recargar la página ni disparar 429/anti-bot en YouTube)
+     * y usa `yt-dlp --download-sections` como respaldo automático.
      */
     fun downloadOnlineClip(track: PlayableTrack, mode: MediaMode, clipRange: ClipRange) {
         val url = track.originalUrl ?: return
-        val clipConfig = config.value.copy(
-            mode = mode,
-            customFolder = VaultPathPolicy.CLIPS_FOLDER_NAME,
-            clipRange = clipRange
-        )
-        val clipLabel = clipRange.customTitle?.takeIf { it.isNotBlank() } ?: "${track.title} (clip)"
+        val canUseDirectStream = !track.isLocal &&
+            (track.sourceUri.startsWith("http://") || track.sourceUri.startsWith("https://")) &&
+            (mode == MediaMode.AUDIO || track.isVideo)
+
         viewModelScope.launch(Dispatchers.IO) {
+            if (canUseDirectStream) {
+                _feedbackMessage.value = "Recortando clip (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})..."
+                val directResult = app.engineBridge.trimDirectStreamToClip(
+                    streamUrl = track.sourceUri,
+                    mode = mode,
+                    clipRange = clipRange,
+                    sourceTitle = track.title,
+                    originalUrl = url,
+                    sourceVideoId = track.videoId,
+                    thumbnailUrl = track.thumbnailUrl
+                )
+                if (directResult.isSuccess) {
+                    val savedFile = directResult.getOrNull()
+                    refreshLibraryInternal()
+                    _feedbackMessage.value = "Clip guardado en Bóveda: ${savedFile?.name ?: "listo"}"
+                    return@launch
+                }
+            }
+
+            val clipConfig = config.value.copy(
+                mode = mode,
+                customFolder = VaultPathPolicy.CLIPS_FOLDER_NAME,
+                clipRange = clipRange
+            )
+            val clipLabel = clipRange.customTitle?.takeIf { it.isNotBlank() } ?: "${track.title} (clip)"
             app.enqueueDownloads(
                 urls = listOf(url),
                 config = clipConfig,
@@ -883,8 +909,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
             } ?: task.title.trim().takeIf { it.length >= 4 }?.let { title ->
-                allItems.firstOrNull {
-                    it.name.contains(title.take(24), ignoreCase = true)
+                val targetClips = task.config.clipRange != null
+                allItems.firstOrNull { item ->
+                    item.isClip == targetClips &&
+                        (item.name.contains(title.take(24), ignoreCase = true) ||
+                            titlesAreCompatible(title, item.name.substringBeforeLast('.')))
+                } ?: allItems.firstOrNull { item ->
+                    item.name.contains(title.take(24), ignoreCase = true) ||
+                        titlesAreCompatible(title, item.name.substringBeforeLast('.'))
                 }
             }
 

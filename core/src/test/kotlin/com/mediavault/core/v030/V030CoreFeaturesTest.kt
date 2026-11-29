@@ -1,6 +1,7 @@
 package com.mediavault.core.v030
 
 import com.mediavault.core.engine.CommandBuilder
+import com.mediavault.core.engine.EngineDiagnostics
 import com.mediavault.core.engine.EnginePaths
 import com.mediavault.core.engine.ProgressEvent
 import com.mediavault.core.engine.ProgressParser
@@ -250,5 +251,15 @@ class V030CoreFeaturesTest {
         assertEquals(task.id, killedId.get())
         assertEquals(DownloadStatus.CANCELLED, engine.tasks.value.first().status)
         assertEquals("Cancelado", engine.tasks.value.first().stageLabel)
+    }
+
+    @Test
+    fun diagnosticsDetectsYouTubeRateLimitAndBotChecksForAutoFallback() {
+        assertTrue(
+            EngineDiagnostics.isYouTubeBotOrRateLimitError(
+                "WARNING: Unable to download webpage: HTTP Error 429: Too Many Requests\nERROR: Sign in to confirm you're not a bot."
+            )
+        )
+        assertFalse(EngineDiagnostics.isYouTubeBotOrRateLimitError("ERROR: Video unavailable"))
     }
 }

@@ -55,6 +55,8 @@ class CommandBuilderTest {
         assertTrue(args.contains("mp4"))
         assertTrue(args.contains("--write-subs"))
         assertTrue(args.contains("es,en"))
-        assertTrue(args.contains("/storage/emulated/0/Download/media/.meta/archive_video.txt"))
+        assertFalse(args.contains("--download-archive"))
+        assertFalse(args.contains("--ignore-errors"))
+        assertTrue(args.contains("--force-overwrites"))
     }
 }

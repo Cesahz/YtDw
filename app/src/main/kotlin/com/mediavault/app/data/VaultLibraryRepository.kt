@@ -349,10 +349,37 @@ class VaultLibraryRepository(
         val file = File(item.path)
         val parent = file.parentFile
         val deleted = file.delete()
-        if (deleted && item.mode == MediaMode.AUDIO && parent != null) {
-            rebuildM3u8(parent)
+        if (deleted) {
+            if (item.mode == MediaMode.AUDIO && parent != null) {
+                rebuildM3u8(parent)
+            }
+            item.videoId?.takeIf { it.isNotBlank() }?.let { vid ->
+                removeVideoIdFromArchive(item.mode, vid)
+            }
         }
         return deleted
+    }
+
+    /**
+     * Limpia un ID del archivo `archive_*.txt` al eliminar un archivo en Bóveda para que pueda
+     * volver a descargarse sin bloqueos silenciosos incluso dentro de playlists.
+     */
+    fun removeVideoIdFromArchive(mode: MediaMode, videoId: String) {
+        val archiveFile = File(policy.archiveFile(mode))
+        if (!archiveFile.isFile) return
+        runCatching {
+            val lines = archiveFile.readLines(Charsets.UTF_8)
+            val filtered = lines.filterNot { line ->
+                val trimmed = line.trim()
+                trimmed.endsWith(" $videoId") || trimmed == videoId
+            }
+            if (filtered.size != lines.size) {
+                archiveFile.writeText(
+                    if (filtered.isEmpty()) "" else filtered.joinToString("\n") + "\n",
+                    Charsets.UTF_8
+                )
+            }
+        }
     }
 
     fun rebuildM3u8(audioFolder: File): File? {
