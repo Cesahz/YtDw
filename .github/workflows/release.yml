@@ -79,12 +79,23 @@ jobs:
         run: |
           gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
-      - name: Prepare release artifacts
+      - name: Prepare release artifacts and automated notes
+        id: notes
         run: |
           mkdir -p release-assets
-          APK_OUT="release-assets/YtDw-${{ steps.meta.outputs.tag }}-arm64-v8a.apk"
+          TAG="${{ steps.meta.outputs.tag }}"
+          APK_OUT="release-assets/YtDw-${TAG}-arm64-v8a.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+
+          NOTES_SRC="docs/releases/${TAG}.md"
+          if [ -f "$NOTES_SRC" ]; then
+            # Omitir la primera linea de titulo (# YtDw vX.Y.Z) para no duplicarlo en GitHub Releases
+            awk 'NR==1 && /^# / { next } { print }' "$NOTES_SRC" | sed '/./,$!d' > release-assets/RELEASE_NOTES.md
+            echo "has_custom_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_custom_notes=false" >> "$GITHUB_OUTPUT"
+          fi
           ls -lh release-assets
 
       - name: Publish GitHub Release
@@ -94,7 +105,8 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: YtDw ${{ steps.meta.outputs.tag }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.has_custom_notes == 'true' && 'release-assets/RELEASE_NOTES.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.has_custom_notes != 'true' }}
           files: |
             release-assets/*.apk
             release-assets/SHA256SUMS.txt

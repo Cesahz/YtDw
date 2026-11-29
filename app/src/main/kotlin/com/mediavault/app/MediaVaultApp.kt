@@ -103,6 +103,18 @@ class MediaVaultApp : Application() {
         )
         appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME)
 
+        // Sincronizar preferencias de audio (ecualizador y transición suave) con el controlador del reproductor
+        appScope.launch {
+            configRepo.equalizerPresetFlow.distinctUntilChanged().collect { preset ->
+                playerController.setEqualizerPreset(preset)
+            }
+        }
+        appScope.launch {
+            configRepo.crossfadeSecondsFlow.distinctUntilChanged().collect { seconds ->
+                playerController.setCrossfadeSeconds(seconds)
+            }
+        }
+
         // Arranque eficiente: limpieza de temporales, actualización del motor y recuperación de portadas faltantes
         appScope.launch {
             appUpdateManager.cleanupStaleApks()

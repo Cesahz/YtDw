@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mediavault.app.BuildConfig
+import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.core.model.AudioBitrate
 import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
@@ -52,6 +53,8 @@ class ConfigRepository(private val context: Context) {
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val PINNED_FOLDERS = stringPreferencesKey("pinned_folders")
         val VAULT_SORT_ORDER = stringPreferencesKey("vault_sort_order")
+        val EQUALIZER_PRESET = stringPreferencesKey("equalizer_preset")
+        val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -119,6 +122,15 @@ class ConfigRepository(private val context: Context) {
     val vaultSortOrderFlow: Flow<VaultSortOrder> = context.configDataStore.data.map { prefs ->
         prefs[Keys.VAULT_SORT_ORDER]?.let { runCatching { VaultSortOrder.valueOf(it) }.getOrNull() }
             ?: VaultSortOrder.RECENT
+    }
+
+    val equalizerPresetFlow: Flow<AudioEqualizerPreset> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.EQUALIZER_PRESET]?.let { runCatching { AudioEqualizerPreset.valueOf(it) }.getOrNull() }
+            ?: AudioEqualizerPreset.NORMAL
+    }
+
+    val crossfadeSecondsFlow: Flow<Int> = context.configDataStore.data.map { prefs ->
+        (prefs[Keys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 8)
     }
 
     suspend fun save(config: DownloadConfig) {
@@ -218,6 +230,18 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveVaultSortOrder(order: VaultSortOrder) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.VAULT_SORT_ORDER] = order.name
+        }
+    }
+
+    suspend fun saveEqualizerPreset(preset: AudioEqualizerPreset) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.EQUALIZER_PRESET] = preset.name
+        }
+    }
+
+    suspend fun saveCrossfadeSeconds(seconds: Int) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.CROSSFADE_SECONDS] = seconds.coerceIn(0, 8)
         }
     }
 

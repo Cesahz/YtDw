@@ -42,6 +42,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+enum class SleepTimerMode {
+    OFF,
+    COUNTDOWN,
+    END_OF_TRACK
+}
+
+data class SleepTimerState(
+    val mode: SleepTimerMode = SleepTimerMode.OFF,
+    val remainingSeconds: Long = 0L
+) {
+    val isActive: Boolean get() = mode != SleepTimerMode.OFF
+}
+
 data class PlayerUiState(
     val queueState: PlaybackQueueState = PlaybackQueueState(),
     val currentTrack: PlayableTrack? = null,
@@ -57,6 +70,10 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val isExpanded: Boolean = false,
     val isFullscreenVideo: Boolean = false,
+    val sleepTimer: SleepTimerState = SleepTimerState(),
+    val playbackSpeed: Float = 1.0f,
+    val equalizerPreset: AudioEqualizerPreset = AudioEqualizerPreset.NORMAL,
+    val crossfadeSeconds: Int = 0,
     val errorMessage: String? = null
 ) {
     val hasActiveTrack: Boolean get() = currentTrack != null
@@ -75,6 +92,7 @@ class YtDwPlayerController(
     private val coverArtStore: LocalCoverArtStore? = null
 ) {
     private val streamResolver = InnerTubeStreamResolver(engineBridge)
+    private val enhancerController = AudioEnhancerController()
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var exoPlayer: ExoPlayer? = null
@@ -83,8 +101,13 @@ class YtDwPlayerController(
     private var resolveJob: Job? = null
     private var relatedJob: Job? = null
     private var localPlaybackJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var fadeInJob: Job? = null
+    private var crossfadeTriggeredTrackId: String? = null
     private var autoRefreshAttemptedKey: String? = null
     private var lastArtworkBytes: ByteArray? = null
+
+    fun activeAudioSessionId(): Int = exoPlayer?.audioSessionId ?: 0
 
     fun hasNextTrack(): Boolean {
         val state = _uiState.value
@@ -102,6 +125,10 @@ class YtDwPlayerController(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
             if (isPlaying) startProgressTicker() else stopProgressTicker()
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            enhancerController.attachToSession(audioSessionId, _uiState.value.equalizerPreset)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -180,6 +207,8 @@ class YtDwPlayerController(
             .setHandleAudioBecomingNoisy(true)
             .build()
         created.addListener(playerListener)
+        created.setPlaybackSpeed(_uiState.value.playbackSpeed)
+        enhancerController.attachToSession(created.audioSessionId, _uiState.value.equalizerPreset)
         exoPlayer = created
         _activeExoPlayer.value = created
         return created
@@ -454,6 +483,7 @@ class YtDwPlayerController(
                 if (player.playbackState == Player.STATE_ENDED) {
                     player.seekTo(0L)
                 }
+                player.volume = 1f
                 ensureServiceStarted()
                 player.play()
             }
@@ -534,9 +564,145 @@ class YtDwPlayerController(
         _uiState.value = _uiState.value.copy(queueState = nextQueue)
     }
 
+    fun setShuffleEnabled(enabled: Boolean) {
+        if (_uiState.value.queueState.shuffleEnabled != enabled) {
+            toggleShuffle()
+        }
+    }
+
     fun cycleRepeatMode() {
         val nextQueue = _uiState.value.queueState.cycleRepeatMode()
         _uiState.value = _uiState.value.copy(queueState = nextQueue)
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        val current = _uiState.value.queueState
+        if (current.repeatMode != mode) {
+            _uiState.value = _uiState.value.copy(queueState = current.withRepeatMode(mode))
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        _uiState.value = _uiState.value.copy(playbackSpeed = clamped)
+        mainScope.launch {
+            exoPlayer?.setPlaybackSpeed(clamped)
+        }
+    }
+
+    fun setEqualizerPreset(preset: AudioEqualizerPreset) {
+        _uiState.value = _uiState.value.copy(equalizerPreset = preset)
+        mainScope.launch {
+            val sessionId = exoPlayer?.audioSessionId ?: 0
+            if (sessionId > 0) {
+                enhancerController.attachToSession(sessionId, preset)
+            } else {
+                enhancerController.applyPreset(preset)
+            }
+        }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 8)
+        _uiState.value = _uiState.value.copy(crossfadeSeconds = clamped)
+        if (clamped == 0) {
+            fadeInJob?.cancel()
+            mainScope.launch { exoPlayer?.volume = 1f }
+        }
+    }
+
+    /**
+     * Inserta pistas justo después de la pista actual; si no hay reproducción activa, inicia la cola.
+     */
+    fun playNextInQueue(tracks: List<PlayableTrack>) {
+        if (tracks.isEmpty()) return
+        val current = _uiState.value
+        if (current.currentTrack == null || !current.currentTrack.isLocal) {
+            playOfflineQueue(tracks, startIndex = 0, shuffle = false, expandPlayer = false)
+            return
+        }
+        val nextQueue = current.queueState.insertPlayNext(tracks)
+        _uiState.value = current.copy(queueState = nextQueue)
+    }
+
+    /**
+     * Añade pistas al final de la cola activa; si no hay reproducción activa, inicia la cola.
+     */
+    fun enqueueAtEndOfQueue(tracks: List<PlayableTrack>) {
+        if (tracks.isEmpty()) return
+        val current = _uiState.value
+        if (current.currentTrack == null || !current.currentTrack.isLocal) {
+            playOfflineQueue(tracks, startIndex = 0, shuffle = false, expandPlayer = false)
+            return
+        }
+        val nextQueue = current.queueState.appendToQueue(tracks)
+        _uiState.value = current.copy(queueState = nextQueue)
+    }
+
+    /**
+     * Programa el apagado automático por minutos con desvanecimiento suave de volumen en los últimos 3 s.
+     */
+    fun setSleepTimerMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 240)
+        if (clamped == 0) {
+            cancelSleepTimer()
+            return
+        }
+        startSleepCountdownSeconds(clamped * 60L)
+    }
+
+    fun extendSleepTimerMinutes(extraMinutes: Int) {
+        val current = _uiState.value.sleepTimer
+        val baseSeconds = if (current.mode == SleepTimerMode.COUNTDOWN) current.remainingSeconds else 0L
+        val nextSeconds = (baseSeconds + extraMinutes * 60L).coerceIn(60L, 240L * 60L)
+        startSleepCountdownSeconds(nextSeconds)
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        mainScope.launch { exoPlayer?.volume = 1f }
+        _uiState.value = _uiState.value.copy(
+            sleepTimer = SleepTimerState(mode = SleepTimerMode.END_OF_TRACK, remainingSeconds = 0L)
+        )
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        mainScope.launch { exoPlayer?.volume = 1f }
+        _uiState.value = _uiState.value.copy(sleepTimer = SleepTimerState())
+    }
+
+    private fun startSleepCountdownSeconds(totalSeconds: Long) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = mainScope.launch {
+            exoPlayer?.volume = 1f
+            var remaining = totalSeconds
+            _uiState.value = _uiState.value.copy(
+                sleepTimer = SleepTimerState(mode = SleepTimerMode.COUNTDOWN, remainingSeconds = remaining)
+            )
+            while (isActive && remaining > 0L) {
+                delay(1_000L)
+                remaining -= 1L
+                _uiState.value = _uiState.value.copy(
+                    sleepTimer = SleepTimerState(mode = SleepTimerMode.COUNTDOWN, remainingSeconds = remaining)
+                )
+                val player = exoPlayer
+                if (player != null && player.isPlaying && remaining in 1L..3L) {
+                    player.volume = when (remaining) {
+                        3L -> 0.68f
+                        2L -> 0.36f
+                        else -> 0.14f
+                    }
+                }
+            }
+            if (isActive) {
+                exoPlayer?.pause()
+                exoPlayer?.volume = 1f
+                _uiState.value = _uiState.value.copy(sleepTimer = SleepTimerState())
+            }
+        }
     }
 
     fun playQueueOrderPosition(orderPos: Int) {
@@ -576,9 +742,15 @@ class YtDwPlayerController(
         resolveJob?.cancel()
         relatedJob?.cancel()
         localPlaybackJob?.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        fadeInJob?.cancel()
+        fadeInJob = null
+        crossfadeTriggeredTrackId = null
         stopProgressTicker()
         lastArtworkBytes = null
         mainScope.launch {
+            enhancerController.release()
             mediaControllerFuture?.let { future ->
                 runCatching { MediaController.releaseFuture(future) }
             }
@@ -594,7 +766,12 @@ class YtDwPlayerController(
             }
             exoPlayer = null
             _activeExoPlayer.value = null
-            _uiState.value = PlayerUiState()
+            val preservedEq = _uiState.value.equalizerPreset
+            val preservedCrossfade = _uiState.value.crossfadeSeconds
+            _uiState.value = PlayerUiState(
+                equalizerPreset = preservedEq,
+                crossfadeSeconds = preservedCrossfade
+            )
         }
     }
 
@@ -673,8 +850,10 @@ class YtDwPlayerController(
         player.playWhenReady = true
     }
 
-    private fun startLocalPlayback(track: PlayableTrack) {
+    private fun startLocalPlayback(track: PlayableTrack, softFadeIn: Boolean = false) {
         localPlaybackJob?.cancel()
+        fadeInJob?.cancel()
+        crossfadeTriggeredTrackId = null
         localPlaybackJob = mainScope.launch {
             val coverPath = track.thumbnailUrl?.takeIf { !it.startsWith("http") && File(it).isFile }
             lastArtworkBytes = withContext(Dispatchers.IO) {
@@ -691,9 +870,21 @@ class YtDwPlayerController(
                 .setMediaMetadata(buildMetadata(track))
                 .build()
             ensureServiceConnected()
+            player.setPlaybackSpeed(_uiState.value.playbackSpeed)
+            player.volume = if (softFadeIn) 0.14f else 1f
             player.setMediaItem(mediaItem)
             player.prepare()
             player.playWhenReady = true
+            if (softFadeIn) {
+                fadeInJob = mainScope.launch {
+                    val steps = 10
+                    for (i in 1..steps) {
+                        delay(120L)
+                        val p = exoPlayer ?: break
+                        p.volume = (0.14f + 0.86f * (i / steps.toFloat())).coerceIn(0f, 1f)
+                    }
+                }
+            }
         }
     }
 
@@ -714,6 +905,18 @@ class YtDwPlayerController(
 
     private fun handleTrackEnded() {
         val current = _uiState.value
+        if (current.sleepTimer.mode == SleepTimerMode.END_OF_TRACK) {
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+            exoPlayer?.pause()
+            exoPlayer?.volume = 1f
+            stopProgressTicker()
+            _uiState.value = current.copy(
+                isPlaying = false,
+                sleepTimer = SleepTimerState()
+            )
+            return
+        }
         val currentQueue = current.queueState
         if (currentQueue.repeatMode == RepeatMode.ONE) {
             exoPlayer?.seekTo(0L)
@@ -772,8 +975,45 @@ class YtDwPlayerController(
                 val player = exoPlayer ?: break
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val dur = player.duration.takeIf { it > 0L } ?: _uiState.value.durationMs
-                _uiState.value = _uiState.value.copy(positionMs = pos, durationMs = dur)
-                delay(500L)
+                val state = _uiState.value
+                _uiState.value = state.copy(positionMs = pos, durationMs = dur)
+
+                // Transición suave (crossfade) entre pistas locales de audio cuando está configurada
+                val cfSec = state.crossfadeSeconds
+                val track = state.currentTrack
+                if (cfSec > 0 &&
+                    track != null &&
+                    track.isLocal &&
+                    !track.isVideo &&
+                    dur > (cfSec + 4) * 1_000L &&
+                    state.queueState.hasNext &&
+                    state.queueState.repeatMode != RepeatMode.ONE &&
+                    state.sleepTimer.mode != SleepTimerMode.END_OF_TRACK &&
+                    !(state.sleepTimer.mode == SleepTimerMode.COUNTDOWN && state.sleepTimer.remainingSeconds <= 4L)
+                ) {
+                    val remainingMs = dur - pos
+                    val cfWindowMs = cfSec * 1_000L
+                    if (remainingMs in 1L..cfWindowMs) {
+                        val ratio = (remainingMs.toFloat() / cfWindowMs.toFloat()).coerceIn(0.08f, 1f)
+                        player.volume = ratio
+                        if (remainingMs <= 350L && crossfadeTriggeredTrackId != track.id) {
+                            crossfadeTriggeredTrackId = track.id
+                            val nextQueue = state.queueState.next(fromAutoComplete = true)
+                            val nextTrack = nextQueue.currentTrack
+                            if (nextQueue.orderPosition != state.queueState.orderPosition && nextTrack != null) {
+                                _uiState.value = state.copy(
+                                    queueState = nextQueue,
+                                    currentTrack = nextTrack,
+                                    positionMs = 0L,
+                                    durationMs = 0L,
+                                    errorMessage = null
+                                )
+                                startLocalPlayback(nextTrack, softFadeIn = true)
+                            }
+                        }
+                    }
+                }
+                delay(if (cfSec > 0) 250L else 500L)
             }
         }
     }

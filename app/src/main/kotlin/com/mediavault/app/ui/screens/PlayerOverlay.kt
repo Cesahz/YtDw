@@ -1,14 +1,20 @@
 package com.mediavault.app.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.media.audiofx.AudioEffect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -20,6 +26,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
@@ -50,7 +57,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
@@ -58,6 +67,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -66,12 +76,16 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.TimerOff
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -109,8 +123,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,12 +138,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.mediavault.app.data.VaultFolderInfo
+import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
+import com.mediavault.app.player.SleepTimerMode
+import com.mediavault.app.player.SleepTimerState
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.formatEta
+import com.mediavault.app.ui.components.rememberIsAppForegroundOrWindowVisible
 import com.mediavault.app.ui.theme.CrimsonPrimary
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.core.model.AudioBitrate
@@ -143,7 +164,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Mini reproductor OLED flotante con bordes redondeados y barra de progreso integrada.
+ * Mini reproductor OLED flotante con bordes redondeados, gestos laterales para cambiar de pista
+ * y barra de progreso integrada.
  */
 @Composable
 fun MiniPlayerBar(
@@ -152,9 +174,20 @@ fun MiniPlayerBar(
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit,
+    onPrevious: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val track = playerState.currentTrack
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val swipeThresholdPx = with(density) { 64.dp.toPx() }
+    var rawDragX by remember(track?.id) { mutableFloatStateOf(0f) }
+    val animatedDragX by animateFloatAsState(
+        targetValue = rawDragX,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        label = "miniPlayerSwipeX"
+    )
+
     AnimatedVisibility(
         visible = track != null && !playerState.isExpanded,
         enter = expandVertically() + fadeIn(),
@@ -166,11 +199,39 @@ fun MiniPlayerBar(
                 (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
             } else 0f
             val canSkipNext = playerState.queueState.hasNext || (!track.isLocal && playerState.relatedVideos.isNotEmpty())
+            val latestCanNext by rememberUpdatedState(canSkipNext)
+            val latestIsLocal by rememberUpdatedState(track.isLocal)
+            val latestOnNext by rememberUpdatedState(onNext)
+            val latestOnPrev by rememberUpdatedState(onPrevious)
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .graphicsLayer {
+                        translationX = animatedDragX * 0.45f
+                    }
+                    .pointerInput(track.id) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                when {
+                                    rawDragX <= -swipeThresholdPx && latestCanNext -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestOnNext()
+                                    }
+                                    rawDragX >= swipeThresholdPx && latestIsLocal -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestOnPrev()
+                                    }
+                                }
+                                rawDragX = 0f
+                            },
+                            onDragCancel = { rawDragX = 0f },
+                            onHorizontalDrag = { _, dragAmount ->
+                                rawDragX = (rawDragX + dragAmount).coerceIn(-swipeThresholdPx * 1.5f, swipeThresholdPx * 1.5f)
+                            }
+                        )
+                    }
                     .clickable(onClick = onExpand),
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
@@ -314,17 +375,31 @@ fun PlayerOverlay(
     onSelectQuality: (Int) -> Unit = {},
     onRetryStream: () -> Unit = {},
     onPlayRelatedVideo: (SearchResult) -> Unit = {},
-    onDownloadOnlineWithConfig: (PlayableTrack, DownloadConfig) -> Unit = { _, _ -> }
+    onDownloadOnlineWithConfig: (PlayableTrack, DownloadConfig) -> Unit = { _, _ -> },
+    onSetSleepTimerMinutes: (Int) -> Unit = {},
+    onExtendSleepTimerMinutes: (Int) -> Unit = {},
+    onSetSleepTimerEndOfTrack: () -> Unit = {},
+    onCancelSleepTimer: () -> Unit = {},
+    audioSessionId: Int = 0,
+    onSetPlaybackSpeed: (Float) -> Unit = {},
+    onSetEqualizerPreset: (AudioEqualizerPreset) -> Unit = {},
+    onSetCrossfadeSeconds: (Int) -> Unit = {}
 ) {
     val track = playerState.currentTrack
     val visible = track != null && playerState.isExpanded
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showAudioQueueSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showAudioToolsSheet by remember { mutableStateOf(false) }
+    var showVideoSpeedSheet by remember { mutableStateOf(false) }
 
     if (visible) {
         BackHandler {
             when {
+                showAudioToolsSheet -> showAudioToolsSheet = false
+                showVideoSpeedSheet -> showVideoSpeedSheet = false
+                showSleepTimerSheet -> showSleepTimerSheet = false
                 showDownloadSheet -> showDownloadSheet = false
                 showQualitySheet -> showQualitySheet = false
                 showAudioQueueSheet -> showAudioQueueSheet = false
@@ -369,6 +444,8 @@ fun PlayerOverlay(
                     onSwitchToAudioOnly = { onSwitchOnlineMode(true) },
                     onOpenQualitySheet = { showQualitySheet = true },
                     onOpenDownloadSheet = { showDownloadSheet = true },
+                    onOpenSleepTimerSheet = { showSleepTimerSheet = true },
+                    onOpenSpeedSheet = { showVideoSpeedSheet = true },
                     onRetryStream = onRetryStream,
                     onPlayRelatedVideo = onPlayRelatedVideo
                 )
@@ -387,6 +464,8 @@ fun PlayerOverlay(
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
                     onOpenQueueSheet = { showAudioQueueSheet = true },
+                    onOpenSleepTimerSheet = { showSleepTimerSheet = true },
+                    onOpenAudioToolsSheet = { showAudioToolsSheet = true },
                     onSwitchToVideo = { onSwitchOnlineMode(false) },
                     onOpenDownloadSheet = { showDownloadSheet = true },
                     onRetryStream = onRetryStream,
@@ -547,6 +626,55 @@ fun PlayerOverlay(
             }
         )
     }
+
+    // Hoja de temporizador de apagado automático con múltiples opciones
+    if (showSleepTimerSheet && track != null) {
+        SleepTimerBottomSheet(
+            sleepTimer = playerState.sleepTimer,
+            onDismiss = { showSleepTimerSheet = false },
+            onSelectMinutes = { mins ->
+                showSleepTimerSheet = false
+                onSetSleepTimerMinutes(mins)
+            },
+            onExtendMinutes = { mins ->
+                onExtendSleepTimerMinutes(mins)
+            },
+            onSelectEndOfTrack = {
+                showSleepTimerSheet = false
+                onSetSleepTimerEndOfTrack()
+            },
+            onCancelTimer = {
+                showSleepTimerSheet = false
+                onCancelSleepTimer()
+            }
+        )
+    }
+
+    // Panel completo de Audio: velocidad, ecualizador nativo y transición suave (crossfade)
+    if (showAudioToolsSheet && track != null) {
+        AudioToolsBottomSheet(
+            playbackSpeed = playerState.playbackSpeed,
+            equalizerPreset = playerState.equalizerPreset,
+            crossfadeSeconds = playerState.crossfadeSeconds,
+            audioSessionId = audioSessionId,
+            onDismiss = { showAudioToolsSheet = false },
+            onSelectSpeed = onSetPlaybackSpeed,
+            onSelectEqualizerPreset = onSetEqualizerPreset,
+            onSelectCrossfadeSeconds = onSetCrossfadeSeconds
+        )
+    }
+
+    // Selector rápido de velocidad de reproducción para modo Video
+    if (showVideoSpeedSheet && track != null) {
+        VideoSpeedBottomSheet(
+            playbackSpeed = playerState.playbackSpeed,
+            onDismiss = { showVideoSpeedSheet = false },
+            onSelectSpeed = { speed ->
+                onSetPlaybackSpeed(speed)
+                showVideoSpeedSheet = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -568,6 +696,8 @@ private fun YouTubeStyleVideoStage(
     onSwitchToAudioOnly: () -> Unit,
     onOpenQualitySheet: () -> Unit,
     onOpenDownloadSheet: () -> Unit,
+    onOpenSleepTimerSheet: () -> Unit,
+    onOpenSpeedSheet: () -> Unit,
     onRetryStream: () -> Unit,
     onPlayRelatedVideo: (SearchResult) -> Unit
 ) {
@@ -892,6 +1022,26 @@ private fun YouTubeStyleVideoStage(
                                 iconTint = MaterialTheme.colorScheme.primary,
                                 onClick = onOpenDownloadSheet
                             )
+                            SubtlePlayerActionPill(
+                                label = sleepTimerCompactLabel(playerState.sleepTimer),
+                                icon = Icons.Rounded.Bedtime,
+                                iconTint = if (playerState.sleepTimer.isActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                onClick = onOpenSleepTimerSheet
+                            )
+                            SubtlePlayerActionPill(
+                                label = "Velocidad ${formatSpeedLabel(playerState.playbackSpeed)}",
+                                icon = Icons.Rounded.Speed,
+                                iconTint = if (playerState.playbackSpeed != 1.0f) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                onClick = onOpenSpeedSheet
+                            )
                         }
                     }
                 }
@@ -968,6 +1118,26 @@ private fun YouTubeStyleVideoStage(
                             },
                             onClick = onCycleRepeat
                         )
+                        SubtlePlayerActionPill(
+                            label = sleepTimerCompactLabel(playerState.sleepTimer),
+                            icon = Icons.Rounded.Bedtime,
+                            iconTint = if (playerState.sleepTimer.isActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            onClick = onOpenSleepTimerSheet
+                        )
+                        SubtlePlayerActionPill(
+                            label = "Velocidad ${formatSpeedLabel(playerState.playbackSpeed)}",
+                            icon = Icons.Rounded.Speed,
+                            iconTint = if (playerState.playbackSpeed != 1.0f) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            onClick = onOpenSpeedSheet
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
@@ -1027,18 +1197,47 @@ private fun AudioMusicPlayerStage(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onOpenQueueSheet: () -> Unit,
+    onOpenSleepTimerSheet: () -> Unit,
+    onOpenAudioToolsSheet: () -> Unit,
     onSwitchToVideo: () -> Unit,
     onOpenDownloadSheet: () -> Unit,
     onRetryStream: () -> Unit,
     onPlayRelatedVideo: (SearchResult) -> Unit
 ) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val coverSwipeThresholdPx = with(density) { 72.dp.toPx() }
+    val collapseDragThresholdPx = with(density) { 96.dp.toPx() }
+
     var dragging by remember(track.id) { mutableStateOf(false) }
     var dragPos by remember(track.id) { mutableFloatStateOf(0f) }
     var coverAccent by remember(track.id) { mutableStateOf<Color?>(null) }
+    var coverDragX by remember(track.id) { mutableFloatStateOf(0f) }
+    var stageDragDownY by remember(track.id) { mutableFloatStateOf(0f) }
+
+    val animatedCoverDragX by animateFloatAsState(
+        targetValue = coverDragX,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "coverSwipeX"
+    )
+    val animatedStageDownY by animateFloatAsState(
+        targetValue = stageDragDownY,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        label = "stageDismissY"
+    )
 
     val duration = playerState.durationMs.coerceAtLeast(1L)
     val sliderPos = if (dragging) dragPos else playerState.positionMs.toFloat().coerceIn(0f, duration.toFloat())
     val hasPlaylistControls = track.isLocal && playerState.queueState.tracks.size > 1
+    val canSwipeNext = playerState.queueState.hasNext || (!track.isLocal && playerState.relatedVideos.isNotEmpty())
+    val latestCanNext by rememberUpdatedState(canSwipeNext)
+    val latestIsLocal by rememberUpdatedState(track.isLocal)
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnPrev by rememberUpdatedState(onPrevious)
+    val latestOnCollapse by rememberUpdatedState(onCollapse)
+    val audioToolsActive = playerState.equalizerPreset != AudioEqualizerPreset.NORMAL ||
+        playerState.playbackSpeed != 1.0f ||
+        playerState.crossfadeSeconds > 0
 
     ReactiveOledBackground(
         selectedTabIndex = 1,
@@ -1046,7 +1245,11 @@ private fun AudioMusicPlayerStage(
         completionPulseCount = 0,
         reduceAnimations = reduceAnimations,
         overrideAccent = coverAccent,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = animatedStageDownY.coerceAtLeast(0f)
+            }
     ) {
         Box(
             modifier = Modifier
@@ -1061,7 +1264,22 @@ private fun AudioMusicPlayerStage(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(track.id) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    if (stageDragDownY >= collapseDragThresholdPx) {
+                                        latestOnCollapse()
+                                    }
+                                    stageDragDownY = 0f
+                                },
+                                onDragCancel = { stageDragDownY = 0f },
+                                onVerticalDrag = { _, dragAmount ->
+                                    stageDragDownY = (stageDragDownY + dragAmount).coerceIn(0f, collapseDragThresholdPx * 2f)
+                                }
+                            )
+                        },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1091,21 +1309,87 @@ private fun AudioMusicPlayerStage(
                         }
                     }
 
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cerrar reproductor",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (playerState.sleepTimer.isActive) {
+                            Surface(
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .clickable(onClick = onOpenSleepTimerSheet),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bedtime,
+                                        contentDescription = "Temporizador de apagado",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = when (playerState.sleepTimer.mode) {
+                                            SleepTimerMode.END_OF_TRACK -> "Fin"
+                                            SleepTimerMode.COUNTDOWN -> formatEta(playerState.sleepTimer.remainingSeconds)
+                                            SleepTimerMode.OFF -> ""
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        } else {
+                            IconButton(onClick = onOpenSleepTimerSheet) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bedtime,
+                                    contentDescription = "Temporizador de apagado",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cerrar reproductor",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
-                // Portada protagonista con proporciones estilo Spotify + aura dinámica sincronizada
+                // Portada protagonista con proporciones estilo Spotify, aura dinámica y gesto lateral de cambio de pista
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 12.dp)
+                        .pointerInput(track.id) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    when {
+                                        coverDragX <= -coverSwipeThresholdPx && latestCanNext -> {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            latestOnNext()
+                                        }
+                                        coverDragX >= coverSwipeThresholdPx && latestIsLocal -> {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            latestOnPrev()
+                                        }
+                                    }
+                                    coverDragX = 0f
+                                },
+                                onDragCancel = { coverDragX = 0f },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    coverDragX = (coverDragX + dragAmount)
+                                        .coerceIn(-coverSwipeThresholdPx * 1.65f, coverSwipeThresholdPx * 1.65f)
+                                }
+                            )
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -1127,7 +1411,12 @@ private fun AudioMusicPlayerStage(
                                 }
                         )
                         Surface(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = animatedCoverDragX * 0.55f
+                                    rotationZ = (animatedCoverDragX / 48f).coerceIn(-4.5f, 4.5f)
+                                },
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             shadowElevation = 14.dp,
@@ -1204,30 +1493,74 @@ private fun AudioMusicPlayerStage(
                         )
                     }
 
-                    if (track.isLocal && playerState.queueState.tracks.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Surface(
-                            modifier = Modifier.clickable(onClick = onOpenQueueSheet),
+                            modifier = Modifier.clickable(onClick = onOpenAudioToolsSheet),
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            color = if (audioToolsActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (audioToolsActive) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                }
+                            )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    contentDescription = "Cola de reproducción",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = "Ecualizador y velocidad",
+                                    tint = if (audioToolsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Text(
-                                    text = "${playerState.queueState.tracks.size}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                if (playerState.playbackSpeed != 1.0f) {
+                                    Text(
+                                        text = formatSpeedLabel(playerState.playbackSpeed),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        if (track.isLocal && playerState.queueState.tracks.isNotEmpty()) {
+                            Surface(
+                                modifier = Modifier.clickable(onClick = onOpenQueueSheet),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                        contentDescription = "Cola de reproducción",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "${playerState.queueState.tracks.size}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
@@ -1877,7 +2210,8 @@ private fun RhythmicAudioAura(
         animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
         label = "auraSecondary"
     )
-    val animate = isPlaying && !reduceAnimations
+    val isUiVisible = rememberIsAppForegroundOrWindowVisible()
+    val animate = isPlaying && !reduceAnimations && isUiVisible
 
     val beatPhase: Float
     val orbitPhase: Float
@@ -2209,5 +2543,474 @@ private fun ReorderableQueueRow(
                 }
             }
         }
+    }
+}
+
+private fun sleepTimerCompactLabel(state: SleepTimerState): String = when (state.mode) {
+    SleepTimerMode.OFF -> "Temporizador"
+    SleepTimerMode.END_OF_TRACK -> "Fin de pista"
+    SleepTimerMode.COUNTDOWN -> "Apagado ${formatEta(state.remainingSeconds)}"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerBottomSheet(
+    sleepTimer: SleepTimerState,
+    onDismiss: () -> Unit,
+    onSelectMinutes: (Int) -> Unit,
+    onExtendMinutes: (Int) -> Unit,
+    onSelectEndOfTrack: () -> Unit,
+    onCancelTimer: () -> Unit
+) {
+    var customMinutes by remember { mutableStateOf(20) }
+    val presetsRow1 = listOf(5, 10, 15)
+    val presetsRow2 = listOf(30, 45, 60)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bedtime,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Temporizador de apagado",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when (sleepTimer.mode) {
+                            SleepTimerMode.OFF -> "Pausa automática con desvanecimiento suave de audio"
+                            SleepTimerMode.END_OF_TRACK -> "Activo • Se pausará al finalizar esta pista"
+                            SleepTimerMode.COUNTDOWN -> "Activo • Se pausará en ${formatEta(sleepTimer.remainingSeconds)}"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (sleepTimer.isActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+
+            if (sleepTimer.isActive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (sleepTimer.mode == SleepTimerMode.COUNTDOWN) {
+                        FilledTonalButton(
+                            onClick = { onExtendMinutes(5) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("+5 min")
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onCancelTimer,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = StatusError.copy(alpha = 0.16f),
+                            contentColor = StatusError
+                        )
+                    ) {
+                        Icon(Icons.Rounded.TimerOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Desactivar")
+                    }
+                }
+            }
+
+            // Opción especial: Al finalizar esta pista
+            val endSelected = sleepTimer.mode == SleepTimerMode.END_OF_TRACK
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onSelectEndOfTrack),
+                shape = MaterialTheme.shapes.medium,
+                color = if (endSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (endSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Al finalizar esta pista",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (endSelected) {
+                        Text(
+                            text = "Activo",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            // Presets rápidos de tiempo (5 a 60 minutos)
+            for (row in listOf(presetsRow1, presetsRow2)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (mins in row) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onSelectMinutes(mins) },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "$mins min",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+            // Duración personalizada (1 a 240 minutos)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Personalizado",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { customMinutes = (customMinutes - 5).coerceAtLeast(1) },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "Restar 5 minutos")
+                    }
+                    Text(
+                        text = "$customMinutes min",
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = { customMinutes = (customMinutes + 5).coerceAtMost(240) },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Sumar 5 minutos")
+                    }
+                    Button(
+                        onClick = { onSelectMinutes(customMinutes) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Text("Activar")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val PLAYBACK_SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+private val CROSSFADE_OPTIONS = listOf(0, 2, 4, 6, 8)
+
+private fun formatSpeedLabel(speed: Float): String = when {
+    speed == 1.0f -> "1x"
+    speed == 2.0f -> "2x"
+    speed == 1.5f -> "1.5x"
+    else -> "${speed}x"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudioToolsBottomSheet(
+    playbackSpeed: Float,
+    equalizerPreset: AudioEqualizerPreset,
+    crossfadeSeconds: Int,
+    audioSessionId: Int,
+    onDismiss: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectEqualizerPreset: (AudioEqualizerPreset) -> Unit,
+    onSelectCrossfadeSeconds: (Int) -> Unit
+) {
+    val context = LocalContext.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "audio_tools_header") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Audio y ecualizador",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            item(key = "audio_speed_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Velocidad de reproducción",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    ChipRow(
+                        items = PLAYBACK_SPEED_OPTIONS,
+                        selected = PLAYBACK_SPEED_OPTIONS.minByOrNull { kotlin.math.abs(it - playbackSpeed) } ?: 1.0f,
+                        labelOf = { formatSpeedLabel(it) },
+                        onSelect = onSelectSpeed
+                    )
+                }
+            }
+
+            item(key = "audio_crossfade_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Transición suave entre pistas",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    ChipRow(
+                        items = CROSSFADE_OPTIONS,
+                        selected = CROSSFADE_OPTIONS.minByOrNull { kotlin.math.abs(it - crossfadeSeconds) } ?: 0,
+                        labelOf = { if (it == 0) "Desactivado" else "${it} s" },
+                        onSelect = onSelectCrossfadeSeconds
+                    )
+                }
+            }
+
+            item(key = "audio_eq_header") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Ecualizador integrado",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = { openSystemAudioEqualizer(context, audioSessionId) }
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("EQ del sistema")
+                    }
+                }
+            }
+
+            items(AudioEqualizerPreset.entries, key = { it.name }) { preset ->
+                val selected = preset == equalizerPreset
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectEqualizerPreset(preset) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = preset.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (selected) {
+                            Text(
+                                text = "Activo",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VideoSpeedBottomSheet(
+    playbackSpeed: Float,
+    onDismiss: () -> Unit,
+    onSelectSpeed: (Float) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Velocidad de reproducción",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(4.dp))
+            for (speed in PLAYBACK_SPEED_OPTIONS) {
+                val selected = kotlin.math.abs(speed - playbackSpeed) < 0.05f
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectSpeed(speed) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (speed == 1.0f) "1x • Normal" else formatSpeedLabel(speed),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (selected) {
+                            Text(
+                                text = "Activa",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun openSystemAudioEqualizer(context: Context, audioSessionId: Int) {
+    runCatching {
+        val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+            if (audioSessionId > 0) {
+                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
+            }
+            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
     }
 }

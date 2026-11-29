@@ -13,6 +13,7 @@ import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.engine.EngineState
+import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.DownloadConfig
@@ -744,6 +745,59 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun playerPrevious() = app.playerController.previous()
     fun togglePlayerShuffle() = app.playerController.toggleShuffle()
     fun cyclePlayerRepeat() = app.playerController.cycleRepeatMode()
+    fun setSleepTimerMinutes(minutes: Int) {
+        app.playerController.setSleepTimerMinutes(minutes)
+        if (minutes > 0) _feedbackMessage.value = "Apagado programado en $minutes min"
+    }
+    fun extendSleepTimerMinutes(extraMinutes: Int) {
+        app.playerController.extendSleepTimerMinutes(extraMinutes)
+        _feedbackMessage.value = "Temporizador extendido +$extraMinutes min"
+    }
+    fun setSleepTimerEndOfTrack() {
+        app.playerController.setSleepTimerEndOfTrack()
+        _feedbackMessage.value = "Se pausará al finalizar esta pista"
+    }
+    fun cancelSleepTimer() {
+        app.playerController.cancelSleepTimer()
+        _feedbackMessage.value = "Temporizador desactivado"
+    }
+    fun setPlaybackSpeed(speed: Float) {
+        app.playerController.setPlaybackSpeed(speed)
+    }
+    fun setEqualizerPreset(preset: AudioEqualizerPreset) {
+        app.playerController.setEqualizerPreset(preset)
+        viewModelScope.launch {
+            app.configRepo.saveEqualizerPreset(preset)
+        }
+        _feedbackMessage.value = "Ecualizador: ${preset.label}"
+    }
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 8)
+        app.playerController.setCrossfadeSeconds(clamped)
+        viewModelScope.launch {
+            app.configRepo.saveCrossfadeSeconds(clamped)
+        }
+        _feedbackMessage.value = if (clamped == 0) "Transición suave desactivada" else "Transición suave: ${clamped}s"
+    }
+    fun activeAudioSessionId(): Int = app.playerController.activeAudioSessionId()
+    fun playNextVaultItems(items: List<VaultMediaItem>) {
+        if (items.isEmpty()) return
+        app.playerController.playNextInQueue(items.map { it.toPlayableTrack() })
+        _feedbackMessage.value = if (items.size == 1) {
+            "Se reproducirá a continuación"
+        } else {
+            "${items.size} pista(s) añadidas a continuación"
+        }
+    }
+    fun enqueueVaultItems(items: List<VaultMediaItem>) {
+        if (items.isEmpty()) return
+        app.playerController.enqueueAtEndOfQueue(items.map { it.toPlayableTrack() })
+        _feedbackMessage.value = if (items.size == 1) {
+            "Añadido a la cola de reproducción"
+        } else {
+            "${items.size} pista(s) añadidas a la cola"
+        }
+    }
     fun jumpToQueuePosition(orderPos: Int) = app.playerController.playQueueOrderPosition(orderPos)
     fun moveQueueItem(fromPos: Int, toPos: Int) = app.playerController.moveQueueItem(fromPos, toPos)
     fun setPlayerExpanded(expanded: Boolean) = app.playerController.setExpanded(expanded)
@@ -932,30 +986,70 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun playVaultSelection(items: List<VaultMediaItem>) {
+        if (items.isEmpty()) return
+        val first = items.first()
+        val sameMode = items.filter { it.mode == first.mode }.ifEmpty { items }
+        val tracks = sameMode.map { it.toPlayableTrack() }
+        app.playerController.playOfflineQueue(
+            tracks = tracks,
+            startIndex = 0,
+            shuffle = false,
+            expandPlayer = first.mode == MediaMode.VIDEO
+        )
+        _feedbackMessage.value = "Reproduciendo ${tracks.size} archivo(s) seleccionados"
+    }
+
     fun moveItem(item: VaultMediaItem, targetFolder: String) {
+        moveItems(listOf(item), targetFolder)
+    }
+
+    fun moveItems(items: List<VaultMediaItem>, targetFolder: String) {
+        if (items.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val dest = app.libraryRepo.moveItemToFolderReturningFile(item.path, item.mode, targetFolder)
-            if (dest != null) {
-                app.database.downloadedMediaDao().updateLocation(
-                    oldPath = item.path,
-                    newFolder = targetFolder,
-                    newPath = dest.absolutePath,
-                    updatedAt = System.currentTimeMillis()
-                )
+            var movedCount = 0
+            val now = System.currentTimeMillis()
+            for (item in items) {
+                val dest = app.libraryRepo.moveItemToFolderReturningFile(item.path, item.mode, targetFolder)
+                if (dest != null) {
+                    app.database.downloadedMediaDao().updateLocation(
+                        oldPath = item.path,
+                        newFolder = targetFolder,
+                        newPath = dest.absolutePath,
+                        updatedAt = now
+                    )
+                    movedCount++
+                }
             }
             refreshLibraryInternal()
-            _feedbackMessage.value = if (dest != null) "Movido a $targetFolder" else "No se pudo mover el archivo"
+            _feedbackMessage.value = when {
+                movedCount == 1 && items.size == 1 -> "Movido a $targetFolder"
+                movedCount > 0 -> "$movedCount archivo(s) movido(s) a $targetFolder"
+                else -> "No se pudo mover la selección"
+            }
         }
     }
 
     fun deleteItem(item: VaultMediaItem) {
+        deleteItems(listOf(item))
+    }
+
+    fun deleteItems(items: List<VaultMediaItem>) {
+        if (items.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = app.libraryRepo.deleteItem(item)
-            if (ok) {
-                app.database.downloadedMediaDao().deleteByPath(item.path)
+            var deletedCount = 0
+            for (item in items) {
+                if (app.libraryRepo.deleteItem(item)) {
+                    app.database.downloadedMediaDao().deleteByPath(item.path)
+                    deletedCount++
+                }
             }
             refreshLibraryInternal()
-            _feedbackMessage.value = if (ok) "Archivo eliminado" else "No se pudo eliminar"
+            _feedbackMessage.value = when {
+                deletedCount == 1 && items.size == 1 -> "Archivo eliminado"
+                deletedCount > 0 -> "$deletedCount archivo(s) eliminado(s)"
+                else -> "No se pudo eliminar"
+            }
         }
     }
 

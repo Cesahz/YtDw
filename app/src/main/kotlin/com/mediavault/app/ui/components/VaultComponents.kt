@@ -438,9 +438,10 @@ fun PrimaryActionButton(
         label = "ctaPressScale"
     )
 
+    val animateGlow = enabled && rememberIsAppForegroundOrWindowVisible()
     val glowAlpha: Float
     val shimmerShift: Float
-    if (enabled) {
+    if (animateGlow) {
         val transition = rememberInfiniteTransition(label = "ctaGlow")
         val glow by transition.animateFloat(
             initialValue = 0.35f,

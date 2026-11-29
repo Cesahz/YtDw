@@ -5,8 +5,11 @@ import android.content.Intent
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +23,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
@@ -37,7 +44,9 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
@@ -62,7 +71,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,19 +120,32 @@ fun VaultScreen(
     pinnedFolders: Set<String> = emptySet(),
     sortOrder: VaultSortOrder = VaultSortOrder.RECENT,
     onPlayItem: (VaultMediaItem, List<VaultMediaItem>) -> Unit = { _, _ -> },
+    onPlaySelection: (List<VaultMediaItem>) -> Unit = {},
+    onPlayNextItems: (List<VaultMediaItem>) -> Unit = {},
+    onEnqueueItems: (List<VaultMediaItem>) -> Unit = {},
     onShufflePlay: (List<VaultMediaItem>) -> Unit = {},
     onTogglePinFolder: (String) -> Unit = {},
     onChangeSortOrder: (VaultSortOrder) -> Unit = {},
     onCreateFolder: (MediaMode, String) -> Unit,
     onMoveItem: (VaultMediaItem, String) -> Unit,
+    onMoveItems: (List<VaultMediaItem>, String) -> Unit = { items, folder ->
+        items.forEach { onMoveItem(it, folder) }
+    },
     onDeleteItem: (VaultMediaItem) -> Unit,
+    onDeleteItems: (List<VaultMediaItem>) -> Unit = { items ->
+        items.forEach { onDeleteItem(it) }
+    },
     onRebuildPlaylists: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var filter by remember { mutableStateOf(VaultFilter.ALL) }
     var openedFolder by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var showSortSheet by remember { mutableStateOf(false) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchMoveDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var selectedItemForSheet by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToDelete by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToMove by remember { mutableStateOf<VaultMediaItem?>(null) }
@@ -130,8 +154,14 @@ fun VaultScreen(
     var newFolderName by remember { mutableStateOf("") }
     var newFolderMode by remember { mutableStateOf(MediaMode.AUDIO) }
 
-    BackHandler(enabled = openedFolder != null) {
-        openedFolder = null
+    val isSelectionMode = selectedPaths.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode || openedFolder != null) {
+        if (isSelectionMode) {
+            selectedPaths = emptySet()
+        } else {
+            openedFolder = null
+        }
     }
 
     val folderCards = remember(libraryState, filter, pinnedFolders, sortOrder) {
@@ -211,13 +241,178 @@ fun VaultScreen(
     }
 
     val showingFoldersLevel = openedFolder == null && query.isBlank()
+    val selectedItems = remember(filteredItems, selectedPaths) {
+        if (selectedPaths.isEmpty()) emptyList()
+        else filteredItems.filter { it.path in selectedPaths }
+    }
+    val allVisibleSelected = filteredItems.isNotEmpty() && selectedItems.size == filteredItems.size
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        if (openedFolder == null) {
+        if (isSelectionMode && !showingFoldersLevel) {
+            // Cabecera y barra de acciones contextuales de selección múltiple
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = { selectedPaths = emptySet() }) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Cancelar selección",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = "${selectedItems.size} seleccionado(s)",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        selectedPaths = if (allVisibleSelected) {
+                            emptySet()
+                        } else {
+                            filteredItems.map { it.path }.toSet()
+                        }
+                    }
+                ) {
+                    Icon(
+                        Icons.Rounded.SelectAll,
+                        contentDescription = if (allVisibleSelected) "Deseleccionar todo" else "Seleccionar todo",
+                        tint = if (allVisibleSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.clickable(enabled = selectedItems.isNotEmpty()) {
+                        showBatchMoveDialog = true
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.DriveFileMove,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Mover",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.clickable(enabled = selectedItems.isNotEmpty()) {
+                        val batch = selectedItems
+                        selectedPaths = emptySet()
+                        onPlaySelection(batch)
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Reproducir",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.clickable(enabled = selectedItems.isNotEmpty()) {
+                        val batch = selectedItems
+                        selectedPaths = emptySet()
+                        onEnqueueItems(batch)
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.QueueMusic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "A la cola",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.clickable(enabled = selectedItems.isNotEmpty()) {
+                        showBatchDeleteDialog = true
+                    },
+                    shape = CircleShape,
+                    color = StatusError.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Delete,
+                            contentDescription = null,
+                            tint = StatusError,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Eliminar",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = StatusError
+                        )
+                    }
+                }
+            }
+        } else if (openedFolder == null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -269,7 +464,10 @@ fun VaultScreen(
             ) {
                 SubScreenHeader(
                     title = openedFolder!!,
-                    onBack = { openedFolder = null },
+                    onBack = {
+                        selectedPaths = emptySet()
+                        openedFolder = null
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 Row {
@@ -334,7 +532,10 @@ fun VaultScreen(
                 items = VaultFilter.entries,
                 selected = filter,
                 labelOf = { it.label },
-                onSelect = { filter = it },
+                onSelect = {
+                    filter = it
+                    selectedPaths = emptySet()
+                },
                 modifier = Modifier.weight(1f)
             )
             Surface(
@@ -396,9 +597,22 @@ fun VaultScreen(
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     items(filteredItems, key = { it.path }) { item ->
+                        val isSelected = item.path in selectedPaths
                         VaultItemCard(
                             item = item,
-                            onOpen = { onPlayItem(item, filteredItems) },
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            onOpen = {
+                                if (isSelectionMode) {
+                                    selectedPaths = if (isSelected) selectedPaths - item.path else selectedPaths + item.path
+                                } else {
+                                    onPlayItem(item, filteredItems)
+                                }
+                            },
+                            onLongPress = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedPaths = if (isSelected) selectedPaths - item.path else selectedPaths + item.path
+                            },
                             onMoreActions = { selectedItemForSheet = item }
                         )
                     }
@@ -504,6 +718,24 @@ fun VaultScreen(
                     onClick = {
                         selectedItemForSheet = null
                         onPlayItem(target, filteredItems)
+                    }
+                )
+                SheetActionRow(
+                    title = "Reproducir a continuación",
+                    subtitle = "Insertar justo después de la pista actual",
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    onClick = {
+                        selectedItemForSheet = null
+                        onPlayNextItems(listOf(target))
+                    }
+                )
+                SheetActionRow(
+                    title = "Añadir a la cola",
+                    subtitle = "Agregar al final de la cola activa",
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                    onClick = {
+                        selectedItemForSheet = null
+                        onEnqueueItems(listOf(target))
                     }
                 )
                 SheetActionRow(
@@ -618,6 +850,64 @@ fun VaultScreen(
             },
             confirmButton = {
                 TextButton(onClick = { itemToMove = null }) { Text("Cerrar") }
+            }
+        )
+    }
+
+    if (showBatchMoveDialog && selectedItems.isNotEmpty()) {
+        val hasAudio = selectedItems.any { it.mode == MediaMode.AUDIO }
+        val hasVideo = selectedItems.any { it.mode == MediaMode.VIDEO }
+        val folderNames = buildList {
+            if (hasAudio) addAll(libraryState.audioFolders.map { it.name })
+            if (hasVideo) addAll(libraryState.videoFolders.map { it.name })
+            if (isEmpty()) add("General")
+        }.distinct()
+
+        AlertDialog(
+            onDismissRequest = { showBatchMoveDialog = false },
+            title = { Text("Mover ${selectedItems.size} archivo(s)", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (folderName in folderNames) {
+                        Text(
+                            text = folderName,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val batch = selectedItems
+                                    showBatchMoveDialog = false
+                                    selectedPaths = emptySet()
+                                    onMoveItems(batch, folderName)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBatchMoveDialog = false }) { Text("Cerrar") }
+            }
+        )
+    }
+
+    if (showBatchDeleteDialog && selectedItems.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteDialog = false },
+            title = { Text("Eliminar ${selectedItems.size} archivo(s)", fontWeight = FontWeight.Bold) },
+            text = { Text("Se borrarán ${selectedItems.size} archivo(s) del almacenamiento interno. Esta acción no se puede deshacer.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val batch = selectedItems
+                    showBatchDeleteDialog = false
+                    selectedPaths = emptySet()
+                    onDeleteItems(batch)
+                }) {
+                    Text("Eliminar", color = StatusError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteDialog = false }) { Text("Cancelar") }
             }
         )
     }
@@ -778,21 +1068,40 @@ private fun VaultFolderCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VaultItemCard(
     item: VaultMediaItem,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onOpen: () -> Unit,
+    onLongPress: () -> Unit = {},
     onMoreActions: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen),
+            .clip(MaterialTheme.shapes.large)
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = onLongPress
+            ),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
+            }
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        border = BorderStroke(
+            width = if (isSelected) 1.4.dp else 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        )
     ) {
         Row(
             modifier = Modifier
@@ -829,12 +1138,21 @@ private fun VaultItemCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onMoreActions) {
+            if (isSelectionMode) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Más opciones",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Seleccionado" else "No seleccionado",
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp)
                 )
+            } else {
+                IconButton(onClick = onMoreActions) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Más opciones",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

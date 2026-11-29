@@ -14,12 +14,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
+import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.ui.components.ActiveTransferBar
 import com.mediavault.app.ui.screens.DuplicateConflictDialog
@@ -943,5 +946,231 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Video Dos").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Subir en la cola").performClick()
         assertEquals(1 to 0, movedPair)
+    }
+
+    @Test
+    fun vaultScreenSupportsLongPressMultiSelectAndBatchMove() {
+        var movedCount = 0
+        var movedTarget: String? = null
+        val item1 = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Pista Uno.m4a",
+            path = "/Download/media/audio/General/Pista Uno.m4a",
+            sizeBytes = 3_000_000L,
+            lastModified = 1_700_000_000_000L
+        )
+        val item2 = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Pista Dos.m4a",
+            path = "/Download/media/audio/General/Pista Dos.m4a",
+            sizeBytes = 4_000_000L,
+            lastModified = 1_700_000_100_000L
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(
+                            VaultFolderInfo(MediaMode.AUDIO, "General", "/audio/General", 2, 7_000_000L, true),
+                            VaultFolderInfo(MediaMode.AUDIO, "Favoritas", "/audio/Favoritas", 0, 0L, false)
+                        ),
+                        items = listOf(item1, item2),
+                        freeStorageGb = 80.0
+                    ),
+                    onMoveItems = { batch, target ->
+                        movedCount = batch.size
+                        movedTarget = target
+                    },
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {}
+                )
+            }
+        }
+
+        // Abrir carpeta General y activar selección múltiple por pulsación larga
+        composeRule.onNodeWithText("General").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Pista Uno.m4a").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 seleccionado(s)").assertIsDisplayed()
+
+        // Seleccionar todo y mover lote a Favoritas
+        composeRule.onNodeWithContentDescription("Seleccionar todo").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 seleccionado(s)").assertIsDisplayed()
+        composeRule.onNodeWithText("Mover").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mover 2 archivo(s)").assertIsDisplayed()
+        composeRule.onNodeWithText("Favoritas").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2, movedCount)
+        assertEquals("Favoritas", movedTarget)
+    }
+
+    @Test
+    fun audioPlayerOpensSleepTimerSheetWithMultipleOptions() {
+        var selectedMinutes = 0
+        var endOfTrackSelected = false
+        val track = PlayableTrack("a1", "Daylight", "Playlist", "/a1.m4a", isLocal = true, isVideo = false, folderName = "Playlist")
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(track), startIndex = 0),
+            currentTrack = track,
+            isPlaying = true,
+            durationMs = 180_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {},
+                    onSetSleepTimerMinutes = { selectedMinutes = it },
+                    onSetSleepTimerEndOfTrack = { endOfTrackSelected = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Temporizador de apagado").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Temporizador de apagado").assertIsDisplayed()
+        composeRule.onNodeWithText("Al finalizar esta pista").assertIsDisplayed()
+        composeRule.onNode(hasText("15 min") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(15, selectedMinutes)
+
+        // Abrir nuevamente y probar "Al finalizar esta pista"
+        composeRule.onNodeWithContentDescription("Temporizador de apagado").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Al finalizar esta pista") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertTrue(endOfTrackSelected)
+    }
+
+    @Test
+    fun audioPlayerOpensAudioToolsSheetAndChangesSpeedEqAndCrossfade() {
+        var chosenSpeed = 1.0f
+        var chosenEq = AudioEqualizerPreset.NORMAL
+        var chosenCrossfade = 0
+        val track = PlayableTrack("a1", "Daylight", "Playlist", "/a1.m4a", isLocal = true, isVideo = false, folderName = "Playlist")
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(track), startIndex = 0),
+            currentTrack = track,
+            isPlaying = true,
+            durationMs = 180_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {},
+                    onSetPlaybackSpeed = { chosenSpeed = it },
+                    onSetEqualizerPreset = { chosenEq = it },
+                    onSetCrossfadeSeconds = { chosenCrossfade = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Ecualizador y velocidad").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Audio y ecualizador").assertIsDisplayed()
+        composeRule.onNode(hasText("1.5x") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("4 s") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("Graves profundos") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        assertEquals(1.5f, chosenSpeed)
+        assertEquals(4, chosenCrossfade)
+        assertEquals(AudioEqualizerPreset.BASS_BOOST, chosenEq)
+    }
+
+    @Test
+    fun vaultScreenExposesPlayNextAndEnqueueActions() {
+        var playNextCount = 0
+        var enqueuedCount = 0
+        val sampleItem = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Tema Acústico.m4a",
+            path = "/Download/media/audio/General/Tema Acústico.m4a",
+            sizeBytes = 3_800_000L,
+            lastModified = 1_700_000_000_000L
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(
+                            VaultFolderInfo(MediaMode.AUDIO, "General", "/audio/General", 1, 3_800_000L, true)
+                        ),
+                        items = listOf(sampleItem),
+                        freeStorageGb = 50.0
+                    ),
+                    onPlayNextItems = { playNextCount = it.size },
+                    onEnqueueItems = { enqueuedCount = it.size },
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("General").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Más opciones").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Reproducir a continuación").assertIsDisplayed()
+        composeRule.onNodeWithText("Añadir a la cola").assertIsDisplayed()
+        composeRule.onNode(hasText("Reproducir a continuación") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(1, playNextCount)
+
+        composeRule.onNodeWithContentDescription("Más opciones").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Añadir a la cola") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(1, enqueuedCount)
     }
 }

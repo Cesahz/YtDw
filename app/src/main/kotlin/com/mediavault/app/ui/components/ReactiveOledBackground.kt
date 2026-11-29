@@ -31,6 +31,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.mediavault.app.ui.theme.StatusSuccess
 import kotlin.math.PI
 import kotlin.math.cos
@@ -76,6 +79,17 @@ private fun buildStardustParticles(): List<StardustParticle> = List(30) { idx ->
 }
 
 /**
+ * Devuelve `true` cuando la ventana de la app es visible para el usuario (primer plano normal
+ * o modo ventana / pantalla dividida en estado `STARTED`/`RESUMED`) y `false` en segundo plano
+ * o con la pantalla apagada (`onStop`), deteniendo por completo las animaciones infinitas.
+ */
+@Composable
+fun rememberIsAppForegroundOrWindowVisible(): Boolean {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    return lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+}
+
+/**
  * Fondo OLED vivo inspirado en consolas de nueva generación (PS5 / Xbox):
  * - Base negro puro (#000000) con 3 cintas de seda luminosas carmesí en flujo diagonal continuo.
  * - 30 partículas tipo polvo estelar / bokeh en 3 planos de profundidad ascendiendo suavemente.
@@ -118,8 +132,11 @@ fun ReactiveOledBackground(
     val ribbonPathB = remember { Path() }
     val ribbonPathC = remember { Path() }
 
+    val isUiVisible = rememberIsAppForegroundOrWindowVisible()
+    val shouldAnimate = !reduceAnimations && isUiVisible
+
     val tabParallax by animateFloatAsState(
-        targetValue = if (reduceAnimations) 0f else (selectedTabIndex - 1.5f),
+        targetValue = if (!shouldAnimate) 0f else (selectedTabIndex - 1.5f),
         animationSpec = spring(
             dampingRatio = 0.84f,
             stiffness = Spring.StiffnessLow
@@ -128,14 +145,14 @@ fun ReactiveOledBackground(
     )
 
     val activityIntensity by animateFloatAsState(
-        targetValue = if (isActivityActive && !reduceAnimations) 1f else 0f,
+        targetValue = if (isActivityActive && shouldAnimate) 1f else 0f,
         animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
         label = "activityIntensity"
     )
 
     val completionFlash = remember { Animatable(0f) }
-    LaunchedEffect(completionPulseCount, reduceAnimations) {
-        if (completionPulseCount > 0 && !reduceAnimations) {
+    LaunchedEffect(completionPulseCount, shouldAnimate) {
+        if (completionPulseCount > 0 && shouldAnimate) {
             completionFlash.snapTo(0f)
             completionFlash.animateTo(
                 targetValue = 1f,
@@ -148,7 +165,7 @@ fun ReactiveOledBackground(
     val waveClock: Float
     val riseClock: Float
     val shimmerClock: Float
-    if (!reduceAnimations) {
+    if (shouldAnimate) {
         val infinite = rememberInfiniteTransition(label = "ps5OledAmbient")
         val w by infinite.animateFloat(
             initialValue = 0f,

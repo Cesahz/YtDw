@@ -84,6 +84,8 @@ class PlaybackQueueState(
         return copyState(repeatMode = nextMode)
     }
 
+    fun withRepeatMode(mode: RepeatMode): PlaybackQueueState = copyState(repeatMode = mode)
+
     fun next(fromAutoComplete: Boolean = false): PlaybackQueueState {
         if (tracks.isEmpty()) return this
         if (fromAutoComplete && repeatMode == RepeatMode.ONE) return this
@@ -108,6 +110,60 @@ class PlaybackQueueState(
     fun jumpToOrderPosition(targetPos: Int): PlaybackQueueState {
         if (targetPos !in playOrder.indices) return this
         return copyState(orderPosition = targetPos)
+    }
+
+    /**
+     * Inserta una o más pistas inmediatamente después de la pista en reproducción ("Reproducir a continuación").
+     */
+    fun insertPlayNext(newTracks: List<PlayableTrack>): PlaybackQueueState {
+        if (newTracks.isEmpty()) return this
+        if (tracks.isEmpty()) {
+            return fromTracks(
+                tracks = newTracks,
+                startIndex = 0,
+                shuffle = false,
+                repeatMode = repeatMode
+            )
+        }
+        val baseIndex = tracks.size
+        val updatedTracks = tracks + newTracks
+        val addedIndices = List(newTracks.size) { baseIndex + it }
+        val insertAt = (orderPosition + 1).coerceIn(0, playOrder.size)
+        val updatedOrder = playOrder.toMutableList().apply {
+            addAll(insertAt, addedIndices)
+        }
+        return PlaybackQueueState(
+            tracks = updatedTracks,
+            playOrder = updatedOrder,
+            orderPosition = orderPosition,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode
+        )
+    }
+
+    /**
+     * Añade una o más pistas al final de la cola activa ("Añadir a la cola").
+     */
+    fun appendToQueue(newTracks: List<PlayableTrack>): PlaybackQueueState {
+        if (newTracks.isEmpty()) return this
+        if (tracks.isEmpty()) {
+            return fromTracks(
+                tracks = newTracks,
+                startIndex = 0,
+                shuffle = false,
+                repeatMode = repeatMode
+            )
+        }
+        val baseIndex = tracks.size
+        val updatedTracks = tracks + newTracks
+        val addedIndices = List(newTracks.size) { baseIndex + it }
+        return PlaybackQueueState(
+            tracks = updatedTracks,
+            playOrder = playOrder + addedIndices,
+            orderPosition = orderPosition,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode
+        )
     }
 
     /**

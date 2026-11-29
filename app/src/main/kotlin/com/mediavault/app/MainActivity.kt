@@ -288,7 +288,8 @@ private fun YtDwRoot(
                                 onExpand = { viewModel.setPlayerExpanded(true) },
                                 onTogglePlayPause = viewModel::togglePlayPause,
                                 onNext = viewModel::playerNext,
-                                onClose = viewModel::closePlayer
+                                onClose = viewModel::closePlayer,
+                                onPrevious = viewModel::playerPrevious
                             )
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
@@ -360,7 +361,8 @@ private fun YtDwRoot(
                                     onExpand = { viewModel.setPlayerExpanded(true) },
                                     onTogglePlayPause = viewModel::togglePlayPause,
                                     onNext = viewModel::playerNext,
-                                    onClose = viewModel::closePlayer
+                                    onClose = viewModel::closePlayer,
+                                    onPrevious = viewModel::playerPrevious
                                 )
                             }
 
@@ -443,12 +445,17 @@ private fun YtDwRoot(
                                             pinnedFolders = pinnedFolders,
                                             sortOrder = vaultSortOrder,
                                             onPlayItem = viewModel::playVaultItem,
+                                            onPlaySelection = viewModel::playVaultSelection,
+                                            onPlayNextItems = viewModel::playNextVaultItems,
+                                            onEnqueueItems = viewModel::enqueueVaultItems,
                                             onShufflePlay = viewModel::shufflePlayVault,
                                             onTogglePinFolder = viewModel::togglePinnedFolder,
                                             onChangeSortOrder = viewModel::setVaultSortOrder,
                                             onCreateFolder = viewModel::createFolder,
                                             onMoveItem = viewModel::moveItem,
+                                            onMoveItems = viewModel::moveItems,
                                             onDeleteItem = viewModel::deleteItem,
+                                            onDeleteItems = viewModel::deleteItems,
                                             onRebuildPlaylists = viewModel::rebuildPlaylists
                                         )
                                     }
@@ -514,7 +521,15 @@ private fun YtDwRoot(
                 onSelectQuality = viewModel::selectPlayerQuality,
                 onRetryStream = viewModel::retryOnlinePlayer,
                 onPlayRelatedVideo = viewModel::playSearchResult,
-                onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig
+                onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig,
+                onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
+                onExtendSleepTimerMinutes = viewModel::extendSleepTimerMinutes,
+                onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,
+                onCancelSleepTimer = viewModel::cancelSleepTimer,
+                audioSessionId = viewModel.activeAudioSessionId(),
+                onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
+                onSetEqualizerPreset = viewModel::setEqualizerPreset,
+                onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds
             )
 
             // Diálogo de resolución de duplicados estilo Windows (global para Inicio, Buscador y Reproductor)
