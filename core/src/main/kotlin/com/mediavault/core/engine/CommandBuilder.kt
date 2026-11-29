@@ -4,6 +4,7 @@ import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.storage.VaultPathPolicy
+import com.mediavault.core.url.UrlExtractor
 
 data class EnginePaths(
     val ffmpegDir: String? = null,
@@ -18,9 +19,10 @@ object CommandBuilder {
 
     const val PROGRESS_PREFIX = "[MV_PROG]"
     private const val PROGRESS_TEMPLATE =
-        "download:$PROGRESS_PREFIX|%(progress.status)s|%(progress._percent_str)s|" +
-            "%(progress._speed_str)s|%(progress.eta)s|%(info.playlist_index)s|" +
-            "%(info.n_entries)s|%(info.title)s"
+        "download:$PROGRESS_PREFIX|v2|%(progress.status)s|%(progress._percent_str)s|" +
+            "%(progress._speed_str)s|%(progress.eta)s|%(progress.downloaded_bytes)s|" +
+            "%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|" +
+            "%(info.playlist_index)s|%(info.n_entries)s|%(info.title)s"
 
     fun build(
         url: String,
@@ -75,8 +77,7 @@ object CommandBuilder {
         args += listOf(
             "-o", outputTemplate,
             "-P", "temp:${paths.tempDir()}",
-            "--concurrent-fragments", "3",
-            "--sleep-requests", "1",
+            "--concurrent-fragments", "4",
             "--retries", "5",
             "--fragment-retries", "5",
             "--ignore-errors",
@@ -84,6 +85,10 @@ object CommandBuilder {
             "--newline",
             "--progress-template", PROGRESS_TEMPLATE
         )
+        // Solo aplicar pausa entre peticiones HTTP en listas de reproducción para no frenar videos individuales
+        if (UrlExtractor.isPlaylistUrl(url)) {
+            args += listOf("--sleep-requests", "1")
+        }
         if (clip != null) {
             args += listOf("--download-sections", clip.formatDownloadSection())
             if (clip.exactCut) {
@@ -100,7 +105,8 @@ object CommandBuilder {
             args += listOf("--ffmpeg-location", enginePaths.ffmpegDir)
         }
 
-        if (!enginePaths.quickJsBin.isNullOrBlank()) {
+        // QuickJS + EJS remoto solo aplica a desafíos JS de YouTube; omitirlo en Twitch/otras plataformas acelera el inicio
+        if (!enginePaths.quickJsBin.isNullOrBlank() && UrlExtractor.isYouTubeUrl(url)) {
             args += listOf(
                 "--js-runtimes", "quickjs:${enginePaths.quickJsBin}",
                 "--remote-components", "ejs:github"

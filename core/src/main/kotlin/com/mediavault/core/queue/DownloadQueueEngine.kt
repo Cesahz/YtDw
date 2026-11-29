@@ -36,6 +36,10 @@ data class DownloadTask(
     val progressPercent: Float = 0f,
     val speedLabel: String = "",
     val etaSeconds: Long? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long? = null,
+    val isEstimatedTotal: Boolean = false,
+    val hasStartedTransfer: Boolean = false,
     val playlistIndex: Int? = null,
     val playlistTotal: Int? = null,
     val stageLabel: String = "",
@@ -44,7 +48,12 @@ data class DownloadTask(
     val attemptCount: Int = 1,
     val errorHistory: List<String> = emptyList(),
     val bypassArchive: Boolean = false
-)
+) {
+    val isIndeterminateProgress: Boolean
+        get() = status == DownloadStatus.QUEUED ||
+            status == DownloadStatus.POST_PROCESSING ||
+            (status == DownloadStatus.DOWNLOADING && !hasStartedTransfer && progressPercent <= 0f)
+}
 
 /**
  * Contrato de ejecución desacoplado de Android.
@@ -67,7 +76,8 @@ fun interface DownloadExecutor {
 class DownloadQueueEngine(
     private val scope: CoroutineScope,
     private val executor: DownloadExecutor,
-    maxConcurrentDownloads: Int = DownloadConfig.MIN_WORKERS
+    maxConcurrentDownloads: Int = DownloadConfig.MIN_WORKERS,
+    private val onCancelTask: (String) -> Unit = {}
 ) {
     private val networkSemaphore = Semaphore(
         maxConcurrentDownloads.coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
@@ -78,6 +88,7 @@ class DownloadQueueEngine(
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
 
     fun enqueue(
         urls: List<String>,
@@ -124,6 +135,7 @@ class DownloadQueueEngine(
         }
 
         activeJobs.remove(taskId)?.cancel()
+        cancelledTaskIds.remove(taskId)
         var resetTask: DownloadTask? = null
         updateTask(taskId) { current ->
             val updated = current.copy(
@@ -131,6 +143,10 @@ class DownloadQueueEngine(
                 progressPercent = 0f,
                 speedLabel = "",
                 etaSeconds = null,
+                downloadedBytes = 0L,
+                totalBytes = null,
+                isEstimatedTotal = false,
+                hasStartedTransfer = false,
                 stageLabel = "Reintentando...",
                 errorMessage = null,
                 fullErrorLog = null,
@@ -145,17 +161,32 @@ class DownloadQueueEngine(
     }
 
     fun cancel(taskId: String) {
+        cancelledTaskIds.add(taskId)
         activeJobs.remove(taskId)?.cancel()
         updateTask(taskId) { task ->
             if (task.status == DownloadStatus.COMPLETED || task.status == DownloadStatus.FAILED) {
                 task
             } else {
-                task.copy(status = DownloadStatus.CANCELLED, stageLabel = "Cancelado")
+                task.copy(
+                    status = DownloadStatus.CANCELLED,
+                    stageLabel = "Cancelado",
+                    speedLabel = "",
+                    etaSeconds = null
+                )
             }
         }
+        runCatching { onCancelTask(taskId) }
     }
 
     fun clearFinished() {
+        val finishedIds = _tasks.value
+            .filter {
+                it.status == DownloadStatus.COMPLETED ||
+                    it.status == DownloadStatus.FAILED ||
+                    it.status == DownloadStatus.CANCELLED
+            }
+            .map { it.id }
+        cancelledTaskIds.removeAll(finishedIds.toSet())
         _tasks.update { list ->
             list.filterNot {
                 it.status == DownloadStatus.COMPLETED ||
@@ -172,28 +203,45 @@ class DownloadQueueEngine(
     }
 
     private suspend fun runTask(initialTask: DownloadTask) {
+        if (initialTask.id in cancelledTaskIds) return
         try {
             networkSemaphore.withPermit {
-                updateTask(initialTask.id) {
-                    it.copy(status = DownloadStatus.DOWNLOADING, stageLabel = "Iniciando...")
+                if (initialTask.id in cancelledTaskIds) return@withPermit
+                updateTask(initialTask.id) { current ->
+                    if (current.status == DownloadStatus.CANCELLED) current
+                    else current.copy(status = DownloadStatus.DOWNLOADING, stageLabel = "Conectando...")
                 }
 
                 executor.execute(
                     task = initialTask,
                     onProgress = { event -> applyProgress(initialTask.id, event) },
                     withPostProcessSlot = { block ->
-                        updateTask(initialTask.id) {
-                            it.copy(status = DownloadStatus.POST_PROCESSING, stageLabel = "Procesando archivo...")
+                        if (initialTask.id in cancelledTaskIds) {
+                            throw CancellationException("Tarea cancelada")
                         }
-                        ffmpegSemaphore.withPermit { block() }
+                        updateTask(initialTask.id) { current ->
+                            if (current.status == DownloadStatus.CANCELLED) current
+                            else current.copy(status = DownloadStatus.POST_PROCESSING, stageLabel = "Procesando archivo...")
+                        }
+                        ffmpegSemaphore.withPermit {
+                            if (initialTask.id in cancelledTaskIds) {
+                                throw CancellationException("Tarea cancelada")
+                            }
+                            block()
+                        }
                     }
                 )
 
-                updateTask(initialTask.id) {
-                    it.copy(
+                if (initialTask.id in cancelledTaskIds) return@withPermit
+                updateTask(initialTask.id) { current ->
+                    if (current.status == DownloadStatus.CANCELLED) current
+                    else current.copy(
                         status = DownloadStatus.COMPLETED,
                         progressPercent = 100f,
+                        hasStartedTransfer = true,
                         stageLabel = "Completado",
+                        speedLabel = "",
+                        etaSeconds = null,
                         errorMessage = null,
                         fullErrorLog = null
                     )
@@ -201,15 +249,24 @@ class DownloadQueueEngine(
             }
         } catch (_: CancellationException) {
             updateTask(initialTask.id) {
-                it.copy(status = DownloadStatus.CANCELLED, stageLabel = "Cancelado")
+                it.copy(status = DownloadStatus.CANCELLED, stageLabel = "Cancelado", speedLabel = "", etaSeconds = null)
             }
         } catch (t: Throwable) {
+            if (initialTask.id in cancelledTaskIds) {
+                updateTask(initialTask.id) {
+                    it.copy(status = DownloadStatus.CANCELLED, stageLabel = "Cancelado", speedLabel = "", etaSeconds = null)
+                }
+                return
+            }
             val raw = t.message?.takeIf { it.isNotBlank() } ?: t::class.simpleName ?: "Error desconocido"
             val summary = EngineDiagnostics.summarizeError(raw)
             updateTask(initialTask.id) { current ->
-                current.copy(
+                if (current.status == DownloadStatus.CANCELLED) current
+                else current.copy(
                     status = DownloadStatus.FAILED,
                     stageLabel = "Error",
+                    speedLabel = "",
+                    etaSeconds = null,
                     errorMessage = summary,
                     fullErrorLog = raw,
                     errorHistory = (current.errorHistory + "Intento ${current.attemptCount}: $summary").takeLast(5)
@@ -219,25 +276,53 @@ class DownloadQueueEngine(
     }
 
     private fun applyProgress(taskId: String, event: ProgressEvent) {
+        if (taskId in cancelledTaskIds) return
         when (event) {
+            is ProgressEvent.Stage -> updateTask(taskId) { current ->
+                if (current.status == DownloadStatus.CANCELLED || current.hasStartedTransfer) {
+                    current
+                } else {
+                    current.copy(
+                        status = DownloadStatus.DOWNLOADING,
+                        stageLabel = event.stage
+                    )
+                }
+            }
+
             is ProgressEvent.Downloading -> updateTask(taskId) { current ->
-                current.copy(
-                    status = DownloadStatus.DOWNLOADING,
-                    title = event.title.ifBlank { current.title },
-                    progressPercent = event.percent ?: current.progressPercent,
-                    speedLabel = event.speedLabel,
-                    etaSeconds = event.etaSeconds,
-                    playlistIndex = event.playlistIndex ?: current.playlistIndex,
-                    playlistTotal = event.playlistTotal ?: current.playlistTotal,
-                    stageLabel = "Descargando"
-                )
+                if (current.status == DownloadStatus.CANCELLED) {
+                    current
+                } else {
+                    val newPct = event.percent ?: current.progressPercent
+                    val newDownloaded = event.downloadedBytes ?: current.downloadedBytes
+                    val started = current.hasStartedTransfer || newPct > 0f || newDownloaded > 0L
+                    current.copy(
+                        status = DownloadStatus.DOWNLOADING,
+                        title = event.title.ifBlank { current.title },
+                        progressPercent = newPct,
+                        speedLabel = event.speedLabel.takeUnless { it == "--" && current.speedLabel.isNotBlank() && current.speedLabel != "--" }
+                            ?: current.speedLabel.ifBlank { event.speedLabel },
+                        etaSeconds = event.etaSeconds ?: current.etaSeconds,
+                        downloadedBytes = newDownloaded,
+                        totalBytes = event.totalBytes ?: current.totalBytes,
+                        isEstimatedTotal = if (event.totalBytes != null) event.isEstimatedTotal else current.isEstimatedTotal,
+                        hasStartedTransfer = started,
+                        playlistIndex = event.playlistIndex ?: current.playlistIndex,
+                        playlistTotal = event.playlistTotal ?: current.playlistTotal,
+                        stageLabel = if (started) "Descargando" else current.stageLabel.ifBlank { "Iniciando transferencia..." }
+                    )
+                }
             }
 
             is ProgressEvent.PostProcessing -> updateTask(taskId) { current ->
-                current.copy(
-                    status = DownloadStatus.POST_PROCESSING,
-                    stageLabel = event.stage
-                )
+                if (current.status == DownloadStatus.CANCELLED) {
+                    current
+                } else {
+                    current.copy(
+                        status = DownloadStatus.POST_PROCESSING,
+                        stageLabel = event.stage
+                    )
+                }
             }
 
             ProgressEvent.Ignored -> Unit

@@ -656,7 +656,7 @@ class YtDwUiTest {
         }
 
         composeRule.onNodeWithText("Cola de descargas").assertIsDisplayed()
-        composeRule.onNodeWithText("Descargas activas en segundo plano").assertIsDisplayed()
+        composeRule.onNodeWithText("1 activa(s)").assertIsDisplayed()
         composeRule.onNodeWithText("Sesión acústica en vivo").assertIsDisplayed()
         composeRule.onNodeWithText("Descargando").assertIsDisplayed()
     }
@@ -1338,5 +1338,63 @@ class YtDwUiTest {
 
         assertEquals("Momento Epico.mp4", trimmedItemName)
         assertEquals(true, trimmedKeepOriginal)
+    }
+
+    @Test
+    fun queueScreenDisplaysPreparingPhaseMegabytesAndCopyLogButton() {
+        val preparingTask = DownloadTask(
+            id = "prep-1",
+            url = "https://www.twitch.tv/videos/123456",
+            config = DownloadConfig(mode = MediaMode.VIDEO),
+            status = DownloadStatus.DOWNLOADING,
+            title = "Directo Twitch",
+            progressPercent = 0f,
+            hasStartedTransfer = false,
+            stageLabel = "Conectando con el servidor..."
+        )
+        val activeMbTask = DownloadTask(
+            id = "dl-2",
+            url = "https://youtu.be/abc123",
+            config = DownloadConfig(mode = MediaMode.AUDIO),
+            status = DownloadStatus.DOWNLOADING,
+            title = "Sesión Acústica",
+            progressPercent = 36f,
+            speedLabel = "4.2MiB/s",
+            etaSeconds = 8L,
+            downloadedBytes = 18L * 1024L * 1024L,
+            totalBytes = 50L * 1024L * 1024L,
+            hasStartedTransfer = true,
+            stageLabel = "Descargando"
+        )
+        val failedTask = DownloadTask(
+            id = "err-3",
+            url = "https://www.twitch.tv/videos/999",
+            config = DownloadConfig(mode = MediaMode.VIDEO),
+            status = DownloadStatus.FAILED,
+            title = "Stream Caído",
+            errorMessage = "Sin conexión con el servidor",
+            fullErrorLog = "ERROR: Unable to download webpage"
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                QueueScreen(
+                    tasks = listOf(preparingTask, activeMbTask, failedTask),
+                    onCancel = {},
+                    onRetry = {},
+                    onClearFinished = {}
+                )
+            }
+        }
+
+        // Fase inicial animada sin 0% congelado
+        composeRule.onNodeWithText("Conectando con el servidor...").assertIsDisplayed()
+        composeRule.onNodeWithText("Preparando...").assertIsDisplayed()
+        // Tamaño en MB reales durante descarga activa
+        composeRule.onNodeWithText("36% • 18.0 / 50.0 MB • 4.2MiB/s • ETA 00:08").assertIsDisplayed()
+        // Detalle de error con botón Copiar registro
+        composeRule.onNodeWithText("Ver detalles").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Copiar registro").assertIsDisplayed()
     }
 }

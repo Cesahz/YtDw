@@ -10,10 +10,14 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.mediavault.app.MainActivity
 import com.mediavault.app.MediaVaultApp
+import com.mediavault.app.ui.components.formatEta
+import com.mediavault.app.ui.components.formatTransferBytes
 import com.mediavault.core.queue.DownloadStatus
+import com.mediavault.core.queue.DownloadTask
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,16 +27,20 @@ import kotlinx.coroutines.launch
 
 /**
  * Servicio en primer plano para mantener descargas largas y listas de reproducción
- * activas en segundo plano sin interrupciones del sistema.
+ * activas en segundo plano con notificación fluida (MB reales, barra indeterminada
+ * durante preparación/FFmpeg y avisos claros de error o finalización).
  */
 class DownloadForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var collectorJob: kotlinx.coroutines.Job? = null
+    private val trackedSessionIds = LinkedHashSet<String>()
+    private var lastNotifyUptimeMs = 0L
+    private var lastNotifyKey = ""
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
+        createChannels()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -40,8 +48,13 @@ class DownloadForegroundService : Service() {
 
         if (intent?.action == ACTION_CANCEL_ALL) {
             app.queueEngine.tasks.value
-                .filter { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.POST_PROCESSING }
+                .filter {
+                    it.status == DownloadStatus.QUEUED ||
+                        it.status == DownloadStatus.DOWNLOADING ||
+                        it.status == DownloadStatus.POST_PROCESSING
+                }
                 .forEach { app.queueEngine.cancel(it.id) }
+            trackedSessionIds.clear()
             collectorJob?.cancel()
             collectorJob = null
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -53,9 +66,10 @@ class DownloadForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val initialNotif = buildNotification(
+        val initialNotif = buildProgressNotification(
             title = "YtDw",
-            subtitle = "Preparando descargas...",
+            subtitle = "Conectando con el servidor...",
+            subText = null,
             percent = -1
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -65,14 +79,18 @@ class DownloadForegroundService : Service() {
         }
 
         collectorJob = serviceScope.launch {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             app.queueEngine.tasks.collectLatest { tasks ->
                 val active = tasks.filter {
                     it.status == DownloadStatus.QUEUED ||
                         it.status == DownloadStatus.DOWNLOADING ||
                         it.status == DownloadStatus.POST_PROCESSING
                 }
+                active.forEach { trackedSessionIds.add(it.id) }
 
                 if (active.isEmpty()) {
+                    postSessionResultIfNeeded(nm, tasks)
+                    trackedSessionIds.clear()
                     collectorJob = null
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -83,21 +101,123 @@ class DownloadForegroundService : Service() {
                     it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.POST_PROCESSING
                 } ?: active.first()
 
-                val title = current.title.ifBlank { "Descargando (${active.size} pendientes)" }
+                val notifyKey = "${current.id}|${current.status}|${current.stageLabel}|${active.size}"
+                val now = SystemClock.uptimeMillis()
+                val phaseChanged = notifyKey != lastNotifyKey
+                if (!phaseChanged && (now - lastNotifyUptimeMs) < NOTIFY_THROTTLE_MS) {
+                    return@collectLatest
+                }
+                lastNotifyUptimeMs = now
+                lastNotifyKey = notifyKey
+
                 val playlistTag = if (current.playlistIndex != null && current.playlistTotal != null) {
                     "[${current.playlistIndex}/${current.playlistTotal}] "
                 } else {
                     ""
                 }
-                val subtitle = "$playlistTag${current.stageLabel} • ${current.speedLabel}".trim(' ', '•')
-                val pct = current.progressPercent.toInt().coerceIn(0, 100)
+                val title = playlistTag + current.title.ifBlank {
+                    if (active.size > 1) "Descargando (${active.size} pendientes)" else "Preparando descarga..."
+                }
 
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NOTIFICATION_ID, buildNotification(title, subtitle, pct))
+                val indeterminate = current.isIndeterminateProgress
+                val pct = if (indeterminate) -1 else current.progressPercent.toInt().coerceIn(0, 100)
+                val subtitle = buildProgressSubtitle(current, indeterminate)
+                val subText = buildList {
+                    if (!indeterminate) add("$pct%")
+                    if (active.size > 1) add("+${active.size - 1} en cola")
+                }.joinToString(" • ").ifBlank { null }
+
+                nm.notify(
+                    NOTIFICATION_ID,
+                    buildProgressNotification(
+                        title = title,
+                        subtitle = subtitle,
+                        subText = subText,
+                        percent = pct
+                    )
+                )
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    private fun buildProgressSubtitle(task: DownloadTask, indeterminate: Boolean): String {
+        if (indeterminate) {
+            return task.stageLabel.ifBlank {
+                when (task.status) {
+                    DownloadStatus.POST_PROCESSING -> "Procesando archivo..."
+                    DownloadStatus.QUEUED -> "En cola..."
+                    else -> "Conectando con el servidor..."
+                }
+            }
+        }
+        val sizePart = formatTransferBytes(
+            downloadedBytes = task.downloadedBytes,
+            totalBytes = task.totalBytes,
+            isEstimatedTotal = task.isEstimatedTotal
+        )
+        val speedPart = task.speedLabel.takeIf { it.isNotBlank() && it != "--" }
+        val etaPart = task.etaSeconds?.let { formatEta(it) }
+        return listOfNotNull(
+            sizePart.takeIf { it.isNotBlank() },
+            speedPart,
+            etaPart
+        ).joinToString(" • ").ifBlank { "Descargando..." }
+    }
+
+    private fun postSessionResultIfNeeded(nm: NotificationManager, allTasks: List<DownloadTask>) {
+        if (trackedSessionIds.isEmpty()) return
+        val sessionTasks = allTasks.filter { it.id in trackedSessionIds }
+        val failed = sessionTasks.filter { it.status == DownloadStatus.FAILED }
+        val completed = sessionTasks.filter { it.status == DownloadStatus.COMPLETED }
+        if (failed.isEmpty() && completed.isEmpty()) return
+
+        val openIntent = PendingIntent.getActivity(
+            this,
+            2,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+            .setAutoCancel(true)
+            .setContentIntent(openIntent)
+
+        if (failed.isNotEmpty()) {
+            val firstErr = failed.first()
+            val title = if (failed.size == 1) {
+                "Error en la descarga"
+            } else {
+                "${failed.size} descargas con error"
+            }
+            val detail = buildString {
+                if (firstErr.title.isNotBlank()) append("${firstErr.title}: ")
+                append(firstErr.errorMessage ?: "Revisa los detalles en la Cola")
+            }
+            builder
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle(title)
+                .setContentText(detail)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+        } else {
+            val title = if (completed.size == 1) {
+                "Descarga completada"
+            } else {
+                "${completed.size} descargas completadas"
+            }
+            val detail = if (completed.size == 1) {
+                completed.first().title.ifBlank { "Guardado en tu Bóveda" }
+            } else {
+                "Archivos guardados en tu Bóveda"
+            }
+            builder
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(title)
+                .setContentText(detail)
+        }
+
+        nm.notify(RESULT_NOTIFICATION_ID, builder.build())
     }
 
     override fun onDestroy() {
@@ -107,21 +227,34 @@ class DownloadForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun createChannel() {
+    private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val progressChannel = NotificationChannel(
                 CHANNEL_ID,
                 "Descargas activas",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Progreso de descargas de audio y video"
+                description = "Progreso en vivo de descargas de audio y video"
             }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
+            val resultChannel = NotificationChannel(
+                RESULT_CHANNEL_ID,
+                "Avisos de descargas",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Confirmaciones de finalización y alertas de error"
+            }
+            nm.createNotificationChannel(progressChannel)
+            nm.createNotificationChannel(resultChannel)
         }
     }
 
-    private fun buildNotification(title: String, subtitle: String, percent: Int): Notification {
+    private fun buildProgressNotification(
+        title: String,
+        subtitle: String,
+        subText: String?,
+        percent: Int
+    ): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -140,8 +273,10 @@ class DownloadForegroundService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(subtitle)
+            .setSubText(subText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setContentIntent(openIntent)
             .setProgress(100, percent.coerceAtLeast(0), percent < 0)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancelar todo", cancelIntent)
@@ -150,7 +285,10 @@ class DownloadForegroundService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "media_vault_downloads"
+        private const val RESULT_CHANNEL_ID = "media_vault_download_results"
         private const val NOTIFICATION_ID = 4001
+        private const val RESULT_NOTIFICATION_ID = 4002
+        private const val NOTIFY_THROTTLE_MS = 450L
         const val ACTION_CANCEL_ALL = "com.mediavault.app.CANCEL_ALL"
 
         fun start(context: Context) {

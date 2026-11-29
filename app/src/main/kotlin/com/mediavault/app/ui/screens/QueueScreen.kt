@@ -1,5 +1,9 @@
 package com.mediavault.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -49,12 +55,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.formatEta
+import com.mediavault.app.ui.components.formatTransferBytes
 import com.mediavault.app.ui.theme.StatusDownloading
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.app.ui.theme.StatusQueued
@@ -71,10 +80,29 @@ fun QueueScreen(
     onOpenCompletedTask: (DownloadTask) -> Unit = {},
     onClearFinished: () -> Unit
 ) {
+    val activeCount = tasks.count {
+        it.status == DownloadStatus.QUEUED ||
+            it.status == DownloadStatus.DOWNLOADING ||
+            it.status == DownloadStatus.POST_PROCESSING
+    }
+    val completedCount = tasks.count { it.status == DownloadStatus.COMPLETED }
+    val failedCount = tasks.count { it.status == DownloadStatus.FAILED }
     val hasFinished = tasks.any {
         it.status == DownloadStatus.COMPLETED ||
             it.status == DownloadStatus.FAILED ||
             it.status == DownloadStatus.CANCELLED
+    }
+
+    val subtitleText = remember(activeCount, completedCount, failedCount, tasks.size) {
+        if (tasks.isEmpty()) {
+            "Descargas activas en segundo plano"
+        } else {
+            buildList {
+                if (activeCount > 0) add("$activeCount activa(s)")
+                if (completedCount > 0) add("$completedCount lista(s)")
+                if (failedCount > 0) add("$failedCount error(es)")
+            }.joinToString(" • ").ifBlank { "Descargas activas en segundo plano" }
+        }
     }
 
     Column(
@@ -89,12 +117,13 @@ fun QueueScreen(
         ) {
             ScreenTitle(
                 title = "Cola de descargas",
-                subtitle = "Descargas activas en segundo plano",
+                subtitle = subtitleText,
                 modifier = Modifier.weight(1f)
             )
             if (hasFinished) {
                 TextButton(onClick = onClearFinished) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Limpiar")
                 }
             }
@@ -106,7 +135,7 @@ fun QueueScreen(
             EmptyState(
                 icon = Icons.Rounded.HourglassEmpty,
                 title = "Sin descargas en cola",
-                text = "Pega un enlace o playlist desde Inicio, o comparte directo desde YouTube."
+                text = "Pega un enlace o playlist desde Inicio, o comparte directo desde cualquier plataforma compatible."
             )
         } else {
             LazyColumn(
@@ -134,6 +163,7 @@ private fun QueueTaskCard(
     onRetry: () -> Unit,
     onOpenCompleted: () -> Unit
 ) {
+    val context = LocalContext.current
     var showErrorDetails by remember(task.id) { mutableStateOf(false) }
 
     val statusColor = when (task.status) {
@@ -143,10 +173,15 @@ private fun QueueTaskCard(
         DownloadStatus.FAILED, DownloadStatus.CANCELLED -> StatusError
     }
 
+    val isIndeterminate = task.isIndeterminateProgress
     val statusText = when (task.status) {
         DownloadStatus.QUEUED -> if (task.attemptCount > 1) "Reintentando" else "En cola"
-        DownloadStatus.DOWNLOADING -> "Descargando"
-        DownloadStatus.POST_PROCESSING -> task.stageLabel.ifBlank { "Procesando archivo" }
+        DownloadStatus.DOWNLOADING -> if (isIndeterminate) {
+            task.stageLabel.ifBlank { "Conectando..." }
+        } else {
+            "Descargando"
+        }
+        DownloadStatus.POST_PROCESSING -> task.stageLabel.ifBlank { "Procesando archivo..." }
         DownloadStatus.COMPLETED -> "Completado"
         DownloadStatus.FAILED -> "Error"
         DownloadStatus.CANCELLED -> "Cancelado"
@@ -154,9 +189,17 @@ private fun QueueTaskCard(
 
     val animatedProgress by animateFloatAsState(
         targetValue = (task.progressPercent / 100f).coerceIn(0f, 1f),
-        animationSpec = tween(250),
+        animationSpec = tween(220),
         label = "taskProgress"
     )
+
+    val sizeLabel = remember(task.downloadedBytes, task.totalBytes, task.isEstimatedTotal) {
+        formatTransferBytes(
+            downloadedBytes = task.downloadedBytes,
+            totalBytes = task.totalBytes,
+            isEstimatedTotal = task.isEstimatedTotal
+        )
+    }
 
     val displayTitle = remember(task.title, task.playlistIndex, task.playlistTotal) {
         val prefix = if (task.playlistIndex != null && task.playlistTotal != null) {
@@ -176,9 +219,9 @@ private fun QueueTaskCard(
             .then(if (isCompleted) Modifier.clickable(onClick = onOpenCompleted) else Modifier),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
         ),
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.36f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -198,6 +241,7 @@ private fun QueueTaskCard(
                     Text(
                         text = displayTitle,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -211,7 +255,11 @@ private fun QueueTaskCard(
                                 "${task.config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máxima"} MP4"
                             }
                         )
-                        task.config.customFolder?.let { append(" • $it") }
+                        if (task.config.clipRange != null) {
+                            append(" • Clip")
+                        } else {
+                            task.config.customFolder?.let { append(" • $it") }
+                        }
                         if (task.attemptCount > 1) append(" • Intento ${task.attemptCount}")
                     }
                     Text(
@@ -260,24 +308,42 @@ private fun QueueTaskCard(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
                         color = statusColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
 
                 if (task.status == DownloadStatus.COMPLETED) {
                     Text(
-                        text = "Toca para reproducir",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.POST_PROCESSING) {
-                    val eta = task.etaSeconds?.let { " • ETA ${formatEta(it)}" }.orEmpty()
-                    Text(
-                        text = "${task.progressPercent.toInt()}% • ${task.speedLabel.ifBlank { "--" }}$eta",
+                        text = if (sizeLabel.isNotBlank()) "$sizeLabel • Toca para reproducir" else "Toca para reproducir",
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.POST_PROCESSING) {
+                    if (isIndeterminate) {
+                        Text(
+                            text = if (task.status == DownloadStatus.POST_PROCESSING) "FFmpeg activo" else "Preparando...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        val metrics = buildList {
+                            add("${task.progressPercent.toInt()}%")
+                            if (sizeLabel.isNotBlank()) add(sizeLabel)
+                            task.speedLabel.takeIf { it.isNotBlank() && it != "--" }?.let { add(it) }
+                            task.etaSeconds?.let { add("ETA ${formatEta(it)}") }
+                        }.joinToString(" • ")
+                        Text(
+                            text = metrics,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 } else if (!task.fullErrorLog.isNullOrBlank() || task.errorHistory.isNotEmpty()) {
                     TextButton(onClick = { showErrorDetails = !showErrorDetails }) {
                         Text(if (showErrorDetails) "Ocultar detalles" else "Ver detalles")
@@ -290,29 +356,52 @@ private fun QueueTaskCard(
                 }
             }
 
-            if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.POST_PROCESSING) {
+            if (task.status == DownloadStatus.QUEUED ||
+                task.status == DownloadStatus.DOWNLOADING ||
+                task.status == DownloadStatus.POST_PROCESSING
+            ) {
                 Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(CircleShape),
-                    color = statusColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    strokeCap = StrokeCap.Round
-                )
+                if (isIndeterminate) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape),
+                        color = statusColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape),
+                        color = statusColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round
+                    )
+                }
             }
 
             if (!task.errorMessage.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = task.errorMessage!!,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = StatusError,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = StatusError.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.28f))
+                ) {
+                    Text(
+                        text = task.errorMessage!!,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = StatusError,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
 
             AnimatedVisibility(visible = showErrorDetails) {
@@ -339,15 +428,37 @@ private fun QueueTaskCard(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 150.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(12.dp)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = detailBody,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 150.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Text(
+                                    text = detailBody,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Error YtDw", detailBody))
+                                        Toast.makeText(context, "Registro copiado", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Copiar registro")
+                                }
+                            }
                         }
                     }
                 }

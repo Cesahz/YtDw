@@ -1,13 +1,21 @@
 package com.mediavault.core.v030
 
 import com.mediavault.core.engine.CommandBuilder
+import com.mediavault.core.engine.EnginePaths
+import com.mediavault.core.engine.ProgressEvent
+import com.mediavault.core.engine.ProgressParser
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
+import com.mediavault.core.queue.DownloadExecutor
+import com.mediavault.core.queue.DownloadQueueEngine
+import com.mediavault.core.queue.DownloadStatus
 import com.mediavault.core.storage.VaultPathPolicy
 import com.mediavault.core.update.DeltaApkPatcher
 import com.mediavault.core.update.DeltaPatchResult
 import com.mediavault.core.update.GitHubReleaseParser
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 class V030CoreFeaturesTest {
@@ -136,5 +145,110 @@ class V030CoreFeaturesTest {
         assertEquals("YtDw-delta-from-v0.2.3-to-v0.3.0.ydelta", delta!!.fileName)
         assertEquals(4_500_000L, delta.sizeBytes)
         assertNull(release.findDeltaForInstalledVersion("0.2.1"))
+    }
+
+    @Test
+    fun progressParserV2ExtractsBytesAndPreDownloadStages() {
+        val exactLine = "[MV_PROG]|v2|downloading| 35.2%| 4.1MiB/s|12|18454937|52428800|NA|1|3|Directo Twitch | Parte 1"
+        val exact = ProgressParser.parse(exactLine) as ProgressEvent.Downloading
+        assertEquals(35.2f, exact.percent!!, 0.01f)
+        assertEquals("4.1MiB/s", exact.speedLabel)
+        assertEquals(12L, exact.etaSeconds)
+        assertEquals(18_454_937L, exact.downloadedBytes)
+        assertEquals(52_428_800L, exact.totalBytes)
+        assertFalse(exact.isEstimatedTotal)
+        assertEquals("Directo Twitch | Parte 1", exact.title)
+
+        val hlsLine = "[MV_PROG]|v2|downloading| 12.0%| 2.5MiB/s|45|6291456|NA|52428800|NA|NA|VOD Twitch"
+        val hls = ProgressParser.parse(hlsLine) as ProgressEvent.Downloading
+        assertEquals(6_291_456L, hls.downloadedBytes)
+        assertEquals(52_428_800L, hls.totalBytes)
+        assertTrue(hls.isEstimatedTotal)
+
+        val stage = ProgressParser.parse("[twitch:vod] 12345: Downloading m3u8 information") as ProgressEvent.Stage
+        assertEquals("Obteniendo formatos...", stage.stage)
+    }
+
+    @Test
+    fun commandBuilderAvoidsSleepAndEjsOnNonYoutubeSingleVideos() {
+        val policy = VaultPathPolicy("/storage/emulated/0/Download/YtDw")
+        val paths = EnginePaths(ffmpegDir = "/bin", quickJsBin = "/lib/libqjs.so")
+        val twitchArgs = CommandBuilder.build(
+            url = "https://www.twitch.tv/videos/123456789",
+            config = DownloadConfig(mode = MediaMode.VIDEO),
+            paths = policy,
+            enginePaths = paths
+        )
+        assertFalse(twitchArgs.contains("--sleep-requests"))
+        assertFalse(twitchArgs.contains("--remote-components"))
+        assertFalse(twitchArgs.contains("--js-runtimes"))
+
+        val ytPlaylistArgs = CommandBuilder.build(
+            url = "https://www.youtube.com/playlist?list=PL123",
+            config = DownloadConfig(mode = MediaMode.AUDIO),
+            paths = policy,
+            enginePaths = paths
+        )
+        assertTrue(ytPlaylistArgs.contains("--sleep-requests"))
+        assertTrue(ytPlaylistArgs.contains("--remote-components"))
+        assertTrue(ytPlaylistArgs.contains("--js-runtimes"))
+    }
+
+    @Test
+    fun cancelledTaskInvokesImmediateKillAndNeverResurrectsOnLateProgress() = runBlocking {
+        val killedId = AtomicReference<String?>(null)
+        val executor = DownloadExecutor { _, onProgress, _ ->
+            onProgress(
+                ProgressEvent.Downloading(
+                    percent = 10f,
+                    speedLabel = "2MiB/s",
+                    etaSeconds = 30,
+                    playlistIndex = null,
+                    playlistTotal = null,
+                    title = "Twitch VOD",
+                    downloadedBytes = 10_000_000L,
+                    totalBytes = 100_000_000L
+                )
+            )
+            // Simular proceso bloqueante que sigue emitiendo progreso tras cancel()
+            repeat(5) {
+                try {
+                    delay(20)
+                } catch (_: Throwable) {
+                    // Emular callback tardío de proceso nativo antes de morir
+                    onProgress(
+                        ProgressEvent.Downloading(
+                            percent = 15f,
+                            speedLabel = "2MiB/s",
+                            etaSeconds = 25,
+                            playlistIndex = null,
+                            playlistTotal = null,
+                            title = "Twitch VOD"
+                        )
+                    )
+                    throw IllegalStateException("Process destroyed with exit code 137")
+                }
+            }
+        }
+
+        val engine = DownloadQueueEngine(
+            scope = this,
+            executor = executor,
+            maxConcurrentDownloads = 1,
+            onCancelTask = { killedId.set(it) }
+        )
+
+        val task = engine.enqueue(listOf("https://www.twitch.tv/videos/999"), DownloadConfig()).first()
+        repeat(20) {
+            if (engine.tasks.value.first().hasStartedTransfer) return@repeat
+            delay(10)
+        }
+
+        engine.cancel(task.id)
+        delay(60)
+
+        assertEquals(task.id, killedId.get())
+        assertEquals(DownloadStatus.CANCELLED, engine.tasks.value.first().status)
+        assertEquals("Cancelado", engine.tasks.value.first().stageLabel)
     }
 }

@@ -39,6 +39,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 enum class EnginePhase {
     UNINITIALIZED,
@@ -67,8 +68,20 @@ class AndroidEngineBridge(
 
     private val initMutex = Mutex()
     private val updateMutex = Mutex()
+    private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
     private val _state = MutableStateFlow(EngineState())
     val state: StateFlow<EngineState> = _state.asStateFlow()
+
+    /**
+     * Mata de forma inmediata el subproceso nativo yt-dlp/ffmpeg asociado a [taskId].
+     * Necesario porque `YoutubeDL.execute` es bloqueante y `Job.cancel()` por sí solo no interrumpe
+     * la lectura de stdout en descargas HLS largas (ej. Twitch).
+     */
+    fun cancelTaskProcess(taskId: String) {
+        cancelledTaskIds.add(taskId)
+        val destroyed = runCatching { YoutubeDL.getInstance().destroyProcessById(taskId) }.getOrDefault(false)
+        diagnosticLogger?.log("DOWNLOAD", "Cancelación inmediata de tarea $taskId (proceso detenido=$destroyed)")
+    }
 
     suspend fun ensureInitialized(): Boolean = initMutex.withLock {
         if (_state.value.phase == EnginePhase.READY) return true
@@ -192,6 +205,7 @@ class AndroidEngineBridge(
         }
 
         withContext(Dispatchers.IO) {
+            cancelledTaskIds.remove(task.id)
             val startedAt = System.currentTimeMillis()
             val qjsBin = findQuickJsBinary()?.absolutePath
             val fullArgs = CommandBuilder.build(
@@ -221,11 +235,12 @@ class AndroidEngineBridge(
 
             try {
                 YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
+                    if (task.id in cancelledTaskIds) return@execute
                     extractOutputPath(line)?.let { capturedOutputPath = it }
                     val parsed = ProgressParser.parse(line)
                     if (parsed != ProgressEvent.Ignored) {
                         onProgress(parsed)
-                    } else if (progress >= 0f) {
+                    } else if (progress > 0f) {
                         onProgress(
                             ProgressEvent.Downloading(
                                 percent = progress.coerceIn(0f, 100f),
@@ -237,6 +252,9 @@ class AndroidEngineBridge(
                             )
                         )
                     }
+                }
+                if (task.id in cancelledTaskIds) {
+                    throw CancellationException("Cancelado por el usuario")
                 }
 
                 // Post-paso liviano: refrescar .m3u8, MediaStore e índice de duplicados
@@ -292,11 +310,17 @@ class AndroidEngineBridge(
                     }
                 }
             } catch (cancel: CancellationException) {
+                cancelledTaskIds.add(task.id)
                 runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) }
                 throw cancel
             } catch (err: Throwable) {
+                if (task.id in cancelledTaskIds) {
+                    throw CancellationException("Cancelado por el usuario")
+                }
                 diagnosticLogger?.log("DOWNLOAD", "Fallo descarga (${task.config.mode}): ${err.message}", err)
                 throw err
+            } finally {
+                cancelledTaskIds.remove(task.id)
             }
         }
     }

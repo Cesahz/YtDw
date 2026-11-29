@@ -619,8 +619,19 @@ fun ActiveTransferBar(
             val playlistPrefix = if (activeTask.playlistIndex != null && activeTask.playlistTotal != null) {
                 "[${activeTask.playlistIndex}/${activeTask.playlistTotal}] "
             } else ""
+            val isIndeterminate = activeTask.isIndeterminateProgress
+            val sizeLabel = formatTransferBytes(
+                downloadedBytes = activeTask.downloadedBytes,
+                totalBytes = activeTask.totalBytes,
+                isEstimatedTotal = activeTask.isEstimatedTotal
+            )
             val etaLabel = activeTask.etaSeconds?.let { " • ETA ${formatEta(it)}" }.orEmpty()
             val countLabel = if (activeCount > 1) "Descargando ($activeCount)" else "Descargando"
+            val compactBadge = if (isIndeterminate) {
+                activeTask.stageLabel.ifBlank { "Preparando..." }
+            } else {
+                "${activeTask.progressPercent.toInt()}%"
+            }
 
             Surface(
                 modifier = Modifier
@@ -656,21 +667,33 @@ fun ActiveTransferBar(
                             maxLines = 1
                         )
                         Text(
-                            text = "${activeTask.progressPercent.toInt()}%",
+                            text = compactBadge,
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1
                         )
-                        LinearProgressIndicator(
-                            progress = { animatedProgress },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            strokeCap = StrokeCap.Round
-                        )
+                        if (isIndeterminate) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                strokeCap = StrokeCap.Round
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                strokeCap = StrokeCap.Round
+                            )
+                        }
                         IconButton(
                             onClick = { expanded = true },
                             modifier = Modifier.size(28.dp)
@@ -710,11 +733,21 @@ fun ActiveTransferBar(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val detailLine = if (isIndeterminate) {
+                                    activeTask.stageLabel.ifBlank { "Preparando descarga..." }
+                                } else {
+                                    buildList {
+                                        add("${activeTask.progressPercent.toInt()}%")
+                                        if (sizeLabel.isNotBlank()) add(sizeLabel)
+                                        activeTask.speedLabel.takeIf { it.isNotBlank() && it != "--" }?.let { add(it) }
+                                    }.joinToString(" • ") + etaLabel
+                                }
                                 Text(
-                                    text = "${activeTask.progressPercent.toInt()}% • ${activeTask.speedLabel.ifBlank { "--" }}$etaLabel",
+                                    text = detailLine,
                                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             IconButton(
@@ -730,16 +763,28 @@ fun ActiveTransferBar(
                             }
                         }
                         Spacer(Modifier.height(7.dp))
-                        LinearProgressIndicator(
-                            progress = { animatedProgress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            strokeCap = StrokeCap.Round
-                        )
+                        if (isIndeterminate) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                strokeCap = StrokeCap.Round
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { animatedProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                strokeCap = StrokeCap.Round
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -769,6 +814,35 @@ fun ActiveTransferBar(
                 }
             }
         }
+    }
+}
+
+/**
+ * Formatea el progreso de bytes de descarga en MB/GB limpios (ej. `18.4 / 52.1 MB` o `~18.4 / 52.1 MB`).
+ */
+fun formatTransferBytes(
+    downloadedBytes: Long,
+    totalBytes: Long?,
+    isEstimatedTotal: Boolean = false
+): String {
+    if (downloadedBytes <= 0L && (totalBytes == null || totalBytes <= 0L)) return ""
+    val prefix = if (isEstimatedTotal) "~" else ""
+    val useGb = (totalBytes ?: downloadedBytes) >= 1024L * 1024L * 1024L
+    if (useGb) {
+        val gb = 1024.0 * 1024.0 * 1024.0
+        val dl = "%.2f".format(downloadedBytes / gb)
+        return if (totalBytes != null && totalBytes > 0L) {
+            "$prefix$dl / ${"%.2f".format(totalBytes / gb)} GB"
+        } else {
+            "$dl GB"
+        }
+    }
+    val mb = 1024.0 * 1024.0
+    val dl = "%.1f".format(downloadedBytes / mb)
+    return if (totalBytes != null && totalBytes > 0L) {
+        "$prefix$dl / ${"%.1f".format(totalBytes / mb)} MB"
+    } else {
+        "$dl MB"
     }
 }
 

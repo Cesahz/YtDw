@@ -56,6 +56,16 @@ object UrlExtractor {
         return "https://i.ytimg.com/vi/$id/hqdefault.jpg"
     }
 
+    fun isYouTubeUrl(url: String): Boolean {
+        return try {
+            val uri = URI(url.trim())
+            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+            host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun isPlaylistUrl(url: String): Boolean {
         return try {
             val uri = URI(url.trim())

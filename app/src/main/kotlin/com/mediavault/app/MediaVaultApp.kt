@@ -110,7 +110,12 @@ class MediaVaultApp : Application() {
         queueEngine = DownloadQueueEngine(
             scope = appScope,
             executor = engineBridge,
-            maxConcurrentDownloads = DownloadConfig.MAX_WORKERS
+            maxConcurrentDownloads = DownloadConfig.MAX_WORKERS,
+            onCancelTask = { taskId ->
+                appScope.launch(Dispatchers.IO) {
+                    engineBridge.cancelTaskProcess(taskId)
+                }
+            }
         )
         appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME, diagnosticLogger)
 

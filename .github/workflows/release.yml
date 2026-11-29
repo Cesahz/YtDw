@@ -79,7 +79,14 @@ jobs:
           APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           GITHUB_REPO: ${{ github.repository }}
         run: |
-          gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
+          for attempt in 1 2 3; do
+            gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon && break
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle attempt $attempt failed; retrying in 15s..."
+            sleep 15
+          done
 
       - name: Prepare release artifacts, delta patch and automated notes
         id: notes
