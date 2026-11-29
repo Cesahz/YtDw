@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 204
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.3-rc.2"
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.3"
 
         val defaultGithubRepo = System.getenv("GITHUB_REPO")?.takeIf { it.isNotBlank() } ?: "Cesahz/YtDw"
         buildConfigField("String", "GITHUB_REPO", "\"$defaultGithubRepo\"")
