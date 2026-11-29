@@ -1139,7 +1139,8 @@ private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
         sample *= 2
     }
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+    return LocalCoverArtStore.trimBlackLetterboxBars(decoded)
 }
 
 private fun extractLocalMediaAndroidBitmap(filePath: String, mode: MediaMode): Bitmap? {

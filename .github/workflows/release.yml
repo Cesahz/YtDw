@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -92,9 +94,20 @@ jobs:
           if [ -f "$NOTES_SRC" ]; then
             # Omitir la primera linea de titulo (# YtDw vX.Y.Z) para no duplicarlo en GitHub Releases
             awk 'NR==1 && /^# / { next } { print }' "$NOTES_SRC" | sed '/./,$!d' > release-assets/RELEASE_NOTES.md
-            echo "has_custom_notes=true" >> "$GITHUB_OUTPUT"
           else
-            echo "has_custom_notes=false" >> "$GITHUB_OUTPUT"
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+            {
+              echo "Versión preliminar publicada automáticamente para validación antes de su promoción a canal estable."
+              echo ""
+              echo "### Cambios incluidos"
+              echo ""
+              if [ -n "$PREV_TAG" ]; then
+                git log "${PREV_TAG}..${TAG}" --pretty=format:"- %s" --no-merges
+              else
+                git log -n 10 --pretty=format:"- %s" --no-merges
+              fi
+              echo ""
+            } > release-assets/RELEASE_NOTES.md
           fi
           ls -lh release-assets
 
@@ -105,8 +118,8 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: YtDw ${{ steps.meta.outputs.tag }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          body_path: ${{ steps.notes.outputs.has_custom_notes == 'true' && 'release-assets/RELEASE_NOTES.md' || '' }}
-          generate_release_notes: ${{ steps.notes.outputs.has_custom_notes != 'true' }}
+          body_path: release-assets/RELEASE_NOTES.md
+          generate_release_notes: false
           files: |
             release-assets/*.apk
             release-assets/SHA256SUMS.txt

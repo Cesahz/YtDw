@@ -58,6 +58,12 @@ private fun buildStardustParticles(): List<StardustParticle> = List(30) { idx ->
         1 -> 0.80f // Plano medio
         else -> 1.20f // Primer plano luminoso
     }
+    // Velocidades enteras exactas (1, 2, 3) para garantizar bucle infinito 100% continuo sin salto
+    val riseTier = when (idx % 3) {
+        0 -> 1f
+        1 -> 2f
+        else -> 3f
+    }
     StardustParticle(
         xSeed = golden,
         ySeed = ((idx * 0.371f + 0.13f) % 1f),
@@ -67,7 +73,7 @@ private fun buildStardustParticles(): List<StardustParticle> = List(30) { idx ->
             else -> 5.4f + (idx % 3) * 1.6f
         },
         depth = depthTier,
-        riseSpeed = 0.55f + depthTier * 0.65f,
+        riseSpeed = riseTier,
         swayPhase = idx * 0.91f,
         baseAlpha = when (idx % 3) {
             0 -> 0.24f
@@ -171,7 +177,7 @@ fun ReactiveOledBackground(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 9_500, easing = LinearEasing),
+                animation = tween(durationMillis = 16_000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "waveClock"
@@ -180,7 +186,7 @@ fun ReactiveOledBackground(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16_000, easing = LinearEasing),
+                animation = tween(durationMillis = 28_000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "riseClock"
@@ -189,7 +195,7 @@ fun ReactiveOledBackground(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4_200, easing = LinearEasing),
+                animation = tween(durationMillis = 4_800, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "shimmerClock"
@@ -217,10 +223,10 @@ fun ReactiveOledBackground(
             val energyBoost = 1f + 0.32f * activityIntensity * (0.5f + 0.5f * breath)
             val parallaxX = tabParallax * (w * 0.12f)
 
-            // 1. Auras OLED carmesí de profundidad (esquina superior derecha + contra-aura inferior izquierda)
+            // 1. Auras OLED de profundidad (armónicos enteros para continuidad matemática sin salto)
             val aura1Center = Offset(
                 x = w * (0.86f + 0.08f * cos(waveClock)) - parallaxX * 0.7f,
-                y = h * (0.10f + 0.06f * sin(waveClock * 1.1f))
+                y = h * (0.10f + 0.06f * sin(waveClock))
             )
             val aura1Radius = w * (0.95f + 0.08f * breath)
             drawCircle(
@@ -238,8 +244,8 @@ fun ReactiveOledBackground(
             )
 
             val aura2Center = Offset(
-                x = w * (0.12f + 0.09f * sin(waveClock * 0.8f)) + parallaxX * 0.55f,
-                y = h * (0.84f + 0.06f * cos(waveClock * 0.9f))
+                x = w * (0.12f + 0.09f * sin(waveClock + 1.1f)) + parallaxX * 0.55f,
+                y = h * (0.84f + 0.06f * cos(waveClock + 0.7f))
             )
             val aura2Radius = w * 0.82f
             drawCircle(
@@ -283,8 +289,8 @@ fun ReactiveOledBackground(
 
                 val ampA = h * (0.065f + 0.025f * activityIntensity)
                 val shiftA = sin(waveClock) * ampA
-                val shiftB = cos(waveClock * 1.15f + 1.2f) * ampA * 1.15f
-                val shiftC = sin(waveClock * 0.85f + 2.6f) * ampA * 0.9f
+                val shiftB = cos(waveClock * 2f + 1.2f) * ampA * 0.85f
+                val shiftC = sin(waveClock + 2.4f) * ampA * 0.95f
 
                 // Banda ancha suave (velo de seda carmesí)
                 ribbonPathA.reset()
@@ -328,10 +334,10 @@ fun ReactiveOledBackground(
                     style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
                 )
 
-                // 3. Campo continuo de 30 partículas luminosas ascendiendo en diagonal (3 planos)
+                // 3. Campo continuo de 30 partículas luminosas ascendiendo sin salto de ciclo (velocidades enteras)
                 for (p in particles) {
-                    val progressY = (p.ySeed - riseClock * p.riseSpeed + 2f) % 1f
-                    val progressX = (p.xSeed + riseClock * p.riseSpeed * 0.28f) % 1f
+                    val progressY = (p.ySeed - riseClock * p.riseSpeed + 4f) % 1f
+                    val progressX = p.xSeed
 
                     // Fade orgánico al entrar abajo y salir arriba
                     val edgeFade = when {
@@ -340,8 +346,8 @@ fun ReactiveOledBackground(
                         else -> 1f
                     }.coerceIn(0f, 1f)
 
-                    val swayPx = sin(waveClock + p.swayPhase) * (w * 0.028f) * p.depth
-                    val px = (w * progressX) - (parallaxX * p.depth) + swayPx
+                    val swayPx = sin(waveClock + p.swayPhase) * (w * 0.042f) * p.depth
+                    val px = ((w * progressX) - (parallaxX * p.depth) + swayPx + w * 2f) % w
                     val py = h * progressY
 
                     val twinkle = 0.62f + 0.38f * sin(shimmerClock + p.swayPhase)

@@ -28,7 +28,7 @@ enum class AppUpdatePhase {
 
 data class AppUpdateState(
     val phase: AppUpdatePhase = AppUpdatePhase.IDLE,
-    val currentVersion: String = "0.2.3-rc.1",
+    val currentVersion: String = "0.2.3-rc.2",
     val repoSlug: String = "",
     val release: AppReleaseInfo? = null,
     val downloadProgress: Float = 0f,
@@ -239,30 +239,84 @@ class AppUpdateManager(
         return com.mediavault.core.storage.TempStorageCleaner.calculateSizeBytes(updatesDir)
     }
 
+    private val prefs by lazy {
+        context.getSharedPreferences("ytdw_update_cache", Context.MODE_PRIVATE)
+    }
+
     private fun fetchRelease(repoSlug: String, includePrereleases: Boolean): AppReleaseInfo? {
+        val apiResult = runCatching { fetchFromGitHubApiWithEtag(repoSlug, includePrereleases) }
+        val apiRelease = apiResult.getOrNull()
+        if (apiRelease != null) return apiRelease
+
+        // Si api.github.com devolvió HTTP 403/429 (límite 60/h por IP) o error temporal, usar feed Atom público
+        val atomRelease = runCatching { fetchFromAtomFeed(repoSlug, includePrereleases) }.getOrNull()
+        if (atomRelease != null) return atomRelease
+
+        // Si ambos fallaron, propagar la causa original si existió
+        apiResult.exceptionOrNull()?.let { throw it }
+        return null
+    }
+
+    private fun fetchFromGitHubApiWithEtag(repoSlug: String, includePrereleases: Boolean): AppReleaseInfo? {
         if (!includePrereleases) {
-            val latestConn = openGitHubConnection(
-                "https://api.github.com/repos/$repoSlug/releases/latest",
-                acceptJson = true
+            val latestBody = fetchApiJsonWithEtag(
+                url = "https://api.github.com/repos/$repoSlug/releases/latest",
+                cacheKey = "latest_$repoSlug"
             )
-            if (latestConn.responseCode == HttpURLConnection.HTTP_OK) {
-                val body = latestConn.inputStream.bufferedReader().use { it.readText() }
-                val parsed = GitHubReleaseParser.parseSingleRelease(body)
+            if (latestBody != null) {
+                val parsed = GitHubReleaseParser.parseSingleRelease(latestBody)
                 if (parsed != null) return parsed
             }
         }
 
-        val listConn = openGitHubConnection(
-            "https://api.github.com/repos/$repoSlug/releases?per_page=10",
-            acceptJson = true
-        )
-        if (listConn.responseCode == HttpURLConnection.HTTP_NOT_FOUND) return null
-        if (listConn.responseCode != HttpURLConnection.HTTP_OK) {
-            throw IllegalStateException("HTTP ${listConn.responseCode}")
-        }
-        val body = listConn.inputStream.bufferedReader().use { it.readText() }
-        return GitHubReleaseParser.parseReleaseList(body, includePrereleases)
+        val listBody = fetchApiJsonWithEtag(
+            url = "https://api.github.com/repos/$repoSlug/releases?per_page=10",
+            cacheKey = "list_$repoSlug"
+        ) ?: return null
+        return GitHubReleaseParser.parseReleaseList(listBody, includePrereleases)
     }
+
+    private fun fetchApiJsonWithEtag(url: String, cacheKey: String): String? {
+        val cachedEtag = prefs.getString("etag_$cacheKey", null)
+        val cachedBody = prefs.getString("body_$cacheKey", null)
+        val conn = openGitHubConnection(url, acceptJson = true).apply {
+            if (!cachedEtag.isNullOrBlank() && !cachedBody.isNullOrBlank()) {
+                setRequestProperty("If-None-Match", cachedEtag)
+            }
+        }
+        return when (conn.responseCode) {
+            HttpURLConnection.HTTP_NOT_MODIFIED -> cachedBody
+            HttpURLConnection.HTTP_OK -> {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val newEtag = conn.getHeaderField("ETag")
+                if (!newEtag.isNullOrBlank()) {
+                    prefs.edit()
+                        .putString("etag_$cacheKey", newEtag)
+                        .putString("body_$cacheKey", body)
+                        .apply()
+                }
+                body
+            }
+            HttpURLConnection.HTTP_NOT_FOUND -> null
+            else -> throw IllegalStateException("HTTP ${conn.responseCode}")
+        }
+    }
+
+    private fun fetchFromAtomFeed(repoSlug: String, includePrereleases: Boolean): AppReleaseInfo? {
+        val conn = openGitHubConnection("https://github.com/$repoSlug/releases.atom", acceptJson = false)
+        if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+        val xml = conn.inputStream.bufferedReader().use { it.readText() }
+        val parsed = GitHubReleaseParser.parseAtomFeed(xml, repoSlug, includePrereleases) ?: return null
+        val apkSize = probeContentLength(parsed.apkDownloadUrl)
+        return parsed.copy(apkSizeBytes = apkSize)
+    }
+
+    private fun probeContentLength(url: String): Long = runCatching {
+        val conn = openGitHubConnection(url, acceptJson = false).apply {
+            requestMethod = "HEAD"
+        }
+        if (conn.responseCode in 200..399) conn.contentLengthLong.coerceAtLeast(0L) else 0L
+    }.getOrDefault(0L)
 
     private fun downloadText(url: String): String? = runCatching {
         val conn = openGitHubConnection(url, acceptJson = false)

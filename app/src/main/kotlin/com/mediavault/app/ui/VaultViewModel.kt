@@ -923,15 +923,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val indexed = runCatching { app.database.downloadedMediaDao().getAll() }.getOrDefault(emptyList())
         val completed = runCatching { app.database.downloadRecordDao().getCompletedOnce() }.getOrDefault(emptyList())
 
-        val vidByPath = HashMap<String, String>(indexed.size)
+        val recByPath = HashMap<String, com.mediavault.app.data.DownloadedMediaEntity>(indexed.size)
         val vidByNormTitle = HashMap<String, String>(indexed.size + completed.size)
         for (rec in indexed) {
             if (rec.videoId.isBlank()) continue
-            vidByPath[rec.filePath] = rec.videoId
+            recByPath[rec.filePath] = rec
             val normTitle = normalizeMediaLookupKey(rec.title)
             if (normTitle.length >= 4) vidByNormTitle.putIfAbsent(normTitle, rec.videoId)
-            val fileBase = normalizeMediaLookupKey(File(rec.filePath).nameWithoutExtension)
-            if (fileBase.length >= 4) vidByNormTitle.putIfAbsent(fileBase, rec.videoId)
+            val fileBase = File(rec.filePath).nameWithoutExtension
+            if (titlesAreCompatible(rec.title, fileBase)) {
+                val normBase = normalizeMediaLookupKey(fileBase)
+                if (normBase.length >= 4) vidByNormTitle.putIfAbsent(normBase, rec.videoId)
+            }
         }
         for (rec in completed) {
             val vid = UrlExtractor.extractYouTubeVideoId(rec.url) ?: continue
@@ -942,8 +945,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val missingIdsToFetch = mutableListOf<String>()
         val enriched = rawItems.map { item ->
             val baseName = item.name.substringBeforeLast('.').ifBlank { item.name }
+            val byPathRec = recByPath[item.path]
+            val verifiedByPathVid = byPathRec
+                ?.takeIf { titlesAreCompatible(it.title, baseName) }
+                ?.videoId
             val resolvedVid = item.videoId
-                ?: vidByPath[item.path]
+                ?: verifiedByPathVid
                 ?: vidByNormTitle[normalizeMediaLookupKey(baseName)]
             val coverFile = app.coverArtStore.existingCoverFile(resolvedVid)
             if (resolvedVid != null && coverFile == null && requestedCoverBackfills.add(resolvedVid)) {
@@ -973,6 +980,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun normalizeMediaLookupKey(raw: String): String =
         raw.lowercase().replace(Regex("[^a-z0-9]"), "")
+
+    /**
+     * Evita asociar una portada errónea si dos descargas paralelas previas cruzaron un `filePath` en Room.
+     */
+    private fun titlesAreCompatible(indexedTitle: String, fileBaseName: String): Boolean {
+        val t1 = indexedTitle.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.toSet()
+        val t2 = fileBaseName.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.toSet()
+        if (t1.isEmpty() || t2.isEmpty()) return true
+        return t1.intersect(t2).isNotEmpty()
+    }
 
     fun createFolder(mode: MediaMode, name: String) {
         viewModelScope.launch(Dispatchers.IO) {

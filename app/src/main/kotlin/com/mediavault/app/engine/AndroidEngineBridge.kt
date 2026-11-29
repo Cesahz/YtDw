@@ -253,7 +253,12 @@ class AndroidEngineBridge(
                         val outputFile = capturedOutputPath
                             ?.let { File(it) }
                             ?.takeIf { it.isFile }
-                            ?: libraryRepo.findMostRecentFile(task.config.mode, task.config.customFolder, startedAt)
+                            ?: libraryRepo.findMostRecentFile(
+                                mode = task.config.mode,
+                                folderName = task.config.customFolder,
+                                sinceMillis = startedAt,
+                                expectedTitle = task.title
+                            )
                         if (outputFile != null) {
                             downloadedMediaDao.upsert(
                                 DownloadedMediaEntity(
@@ -317,6 +322,19 @@ class AndroidEngineBridge(
         val extractIdx = line.indexOf("[ExtractAudio] Destination: ")
         if (extractIdx >= 0) {
             return line.substring(extractIdx + "[ExtractAudio] Destination: ".length).trim().takeIf { it.isNotEmpty() }
+        }
+        val fixupIdx = line.indexOf("[FixupM4a] Correcting container of \"")
+        if (fixupIdx >= 0) {
+            val start = fixupIdx + "[FixupM4a] Correcting container of \"".length
+            val end = line.lastIndexOf('"')
+            if (end > start) return line.substring(start, end)
+        }
+        val alreadyIdx = line.indexOf("[download] ")
+        val alreadySuffix = " has already been downloaded"
+        if (alreadyIdx >= 0 && line.endsWith(alreadySuffix)) {
+            val start = alreadyIdx + "[download] ".length
+            val end = line.length - alreadySuffix.length
+            if (end > start) return line.substring(start, end).trim().takeIf { it.isNotEmpty() }
         }
         val dlIdx = line.indexOf("[download] Destination: ")
         if (dlIdx >= 0) {

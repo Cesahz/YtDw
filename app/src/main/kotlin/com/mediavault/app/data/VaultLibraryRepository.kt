@@ -203,7 +203,12 @@ class VaultLibraryRepository(
         return null
     }
 
-    fun findMostRecentFile(mode: MediaMode, folderName: String?, sinceMillis: Long): File? {
+    fun findMostRecentFile(
+        mode: MediaMode,
+        folderName: String?,
+        sinceMillis: Long,
+        expectedTitle: String? = null
+    ): File? {
         val root = File(policy.mediaRoot(mode))
         if (!root.isDirectory) return null
         val threshold = sinceMillis - 5_000L
@@ -213,11 +218,36 @@ class VaultLibraryRepository(
         } else {
             root.listFiles()?.filter { it.isDirectory }.orEmpty()
         }
-        return dirsToCheck
+        val candidates = dirsToCheck
             .asSequence()
             .flatMap { it.listFiles().orEmpty().asSequence() }
             .filter { it.isFile && isMediaFile(it, mode) && it.lastModified() >= threshold }
-            .maxByOrNull { it.lastModified() }
+            .toList()
+        if (candidates.isEmpty()) return null
+
+        val expectedTokens = expectedTitle
+            ?.lowercase()
+            ?.split(Regex("[^a-z0-9]+"))
+            ?.filter { it.length >= 3 }
+            ?.toSet()
+            .orEmpty()
+
+        if (expectedTokens.isNotEmpty()) {
+            val bestMatched = candidates
+                .map { file ->
+                    val nameTokens = file.nameWithoutExtension
+                        .lowercase()
+                        .split(Regex("[^a-z0-9]+"))
+                        .filter { it.length >= 3 }
+                        .toSet()
+                    val overlap = expectedTokens.intersect(nameTokens).size
+                    file to overlap
+                }
+                .filter { it.second > 0 }
+                .maxWithOrNull(compareBy<Pair<File, Int>> { it.second }.thenBy { it.first.lastModified() })
+            if (bestMatched != null) return bestMatched.first
+        }
+        return candidates.maxByOrNull { it.lastModified() }
     }
 
     fun deleteItem(item: VaultMediaItem): Boolean {

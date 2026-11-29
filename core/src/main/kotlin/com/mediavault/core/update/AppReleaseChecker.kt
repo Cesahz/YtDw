@@ -109,6 +109,65 @@ object GitHubReleaseParser {
         return candidates.maxByOrNull { it.version }
     }
 
+    /**
+     * Parser de respaldo para `https://github.com/<owner>/<repo>/releases.atom` (sin límite de API 60/h).
+     * Permite detectar actualizaciones y construir los enlaces directos del APK firmado cuando
+     * `api.github.com` devuelve HTTP 403 / 429.
+     */
+    fun parseAtomFeed(
+        xml: String,
+        repoSlug: String,
+        includePrereleases: Boolean
+    ): AppReleaseInfo? {
+        val cleanSlug = repoSlug.trim()
+        if (!isValidRepoSlug(cleanSlug)) return null
+        val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
+        val tagRegex = Regex("""/releases/tag/([^"<\s]+)""")
+        val titleRegex = Regex("""<title[^>]*>([\s\S]*?)</title>""")
+        val contentRegex = Regex("""<content[^>]*>([\s\S]*?)</content>""")
+
+        val candidates = entryRegex.findAll(xml).mapNotNull { match ->
+            val entry = match.groupValues[1]
+            val tag = tagRegex.find(entry)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@mapNotNull null
+            val version = SemanticVersion.parse(tag) ?: return@mapNotNull null
+            val isPre = version.preRelease != null
+            if (!includePrereleases && isPre) return@mapNotNull null
+
+            val rawTitle = titleRegex.find(entry)?.groupValues?.get(1)?.trim().orEmpty()
+            val title = decodeXmlEntities(rawTitle).ifBlank { "YtDw $tag" }
+            val rawContent = contentRegex.find(entry)?.groupValues?.get(1)?.trim().orEmpty()
+            val cleanNotes = decodeXmlEntities(rawContent)
+                .replace(Regex("""<[^>]+>"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .take(400)
+
+            val apkName = "YtDw-$tag-arm64-v8a.apk"
+            AppReleaseInfo(
+                tagName = tag,
+                version = version,
+                title = title,
+                releaseNotes = cleanNotes,
+                apkDownloadUrl = "https://github.com/$cleanSlug/releases/download/$tag/$apkName",
+                apkFileName = apkName,
+                apkSizeBytes = 0L,
+                checksumsUrl = "https://github.com/$cleanSlug/releases/download/$tag/SHA256SUMS.txt",
+                htmlUrl = "https://github.com/$cleanSlug/releases/tag/$tag",
+                isPrerelease = isPre
+            )
+        }.toList()
+
+        return candidates.maxByOrNull { it.version }
+    }
+
+    private fun decodeXmlEntities(raw: String): String = raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+
     private fun mapToRelease(obj: Map<*, *>): AppReleaseInfo? {
         val tag = (obj["tag_name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val version = SemanticVersion.parse(tag) ?: return null

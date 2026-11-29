@@ -129,8 +129,10 @@ class PlaybackService : MediaSessionService() {
                     .add(CMD_TOGGLE_SHUFFLE)
                     .add(CMD_CYCLE_REPEAT)
                     .build()
+                val q = controller.uiState.value.queueState
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
+                    .setMediaButtonPreferences(buildMediaButtons(q.shuffleEnabled, q.repeatMode))
                     .build()
             }
 
@@ -204,12 +206,15 @@ class PlaybackService : MediaSessionService() {
         shuffleEnabled: Boolean,
         repeatMode: RepeatMode
     ): List<CommandButton> {
+        // SLOT_OVERFLOW expone las acciones personalizadas en los dos espacios exteriores
+        // de la tarjeta multimedia de Android 13-16 junto a Anterior / Pausa / Siguiente.
         val shuffleButton = CommandButton.Builder(
             if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
         )
             .setDisplayName(if (shuffleEnabled) "Aleatorio activado" else "Activar aleatorio")
             .setSessionCommand(CMD_TOGGLE_SHUFFLE)
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .setEnabled(true)
             .build()
 
         val (repeatIcon, repeatLabel) = when (repeatMode) {
@@ -220,7 +225,8 @@ class PlaybackService : MediaSessionService() {
         val repeatButton = CommandButton.Builder(repeatIcon)
             .setDisplayName(repeatLabel)
             .setSessionCommand(CMD_CYCLE_REPEAT)
-            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .setEnabled(true)
             .build()
 
         return listOf(shuffleButton, repeatButton)

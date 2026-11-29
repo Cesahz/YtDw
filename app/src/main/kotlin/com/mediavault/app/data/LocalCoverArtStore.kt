@@ -41,9 +41,10 @@ class LocalCoverArtStore(private val context: Context) {
             existingCoverFile(videoId)?.let { return@withContext it }
 
             val candidates = buildList {
+                add("https://i.ytimg.com/vi/$videoId/maxresdefault.jpg")
+                add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
                 preferredUrl?.trim()?.takeIf { it.startsWith("http") }?.let { add(it) }
                 add("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
-                add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
             }.distinct()
 
             for (url in candidates) {
@@ -127,6 +128,45 @@ class LocalCoverArtStore(private val context: Context) {
         raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
 
     companion object {
+        /**
+         * Recorta las franjas negras horizontales (letterbox 4:3 de `hqdefault.jpg`) para que todas
+         * las portadas llenen las tarjetas cuadradas de borde a borde sin bandas negras.
+         */
+        fun trimBlackLetterboxBars(bitmap: Bitmap): Bitmap {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w < 64 || h < 64) return bitmap
+            val maxScan = (h * 0.22f).toInt().coerceAtLeast(1)
+
+            fun isRowNearBlack(y: Int): Boolean {
+                val samples = 12
+                for (i in 1 until samples) {
+                    val x = (w * i) / samples
+                    val p = bitmap.getPixel(x, y)
+                    val r = AndroidColor.red(p)
+                    val g = AndroidColor.green(p)
+                    val b = AndroidColor.blue(p)
+                    if (r > 22 || g > 22 || b > 22) return false
+                }
+                return true
+            }
+
+            var top = 0
+            while (top < maxScan && isRowNearBlack(top)) top++
+            var bottom = h - 1
+            while (bottom > h - 1 - maxScan && isRowNearBlack(bottom)) bottom--
+
+            val trimmedHeight = bottom - top + 1
+            // Solo recortar si efectivamente hay franjas simétricas arriba y abajo (al menos 6% por lado)
+            val minBar = (h * 0.06f).toInt()
+            if (top >= minBar && (h - 1 - bottom) >= minBar && trimmedHeight >= h / 2) {
+                return runCatching {
+                    Bitmap.createBitmap(bitmap, 0, top, w, trimmedHeight)
+                }.getOrDefault(bitmap)
+            }
+            return bitmap
+        }
+
         /**
          * Extrae un color de acento vibrante y seguro para OLED a partir de una portada.
          * Si la imagen es completamente gris/blanca/negra devuelve null para conservar el tema activo.
