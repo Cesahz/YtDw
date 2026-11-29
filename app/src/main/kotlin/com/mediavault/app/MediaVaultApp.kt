@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.os.Environment
 import com.mediavault.app.data.ConfigRepository
+import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.DownloadRecordEntity
 import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.data.VaultDatabase
@@ -60,6 +61,8 @@ class MediaVaultApp : Application() {
         private set
     lateinit var coverArtStore: LocalCoverArtStore
         private set
+    lateinit var diagnosticLogger: DiagnosticLogger
+        private set
     lateinit var libraryRepo: VaultLibraryRepository
         private set
     lateinit var engineBridge: AndroidEngineBridge
@@ -91,9 +94,17 @@ class MediaVaultApp : Application() {
         vaultPolicy = VaultPathPolicy(vaultRoot)
         configRepo = ConfigRepository(this)
         database = VaultDatabase.build(this)
-        coverArtStore = LocalCoverArtStore(this)
+        diagnosticLogger = DiagnosticLogger(this)
+        coverArtStore = LocalCoverArtStore(this, vaultPolicy.coversDir())
         libraryRepo = VaultLibraryRepository(this, vaultPolicy)
-        engineBridge = AndroidEngineBridge(this, vaultPolicy, libraryRepo, database.downloadedMediaDao(), coverArtStore)
+        engineBridge = AndroidEngineBridge(
+            context = this,
+            policy = vaultPolicy,
+            libraryRepo = libraryRepo,
+            downloadedMediaDao = database.downloadedMediaDao(),
+            coverArtStore = coverArtStore,
+            diagnosticLogger = diagnosticLogger
+        )
         searchRepo = YouTubeSearchRepository(engineBridge)
         playerController = YtDwPlayerController(this, engineBridge, searchRepo, coverArtStore)
         queueEngine = DownloadQueueEngine(
@@ -101,7 +112,7 @@ class MediaVaultApp : Application() {
             executor = engineBridge,
             maxConcurrentDownloads = DownloadConfig.MAX_WORKERS
         )
-        appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME)
+        appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME, diagnosticLogger)
 
         // Sincronizar preferencias de audio (ecualizador y transición suave) con el controlador del reproductor
         appScope.launch {
@@ -115,8 +126,12 @@ class MediaVaultApp : Application() {
             }
         }
 
-        // Arranque eficiente: limpieza de temporales, actualización del motor y recuperación de portadas faltantes
+        // Arranque eficiente: migración segura media -> YtDw, limpieza de temporales y actualización del motor
         appScope.launch {
+            runCatching {
+                val moved = libraryRepo.migrateLegacyVaultRootIfNeeded(downloadsRoot, database.downloadedMediaDao())
+                if (moved > 0) notifyCoverArtUpdated()
+            }
             appUpdateManager.cleanupStaleApks()
             TempStorageCleaner.cleanDirectory(
                 dir = File(vaultPolicy.tempDir()),

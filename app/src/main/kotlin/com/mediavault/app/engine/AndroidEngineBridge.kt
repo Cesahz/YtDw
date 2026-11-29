@@ -1,6 +1,7 @@
 package com.mediavault.app.engine
 
 import android.content.Context
+import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.DownloadedMediaDao
 import com.mediavault.app.data.DownloadedMediaEntity
 import com.mediavault.app.data.LocalCoverArtStore
@@ -10,6 +11,7 @@ import com.mediavault.core.engine.EngineDiagnostics
 import com.mediavault.core.engine.EnginePaths
 import com.mediavault.core.engine.ProgressEvent
 import com.mediavault.core.engine.ProgressParser
+import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadExecutor
 import com.mediavault.core.queue.DownloadTask
@@ -59,7 +61,8 @@ class AndroidEngineBridge(
     private val policy: VaultPathPolicy,
     private val libraryRepo: VaultLibraryRepository,
     private val downloadedMediaDao: DownloadedMediaDao? = null,
-    private val coverArtStore: LocalCoverArtStore? = null
+    private val coverArtStore: LocalCoverArtStore? = null,
+    private val diagnosticLogger: DiagnosticLogger? = null
 ) : DownloadExecutor {
 
     private val initMutex = Mutex()
@@ -245,30 +248,42 @@ class AndroidEngineBridge(
                     if (targetRoot.isDirectory) {
                         targetRoot.listFiles()?.filter { it.isDirectory }?.forEach { libraryRepo.scanFolder(it) }
                     }
+                    val isClip = task.config.clipRange != null
+                    val targetFolder = if (isClip) VaultPathPolicy.CLIPS_FOLDER_NAME else task.config.customFolder
                     val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
                     if (videoId != null) {
                         coverArtStore?.saveCoverForVideoId(videoId, task.thumbnailUrl)
+                    } else if (!task.thumbnailUrl.isNullOrBlank()) {
+                        val genericKey = "ext_${task.url.hashCode().toUInt().toString(16)}"
+                        coverArtStore?.saveCoverFromUrl(genericKey, task.thumbnailUrl)
                     }
-                    if (videoId != null && downloadedMediaDao != null) {
+                    val indexId = videoId ?: "ext_${task.url.hashCode().toUInt().toString(16)}"
+                    if (downloadedMediaDao != null) {
                         val outputFile = capturedOutputPath
                             ?.let { File(it) }
                             ?.takeIf { it.isFile }
                             ?: libraryRepo.findMostRecentFile(
                                 mode = task.config.mode,
-                                folderName = task.config.customFolder,
+                                folderName = targetFolder,
                                 sinceMillis = startedAt,
-                                expectedTitle = task.title
+                                expectedTitle = task.config.clipRange?.customTitle ?: task.title
                             )
                         if (outputFile != null) {
+                            libraryRepo.scanFiles(listOf(outputFile.absolutePath))
                             downloadedMediaDao.upsert(
                                 DownloadedMediaEntity(
-                                    videoId = videoId,
+                                    videoId = indexId,
                                     mode = task.config.mode.name,
-                                    isClip = false,
-                                    title = task.title.ifBlank { outputFile.nameWithoutExtension },
-                                    folderName = outputFile.parentFile?.name
-                                        ?: task.config.customFolder
-                                        ?: policy.singlesFolderName,
+                                    isClip = isClip,
+                                    title = task.config.clipRange?.customTitle?.takeIf { it.isNotBlank() }
+                                        ?: task.title.ifBlank { outputFile.nameWithoutExtension },
+                                    folderName = if (isClip) {
+                                        VaultPathPolicy.CLIPS_FOLDER_NAME
+                                    } else {
+                                        outputFile.parentFile?.name
+                                            ?: task.config.customFolder
+                                            ?: policy.singlesFolderName
+                                    },
                                     filePath = outputFile.absolutePath,
                                     updatedAtMillis = System.currentTimeMillis()
                                 )
@@ -279,6 +294,9 @@ class AndroidEngineBridge(
             } catch (cancel: CancellationException) {
                 runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) }
                 throw cancel
+            } catch (err: Throwable) {
+                diagnosticLogger?.log("DOWNLOAD", "Fallo descarga (${task.config.mode}): ${err.message}", err)
+                throw err
             }
         }
     }
@@ -341,6 +359,104 @@ class AndroidEngineBridge(
             return line.substring(dlIdx + "[download] Destination: ".length).trim().takeIf { it.isNotEmpty() }
         }
         return null
+    }
+
+    /**
+     * Recorta localmente un audio o video de Bóveda usando `libffmpeg.so` y guarda el resultado en
+     * `clips/audio/` o `clips/video/`. Solo descarta el original si [keepOriginal] es `false` y el
+     * clip resultante se escribió completo (> 0 bytes).
+     */
+    suspend fun trimLocalMediaFile(
+        sourcePath: String,
+        mode: MediaMode,
+        clipRange: ClipRange,
+        keepOriginal: Boolean = true,
+        sourceVideoId: String? = null
+    ): Result<File> = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val src = File(sourcePath)
+        if (!src.isFile) return@withContext Result.failure(IllegalArgumentException("Archivo original no encontrado"))
+        val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (!ffmpegBin.isFile) return@withContext Result.failure(IllegalStateException("FFmpeg no disponible"))
+
+        val clipsDir = File(policy.clipsRoot(mode)).apply { mkdirs() }
+        val ext = src.extension.ifBlank { if (mode == MediaMode.AUDIO) "m4a" else "mp4" }
+        val rawTitle = clipRange.customTitle?.takeIf { it.isNotBlank() }
+            ?: "${src.nameWithoutExtension} (${ClipRange.formatShortTimestamp(clipRange.startSeconds).replace(':', '-')}-${ClipRange.formatShortTimestamp(clipRange.endSeconds).replace(':', '-')})"
+        val safeTitle = VaultPathPolicy.sanitizeFolderName(rawTitle) ?: "clip_${System.currentTimeMillis()}"
+
+        var outFile = File(clipsDir, "$safeTitle.$ext")
+        var suffix = 2
+        while (outFile.exists()) {
+            outFile = File(clipsDir, "${safeTitle}_$suffix.$ext")
+            suffix++
+        }
+
+        val startArg = ClipRange.formatTimestamp(clipRange.startSeconds)
+        val durationArg = clipRange.durationSeconds.toString()
+
+        fun runFfmpeg(args: List<String>): Pair<Int, String> {
+            val proc = ProcessBuilder(args).redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText().trim()
+            return proc.waitFor() to out
+        }
+
+        val fastArgs = listOf(
+            ffmpegBin.absolutePath, "-y", "-loglevel", "error",
+            "-ss", startArg, "-i", src.absolutePath,
+            "-t", durationArg, "-c", "copy",
+            outFile.absolutePath
+        )
+
+        val exactArgs = if (mode == MediaMode.AUDIO) {
+            listOf(
+                ffmpegBin.absolutePath, "-y", "-loglevel", "error",
+                "-i", src.absolutePath, "-ss", startArg, "-t", durationArg,
+                "-c:a", "aac", "-b:a", "192k",
+                outFile.absolutePath
+            )
+        } else {
+            listOf(
+                ffmpegBin.absolutePath, "-y", "-loglevel", "error",
+                "-i", src.absolutePath, "-ss", startArg, "-t", durationArg,
+                "-c:v", "copy", "-c:a", "aac",
+                outFile.absolutePath
+            )
+        }
+
+        val (code, errOut) = if (clipRange.exactCut) {
+            val first = runFfmpeg(exactArgs)
+            if (first.first == 0 && outFile.isFile && outFile.length() > 0L) first else runFfmpeg(fastArgs)
+        } else {
+            runFfmpeg(fastArgs)
+        }
+
+        if (code != 0 || !outFile.isFile || outFile.length() == 0L) {
+            outFile.delete()
+            val msg = errOut.ifBlank { "FFmpeg exit $code" }
+            diagnosticLogger?.log("CLIP_TRIM", "Error recortando archivo local: $msg")
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
+
+        libraryRepo.scanFiles(listOf(outFile.absolutePath))
+        if (!sourceVideoId.isNullOrBlank()) {
+            downloadedMediaDao?.upsert(
+                DownloadedMediaEntity(
+                    videoId = sourceVideoId,
+                    mode = mode.name,
+                    isClip = true,
+                    title = outFile.nameWithoutExtension,
+                    folderName = VaultPathPolicy.CLIPS_FOLDER_NAME,
+                    filePath = outFile.absolutePath,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+        if (!keepOriginal && src.absolutePath != outFile.absolutePath) {
+            src.delete()
+            downloadedMediaDao?.deleteByPath(src.absolutePath)
+        }
+        Result.success(outFile)
     }
 
     suspend fun repairSplitVideos(): RepairSummary = withContext(Dispatchers.IO) {

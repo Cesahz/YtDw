@@ -65,8 +65,15 @@ object CommandBuilder {
             }
         }
 
+        val clip = config.clipRange
+        val outputTemplate = if (clip != null) {
+            paths.buildClipOutputTemplate(config.mode, clip.customTitle)
+        } else {
+            paths.buildOutputTemplate(config.mode, config.customFolder)
+        }
+
         args += listOf(
-            "-o", paths.buildOutputTemplate(config.mode, config.customFolder),
+            "-o", outputTemplate,
             "-P", "temp:${paths.tempDir()}",
             "--concurrent-fragments", "3",
             "--sleep-requests", "1",
@@ -77,7 +84,13 @@ object CommandBuilder {
             "--newline",
             "--progress-template", PROGRESS_TEMPLATE
         )
-        if (!bypassArchive) {
+        if (clip != null) {
+            args += listOf("--download-sections", clip.formatDownloadSection())
+            if (clip.exactCut) {
+                args += "--force-keyframes-at-cuts"
+            }
+        }
+        if (!bypassArchive && clip == null) {
             args += listOf("--download-archive", paths.archiveFile(config.mode), "--no-overwrites")
         } else {
             args += "--force-overwrites"

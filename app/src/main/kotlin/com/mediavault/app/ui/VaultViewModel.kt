@@ -16,6 +16,7 @@ import com.mediavault.app.engine.EngineState
 import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.update.AppUpdateState
+import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.player.PlayableTrack
@@ -338,6 +339,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _hasStoragePermission.value = checkStoragePermission()
         if (_hasStoragePermission.value) {
             viewModelScope.launch(Dispatchers.IO) {
+                val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                app.libraryRepo.migrateLegacyVaultRootIfNeeded(downloadsRoot, app.database.downloadedMediaDao())
                 app.libraryRepo.ensureBaseDirectories()
                 refreshLibraryInternal()
             }
@@ -565,6 +568,53 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /**
+     * Descarga un clip recortado directamente a `Download/YtDw/clips/` sin disparar alertas de duplicado.
+     */
+    fun downloadOnlineClip(track: PlayableTrack, mode: MediaMode, clipRange: ClipRange) {
+        val url = track.originalUrl ?: return
+        val clipConfig = config.value.copy(
+            mode = mode,
+            customFolder = VaultPathPolicy.CLIPS_FOLDER_NAME,
+            clipRange = clipRange
+        )
+        val clipLabel = clipRange.customTitle?.takeIf { it.isNotBlank() } ?: "${track.title} (clip)"
+        viewModelScope.launch(Dispatchers.IO) {
+            app.enqueueDownloads(
+                urls = listOf(url),
+                config = clipConfig,
+                bypassArchive = true,
+                prefilledMeta = mapOf(url to (clipLabel to track.thumbnailUrl))
+            )
+            _feedbackMessage.value = "Clip enviado a la cola (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})"
+        }
+    }
+
+    /**
+     * Recorta un archivo ya descargado en Bóveda mediante FFmpeg y guarda el clip en `clips/`.
+     */
+    fun trimLocalVaultItem(item: VaultMediaItem, clipRange: ClipRange, keepOriginal: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _feedbackMessage.value = "Recortando clip..."
+            val result = app.engineBridge.trimLocalMediaFile(
+                sourcePath = item.path,
+                mode = item.mode,
+                clipRange = clipRange,
+                keepOriginal = keepOriginal,
+                sourceVideoId = item.videoId
+            )
+            result.onSuccess { outFile ->
+                refreshLibraryInternal()
+                _feedbackMessage.value = "Clip guardado: ${outFile.name}"
+            }.onFailure { err ->
+                _feedbackMessage.value = "No se pudo recortar: ${err.message ?: "error de FFmpeg"}"
+            }
+        }
+    }
+
+    fun exportDiagnosticReportFile(): File =
+        app.diagnosticLogger.buildExportFile(engineState.value.ytdlpVersion)
 
     private suspend fun processCandidatesWithDuplicateCheck(
         candidates: List<PendingDownloadCandidate>,

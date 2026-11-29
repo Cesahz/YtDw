@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Folder
@@ -98,6 +99,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -143,6 +145,7 @@ import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.player.SleepTimerMode
 import com.mediavault.app.player.SleepTimerState
 import com.mediavault.app.ui.components.ChipRow
+import com.mediavault.app.ui.components.ClipTrimmerBottomSheet
 import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.components.RemoteThumbnail
@@ -152,6 +155,7 @@ import com.mediavault.app.ui.theme.CrimsonPrimary
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.core.model.AudioBitrate
 import com.mediavault.core.model.AudioFormat
+import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.model.VideoQuality
@@ -376,6 +380,7 @@ fun PlayerOverlay(
     onRetryStream: () -> Unit = {},
     onPlayRelatedVideo: (SearchResult) -> Unit = {},
     onDownloadOnlineWithConfig: (PlayableTrack, DownloadConfig) -> Unit = { _, _ -> },
+    onDownloadOnlineClip: (PlayableTrack, MediaMode, ClipRange) -> Unit = { _, _, _ -> },
     onSetSleepTimerMinutes: (Int) -> Unit = {},
     onExtendSleepTimerMinutes: (Int) -> Unit = {},
     onSetSleepTimerEndOfTrack: () -> Unit = {},
@@ -389,14 +394,31 @@ fun PlayerOverlay(
     val visible = track != null && playerState.isExpanded
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
+    var showClipTrimmerSheet by remember { mutableStateOf(false) }
+    var previewLoopRange by remember(track?.id) { mutableStateOf<Pair<Long, Long>?>(null) }
     var showAudioQueueSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showAudioToolsSheet by remember { mutableStateOf(false) }
     var showVideoSpeedSheet by remember { mutableStateOf(false) }
 
+    LaunchedEffect(showClipTrimmerSheet) {
+        if (!showClipTrimmerSheet) {
+            previewLoopRange = null
+        }
+    }
+
+    LaunchedEffect(playerState.positionMs, previewLoopRange, showClipTrimmerSheet) {
+        val range = previewLoopRange ?: return@LaunchedEffect
+        if (!showClipTrimmerSheet) return@LaunchedEffect
+        if (playerState.positionMs >= range.second) {
+            onSeekTo(range.first)
+        }
+    }
+
     if (visible) {
         BackHandler {
             when {
+                showClipTrimmerSheet -> showClipTrimmerSheet = false
                 showAudioToolsSheet -> showAudioToolsSheet = false
                 showVideoSpeedSheet -> showVideoSpeedSheet = false
                 showSleepTimerSheet -> showSleepTimerSheet = false
@@ -444,6 +466,7 @@ fun PlayerOverlay(
                     onSwitchToAudioOnly = { onSwitchOnlineMode(true) },
                     onOpenQualitySheet = { showQualitySheet = true },
                     onOpenDownloadSheet = { showDownloadSheet = true },
+                    onOpenClipTrimmer = { showClipTrimmerSheet = true },
                     onOpenSleepTimerSheet = { showSleepTimerSheet = true },
                     onOpenSpeedSheet = { showVideoSpeedSheet = true },
                     onRetryStream = onRetryStream,
@@ -468,6 +491,7 @@ fun PlayerOverlay(
                     onOpenAudioToolsSheet = { showAudioToolsSheet = true },
                     onSwitchToVideo = { onSwitchOnlineMode(false) },
                     onOpenDownloadSheet = { showDownloadSheet = true },
+                    onOpenClipTrimmer = { showClipTrimmerSheet = true },
                     onRetryStream = onRetryStream,
                     onPlayRelatedVideo = onPlayRelatedVideo
                 )
@@ -620,9 +644,48 @@ fun PlayerOverlay(
             audioFolders = audioFolders,
             videoFolders = videoFolders,
             onDismiss = { showDownloadSheet = false },
+            onOpenClipTrimmer = {
+                showDownloadSheet = false
+                showClipTrimmerSheet = true
+            },
             onConfirmDownload = { chosenConfig ->
                 showDownloadSheet = false
                 onDownloadOnlineWithConfig(track, chosenConfig)
+            }
+        )
+    }
+
+    // Recortador visual universal de clips en línea con vista previa en bucle sobre ExoPlayer
+    if (showClipTrimmerSheet && track != null && !track.isLocal) {
+        val durationSec = (playerState.durationMs / 1000L).coerceAtLeast(30L)
+        ClipTrimmerBottomSheet(
+            sourceTitle = track.title,
+            initialDurationSeconds = durationSec,
+            initialMode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO,
+            allowModeSwitch = true,
+            showKeepOriginalToggle = false,
+            isPreviewLooping = previewLoopRange != null,
+            onTogglePreviewLoop = { startSec, endSec ->
+                if (previewLoopRange != null) {
+                    previewLoopRange = null
+                } else {
+                    val startMs = startSec * 1000L
+                    val endMs = (endSec * 1000L).coerceAtLeast(startMs + 1000L)
+                    previewLoopRange = startMs to endMs
+                    onSeekTo(startMs)
+                    if (!playerState.isPlaying) {
+                        onTogglePlayPause()
+                    }
+                }
+            },
+            onDismiss = {
+                previewLoopRange = null
+                showClipTrimmerSheet = false
+            },
+            onConfirmClip = { mode, range, _ ->
+                previewLoopRange = null
+                showClipTrimmerSheet = false
+                onDownloadOnlineClip(track, mode, range)
             }
         )
     }
@@ -696,6 +759,7 @@ private fun YouTubeStyleVideoStage(
     onSwitchToAudioOnly: () -> Unit,
     onOpenQualitySheet: () -> Unit,
     onOpenDownloadSheet: () -> Unit,
+    onOpenClipTrimmer: () -> Unit,
     onOpenSleepTimerSheet: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
     onRetryStream: () -> Unit,
@@ -1023,6 +1087,11 @@ private fun YouTubeStyleVideoStage(
                                 onClick = onOpenDownloadSheet
                             )
                             SubtlePlayerActionPill(
+                                label = "Recortar clip",
+                                icon = Icons.Rounded.ContentCut,
+                                onClick = onOpenClipTrimmer
+                            )
+                            SubtlePlayerActionPill(
                                 label = sleepTimerCompactLabel(playerState.sleepTimer),
                                 icon = Icons.Rounded.Bedtime,
                                 iconTint = if (playerState.sleepTimer.isActive) {
@@ -1201,6 +1270,7 @@ private fun AudioMusicPlayerStage(
     onOpenAudioToolsSheet: () -> Unit,
     onSwitchToVideo: () -> Unit,
     onOpenDownloadSheet: () -> Unit,
+    onOpenClipTrimmer: () -> Unit,
     onRetryStream: () -> Unit,
     onPlayRelatedVideo: (SearchResult) -> Unit
 ) {
@@ -1569,7 +1639,9 @@ private fun AudioMusicPlayerStage(
                 if (!track.isLocal) {
                     Spacer(Modifier.height(12.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1583,6 +1655,11 @@ private fun AudioMusicPlayerStage(
                             icon = Icons.Rounded.Download,
                             iconTint = MaterialTheme.colorScheme.primary,
                             onClick = onOpenDownloadSheet
+                        )
+                        SubtlePlayerActionPill(
+                            label = "Recortar clip",
+                            icon = Icons.Rounded.ContentCut,
+                            onClick = onOpenClipTrimmer
                         )
                     }
                 }
@@ -2054,6 +2131,7 @@ private fun PlayerDownloadOptionsSheet(
     audioFolders: List<VaultFolderInfo>,
     videoFolders: List<VaultFolderInfo>,
     onDismiss: () -> Unit,
+    onOpenClipTrimmer: () -> Unit,
     onConfirmDownload: (DownloadConfig) -> Unit
 ) {
     var localConfig by remember(track.id) { mutableStateOf(initialConfig) }
@@ -2178,6 +2256,15 @@ private fun PlayerDownloadOptionsSheet(
                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Descargar ahora")
+            }
+
+            OutlinedButton(
+                onClick = onOpenClipTrimmer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Recortar solo un clip")
             }
         }
     }

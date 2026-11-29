@@ -28,7 +28,8 @@ data class VaultMediaItem(
     val sizeBytes: Long,
     val lastModified: Long,
     val videoId: String? = null,
-    val coverPath: String? = null
+    val coverPath: String? = null,
+    val isClip: Boolean = false
 )
 
 class VaultLibraryRepository(
@@ -39,12 +40,86 @@ class VaultLibraryRepository(
     fun ensureBaseDirectories() {
         File(policy.mediaRoot(MediaMode.AUDIO)).mkdirs()
         File(policy.mediaRoot(MediaMode.VIDEO)).mkdirs()
+        File(policy.clipsRoot(MediaMode.AUDIO)).mkdirs()
+        File(policy.clipsRoot(MediaMode.VIDEO)).mkdirs()
         File(policy.metaDir()).mkdirs()
+        File(policy.coversDir()).mkdirs()
         File(policy.tempDir()).mkdirs()
         File(policy.tempDir(), ".nomedia").runCatching { createNewFile() }
         File(policy.metaDir(), ".nomedia").runCatching { createNewFile() }
+        File(policy.coversDir(), ".nomedia").runCatching { createNewFile() }
         migrateLegacySinglesFolder(MediaMode.AUDIO)
         migrateLegacySinglesFolder(MediaMode.VIDEO)
+    }
+
+    /**
+     * Migra de forma segura y sin pérdida de datos la raíz heredada `Download/media/` hacia
+     * `Download/YtDw/` si detecta la estructura propia de YtDw, actualizando las rutas en Room.
+     */
+    suspend fun migrateLegacyVaultRootIfNeeded(
+        downloadsRoot: File,
+        downloadedMediaDao: DownloadedMediaDao?
+    ): Int {
+        val legacyRoot = File(downloadsRoot, VaultPathPolicy.LEGACY_ROOT_FOLDER_NAME)
+        val newRoot = File(policy.rootDir)
+        if (!legacyRoot.isDirectory || legacyRoot.absolutePath == newRoot.absolutePath) return 0
+
+        val hasSignature = File(legacyRoot, "audio").isDirectory ||
+            File(legacyRoot, "video").isDirectory ||
+            File(legacyRoot, ".meta").isDirectory
+        if (!hasSignature) return 0
+
+        ensureBaseDirectories()
+        var movedFiles = 0
+        val scannedPaths = mutableListOf<String>()
+
+        fun moveTree(srcDir: File, destDir: File) {
+            if (!srcDir.isDirectory) return
+            destDir.mkdirs()
+            srcDir.listFiles().orEmpty().forEach { child ->
+                val target = File(destDir, child.name)
+                if (child.isDirectory) {
+                    moveTree(child, target)
+                    if (child.listFiles().isNullOrEmpty()) child.delete()
+                } else if (child.isFile) {
+                    if (!target.exists()) {
+                        val moved = child.renameTo(target) || runCatching {
+                            child.copyTo(target, overwrite = false)
+                            child.delete()
+                        }.getOrDefault(false)
+                        if (moved) {
+                            movedFiles++
+                            if (!target.name.startsWith(".")) scannedPaths += target.absolutePath
+                        }
+                    } else {
+                        // Si ya existe en destino con mismo tamaño, limpiar duplicado heredado
+                        if (child.length() == target.length()) child.delete()
+                    }
+                }
+            }
+        }
+
+        moveTree(File(legacyRoot, "audio"), File(newRoot, "audio"))
+        moveTree(File(legacyRoot, "video"), File(newRoot, "video"))
+        moveTree(File(legacyRoot, "clips"), File(newRoot, "clips"))
+        moveTree(File(legacyRoot, ".meta"), File(newRoot, ".meta"))
+        // Limpiar .tmp y carpeta raíz heredada si quedaron vacías
+        File(legacyRoot, ".tmp").deleteRecursively()
+        if (legacyRoot.listFiles().isNullOrEmpty()) {
+            legacyRoot.delete()
+        }
+
+        if (movedFiles > 0) {
+            runCatching {
+                downloadedMediaDao?.migrateRootPrefix(
+                    oldPrefix = legacyRoot.absolutePath,
+                    newPrefix = newRoot.absolutePath
+                )
+            }
+            rebuildAllAudioPlaylists()
+            scanFiles(scannedPaths)
+        }
+        return movedFiles
     }
 
     /**
@@ -144,6 +219,24 @@ class VaultLibraryRepository(
             for (folder in listFolders(mode)) {
                 result += listItems(folder.path, mode)
             }
+            // Incluir clips recortados bajo `clips/audio/` y `clips/video/`
+            val clipsDir = File(policy.clipsRoot(mode))
+            if (clipsDir.isDirectory) {
+                clipsDir.listFiles()
+                    ?.filter { it.isFile && isMediaFile(it, mode) }
+                    ?.map { f ->
+                        VaultMediaItem(
+                            mode = mode,
+                            folderName = VaultPathPolicy.CLIPS_FOLDER_NAME,
+                            name = f.name,
+                            path = f.absolutePath,
+                            sizeBytes = f.length(),
+                            lastModified = f.lastModified(),
+                            isClip = true
+                        )
+                    }
+                    ?.let { result += it }
+            }
         }
         return result.sortedByDescending { it.lastModified }
     }
@@ -212,7 +305,9 @@ class VaultLibraryRepository(
         val root = File(policy.mediaRoot(mode))
         if (!root.isDirectory) return null
         val threshold = sinceMillis - 5_000L
-        val dirsToCheck = if (!folderName.isNullOrBlank()) {
+        val dirsToCheck = if (folderName == VaultPathPolicy.CLIPS_FOLDER_NAME) {
+            listOf(File(policy.clipsRoot(mode))).filter { it.isDirectory }
+        } else if (!folderName.isNullOrBlank()) {
             val specific = File(root, folderName)
             if (specific.isDirectory) listOf(specific) else root.listFiles()?.filter { it.isDirectory }.orEmpty()
         } else {

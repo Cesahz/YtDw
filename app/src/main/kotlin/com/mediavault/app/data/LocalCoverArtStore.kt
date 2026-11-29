@@ -22,17 +22,43 @@ import java.net.URL
  *   carátula en pantalla de bloqueo, barra de estado e isla dinámica.
  * - Extrae un acento cromático vibrante seguro para OLED a partir de cualquier portada.
  */
-class LocalCoverArtStore(private val context: Context) {
+class LocalCoverArtStore(
+    private val context: Context,
+    private val externalCoversDirPath: String? = null
+) {
 
-    private val coversDir: File by lazy {
+    private val internalCoversDir: File by lazy {
         File(context.filesDir, "covers").apply { mkdirs() }
     }
 
-    fun coverFileForVideoId(videoId: String): File = File(coversDir, "${sanitizeKey(videoId)}.jpg")
+    private fun resolveExternalCoversDir(): File? {
+        val raw = externalCoversDirPath?.takeIf { it.isNotBlank() } ?: return null
+        val dir = File(raw)
+        return runCatching {
+            if (dir.isDirectory || dir.mkdirs()) {
+                File(dir, ".nomedia").runCatching { if (!exists()) createNewFile() }
+                dir
+            } else null
+        }.getOrNull()
+    }
+
+    fun coverFileForVideoId(videoId: String): File =
+        File(resolveExternalCoversDir() ?: internalCoversDir, "${sanitizeKey(videoId)}.jpg")
 
     fun existingCoverFile(videoId: String?): File? {
         if (videoId.isNullOrBlank()) return null
-        return coverFileForVideoId(videoId).takeIf { it.isFile && it.length() > 1_024L }
+        val key = "${sanitizeKey(videoId)}.jpg"
+        val ext = resolveExternalCoversDir()?.let { File(it, key) }
+        if (ext != null && ext.isFile && ext.length() > 1_024L) return ext
+        val internal = File(internalCoversDir, key)
+        if (internal.isFile && internal.length() > 1_024L) {
+            // Espejar silenciosamente a .meta/covers para sobrevivir futuras reinstalaciones
+            if (ext != null) {
+                runCatching { internal.copyTo(ext, overwrite = true) }
+            }
+            return internal
+        }
+        return null
     }
 
     suspend fun saveCoverForVideoId(videoId: String, preferredUrl: String? = null): File? =
@@ -50,23 +76,52 @@ class LocalCoverArtStore(private val context: Context) {
             for (url in candidates) {
                 val bytes = downloadImageBytes(url)
                 if (bytes != null && bytes.size > 1_024) {
-                    val dest = coverFileForVideoId(videoId)
-                    val tmp = File(coversDir, "${dest.name}.tmp")
-                    val saved = runCatching {
-                        FileOutputStream(tmp).use { it.write(bytes) }
-                        if (dest.exists()) dest.delete()
-                        if (!tmp.renameTo(dest)) {
-                            tmp.copyTo(dest, overwrite = true)
-                            tmp.delete()
-                        }
-                        true
-                    }.getOrDefault(false)
-                    if (saved && dest.isFile) return@withContext dest
-                    tmp.delete()
+                    val saved = writeCoverBytes(videoId, bytes)
+                    if (saved != null) return@withContext saved
                 }
             }
             null
         }
+
+    /**
+     * Guarda una portada desde cualquier URL (SoundCloud, Twitch, TikTok, etc.) bajo una clave estable.
+     */
+    suspend fun saveCoverFromUrl(key: String, imageUrl: String?): File? =
+        withContext(Dispatchers.IO) {
+            if (key.isBlank() || imageUrl.isNullOrBlank() || !imageUrl.startsWith("http")) return@withContext null
+            existingCoverFile(key)?.let { return@withContext it }
+            val bytes = downloadImageBytes(imageUrl) ?: return@withContext null
+            if (bytes.size <= 1_024) return@withContext null
+            writeCoverBytes(key, bytes)
+        }
+
+    private fun writeCoverBytes(key: String, bytes: ByteArray): File? {
+        val filename = "${sanitizeKey(key)}.jpg"
+        val targets = listOfNotNull(
+            resolveExternalCoversDir()?.let { File(it, filename) },
+            File(internalCoversDir, filename)
+        )
+        var primarySaved: File? = null
+        for (dest in targets) {
+            val parent = dest.parentFile ?: continue
+            val tmp = File(parent, "${dest.name}.tmp")
+            val ok = runCatching {
+                FileOutputStream(tmp).use { it.write(bytes) }
+                if (dest.exists()) dest.delete()
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+                true
+            }.getOrDefault(false)
+            if (ok && dest.isFile) {
+                if (primarySaved == null) primarySaved = dest
+            } else {
+                tmp.delete()
+            }
+        }
+        return primarySaved
+    }
 
     fun readLocalArtworkBytes(
         localFilePath: String?,

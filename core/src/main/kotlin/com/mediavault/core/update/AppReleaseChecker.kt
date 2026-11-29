@@ -64,6 +64,13 @@ data class SemanticVersion(
     }
 }
 
+data class DeltaPatchInfo(
+    val fromTag: String,
+    val fileName: String,
+    val downloadUrl: String,
+    val sizeBytes: Long
+)
+
 data class AppReleaseInfo(
     val tagName: String,
     val version: SemanticVersion,
@@ -74,8 +81,17 @@ data class AppReleaseInfo(
     val apkSizeBytes: Long,
     val checksumsUrl: String?,
     val htmlUrl: String,
-    val isPrerelease: Boolean
-)
+    val isPrerelease: Boolean,
+    val deltaPatches: List<DeltaPatchInfo> = emptyList()
+) {
+    fun findDeltaForInstalledVersion(installedVersionRaw: String): DeltaPatchInfo? {
+        val installed = SemanticVersion.parse(installedVersionRaw) ?: return null
+        return deltaPatches.firstOrNull { delta ->
+            val fromVer = SemanticVersion.parse(delta.fromTag)
+            fromVer != null && fromVer == installed
+        }
+    }
+}
 
 /**
  * Parser determinístico sin dependencias externas para payloads JSON de GitHub Releases API.
@@ -195,6 +211,20 @@ object GitHubReleaseParser {
         }
         val checksumsUrl = (checksumsAsset?.get("browser_download_url") as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
+        val deltaRegex = Regex("""^YtDw-delta-from-([vV]?[0-9A-Za-z._-]+)-to-[vV]?[0-9A-Za-z._-]+\.ydelta$""")
+        val deltas = assets.mapNotNull { asset ->
+            val name = (asset["name"] as? String)?.trim().orEmpty()
+            val match = deltaRegex.matchEntire(name) ?: return@mapNotNull null
+            val url = (asset["browser_download_url"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val size = (asset["size"] as? Number)?.toLong() ?: 0L
+            DeltaPatchInfo(
+                fromTag = match.groupValues[1],
+                fileName = name,
+                downloadUrl = url,
+                sizeBytes = size
+            )
+        }
+
         return AppReleaseInfo(
             tagName = tag,
             version = version,
@@ -205,7 +235,8 @@ object GitHubReleaseParser {
             apkSizeBytes = apkSize,
             checksumsUrl = checksumsUrl,
             htmlUrl = htmlUrl,
-            isPrerelease = isPrerelease
+            isPrerelease = isPrerelease,
+            deltaPatches = deltas
         )
     }
 }

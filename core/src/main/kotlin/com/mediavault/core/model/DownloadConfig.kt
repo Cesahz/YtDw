@@ -45,7 +45,8 @@ data class DownloadConfig(
     val subtitleLanguages: List<String> = listOf("es", "en"),
     val workers: Int = 1,
     val customFolder: String? = null,
-    val generateM3u8ForAudio: Boolean = true
+    val generateM3u8ForAudio: Boolean = true,
+    val clipRange: ClipRange? = null
 ) {
     init {
         require(workers in MIN_WORKERS..MAX_WORKERS) {

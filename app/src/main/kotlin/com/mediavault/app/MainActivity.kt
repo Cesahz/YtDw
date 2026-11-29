@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -456,6 +457,7 @@ private fun YtDwRoot(
                                             onMoveItems = viewModel::moveItems,
                                             onDeleteItem = viewModel::deleteItem,
                                             onDeleteItems = viewModel::deleteItems,
+                                            onTrimLocalItem = viewModel::trimLocalVaultItem,
                                             onRebuildPlaylists = viewModel::rebuildPlaylists
                                         )
                                     }
@@ -487,7 +489,32 @@ private fun YtDwRoot(
                                             onUpdateYtDlp = viewModel::updateYtDlp,
                                             onRepairSplitVideos = viewModel::repairSplitVideos,
                                             onClearCache = viewModel::clearCacheAndTemp,
-                                            onRequestStoragePermission = onRequestStoragePermission
+                                            onRequestStoragePermission = onRequestStoragePermission,
+                                            onExportDiagnostics = {
+                                                runCatching {
+                                                    val reportFile = viewModel.exportDiagnosticReportFile()
+                                                    val uri = FileProvider.getUriForFile(
+                                                        context,
+                                                        "${context.packageName}.fileprovider",
+                                                        reportFile
+                                                    )
+                                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_SUBJECT, "Reporte de diagnóstico YtDw")
+                                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    context.startActivity(
+                                                        Intent.createChooser(shareIntent, "Exportar reporte de diagnóstico")
+                                                    )
+                                                }.onFailure {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "No se pudo exportar el reporte de diagnóstico",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -522,6 +549,7 @@ private fun YtDwRoot(
                 onRetryStream = viewModel::retryOnlinePlayer,
                 onPlayRelatedVideo = viewModel::playSearchResult,
                 onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig,
+                onDownloadOnlineClip = viewModel::downloadOnlineClip,
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onExtendSleepTimerMinutes = viewModel::extendSleepTimerMinutes,
                 onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,

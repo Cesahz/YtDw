@@ -3,8 +3,11 @@ package com.mediavault.app.update
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.core.update.AppReleaseInfo
 import com.mediavault.core.update.AtomicEngineUpdater
+import com.mediavault.core.update.DeltaApkPatcher
+import com.mediavault.core.update.DeltaPatchResult
 import com.mediavault.core.update.GitHubReleaseParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +31,7 @@ enum class AppUpdatePhase {
 
 data class AppUpdateState(
     val phase: AppUpdatePhase = AppUpdatePhase.IDLE,
-    val currentVersion: String = "0.2.3",
+    val currentVersion: String = "0.3.0-rc.1",
     val repoSlug: String = "",
     val release: AppReleaseInfo? = null,
     val downloadProgress: Float = 0f,
@@ -40,7 +43,8 @@ data class AppUpdateState(
 
 class AppUpdateManager(
     private val context: Context,
-    private val currentVersion: String
+    private val currentVersion: String,
+    private val diagnosticLogger: DiagnosticLogger? = null
 ) {
 
     private val _state = MutableStateFlow(AppUpdateState(currentVersion = currentVersion))
@@ -119,16 +123,38 @@ class AppUpdateManager(
 
     suspend fun downloadUpdate(release: AppReleaseInfo): File? = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Limpiar APKs antiguos en caché para no desperdiciar almacenamiento
+        // Limpiar APKs y parches antiguos en caché para no desperdiciar almacenamiento
         updatesDir.listFiles()?.forEach { file ->
-            if (file.name.endsWith(".apk") || file.name.endsWith(".tmp")) {
+            if (file.name.endsWith(".apk") || file.name.endsWith(".tmp") || file.name.endsWith(".ydelta")) {
                 file.delete()
             }
         }
 
-        val tmpFile = File(updatesDir, "${release.apkFileName}.tmp")
         val finalFile = File(updatesDir, release.apkFileName)
+        val expectedApkHash = release.checksumsUrl
+            ?.takeIf { it.isNotBlank() }
+            ?.let { downloadText(it) }
+            ?.let { AtomicEngineUpdater.parseExpectedSha256(it, release.apkFileName) }
 
+        // Intentar actualización ligera por parche delta (~3–6 MB) si existe para la versión instalada
+        val delta = release.findDeltaForInstalledVersion(currentVersion)
+        val installedApk = runCatching { File(context.applicationInfo.sourceDir) }.getOrNull()
+            ?.takeIf { it.isFile && it.canRead() }
+        if (delta != null && installedApk != null) {
+            val patched = tryDownloadAndApplyDelta(
+                updatesDir = updatesDir,
+                release = release,
+                deltaUrl = delta.downloadUrl,
+                deltaSize = delta.sizeBytes,
+                installedApk = installedApk,
+                finalApk = finalFile,
+                expectedApkHash = expectedApkHash
+            )
+            if (patched != null) return@withContext patched
+        }
+
+        // Respaldo automático y universal: descarga del APK completo firmado
+        val tmpFile = File(updatesDir, "${release.apkFileName}.tmp")
         _state.value = _state.value.copy(
             phase = AppUpdatePhase.DOWNLOADING,
             release = release,
@@ -140,49 +166,14 @@ class AppUpdateManager(
         )
 
         try {
-            val conn = openGitHubConnection(release.apkDownloadUrl, acceptJson = false)
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IllegalStateException("HTTP ${conn.responseCode}")
-            }
+            downloadFileWithProgress(release.apkDownloadUrl, release.apkSizeBytes, tmpFile)
 
-            val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
-            var downloaded = 0L
-            val buffer = ByteArray(16 * 1024)
-
-            conn.inputStream.use { input ->
-                FileOutputStream(tmpFile).use { output ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        val pct = if (contentLength > 0L) {
-                            ((downloaded * 100f) / contentLength).coerceIn(0f, 100f)
-                        } else {
-                            0f
-                        }
-                        _state.value = _state.value.copy(
-                            downloadProgress = pct,
-                            downloadedBytes = downloaded,
-                            totalBytes = contentLength
-                        )
-                    }
-                }
-            }
-
-            // Verificar SHA-256 si el release incluye SHA256SUMS.txt
-            if (!release.checksumsUrl.isNullOrBlank()) {
+            if (expectedApkHash != null) {
                 _state.value = _state.value.copy(message = "Verificando integridad SHA-256...")
-                val sumsText = downloadText(release.checksumsUrl!!)
-                val expectedHash = sumsText?.let {
-                    AtomicEngineUpdater.parseExpectedSha256(it, release.apkFileName)
-                }
-                if (expectedHash != null) {
-                    val actualHash = AtomicEngineUpdater.computeSha256(tmpFile)
-                    if (!actualHash.equals(expectedHash, ignoreCase = true)) {
-                        tmpFile.delete()
-                        throw IllegalStateException("La verificación SHA-256 no coincide")
-                    }
+                val actualHash = AtomicEngineUpdater.computeSha256(tmpFile)
+                if (!actualHash.equals(expectedApkHash, ignoreCase = true)) {
+                    tmpFile.delete()
+                    throw IllegalStateException("La verificación SHA-256 no coincide")
                 }
             }
 
@@ -201,11 +192,88 @@ class AppUpdateManager(
             finalFile
         } catch (ex: Exception) {
             tmpFile.delete()
+            diagnosticLogger?.log("UPDATE", "Error descargando actualización ${release.tagName}", ex)
             _state.value = _state.value.copy(
                 phase = AppUpdatePhase.ERROR,
                 message = "Error al descargar: ${ex.message ?: "fallo de red"}"
             )
             null
+        }
+    }
+
+    private fun tryDownloadAndApplyDelta(
+        updatesDir: File,
+        release: AppReleaseInfo,
+        deltaUrl: String,
+        deltaSize: Long,
+        installedApk: File,
+        finalApk: File,
+        expectedApkHash: String?
+    ): File? {
+        val patchFile = File(updatesDir, "update.ydelta")
+        return try {
+            _state.value = _state.value.copy(
+                phase = AppUpdatePhase.DOWNLOADING,
+                release = release,
+                downloadProgress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = deltaSize,
+                downloadedApkPath = null,
+                message = "Descargando parche ligero ${release.tagName}..."
+            )
+            downloadFileWithProgress(deltaUrl, deltaSize, patchFile)
+            _state.value = _state.value.copy(message = "Aplicando parche delta y verificando SHA-256...")
+            when (val res = DeltaApkPatcher.applyPatch(installedApk, patchFile, finalApk, expectedApkHash)) {
+                is DeltaPatchResult.Success -> {
+                    patchFile.delete()
+                    _state.value = _state.value.copy(
+                        phase = AppUpdatePhase.READY_TO_INSTALL,
+                        downloadProgress = 100f,
+                        downloadedApkPath = res.outputFile.absolutePath,
+                        message = "Actualización ligera lista para instalar"
+                    )
+                    res.outputFile
+                }
+                is DeltaPatchResult.Failed -> {
+                    patchFile.delete()
+                    diagnosticLogger?.log("DELTA_UPDATE", "Fallback a APK completo: ${res.reason}")
+                    null
+                }
+            }
+        } catch (ex: Exception) {
+            patchFile.delete()
+            diagnosticLogger?.log("DELTA_UPDATE", "Error en parche delta, usando APK completo", ex)
+            null
+        }
+    }
+
+    private fun downloadFileWithProgress(url: String, fallbackLength: Long, destFile: File) {
+        val conn = openGitHubConnection(url, acceptJson = false)
+        if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+            throw IllegalStateException("HTTP ${conn.responseCode}")
+        }
+        val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: fallbackLength
+        var downloaded = 0L
+        val buffer = ByteArray(16 * 1024)
+        conn.inputStream.use { input ->
+            FileOutputStream(destFile).use { output ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                    downloaded += read
+                    val pct = if (contentLength > 0L) {
+                        ((downloaded * 100f) / contentLength).coerceIn(0f, 100f)
+                    } else {
+                        0f
+                    }
+                    _state.value = _state.value.copy(
+                        downloadProgress = pct,
+                        downloadedBytes = downloaded,
+                        totalBytes = contentLength
+                    )
+                }
+            }
         }
     }
 

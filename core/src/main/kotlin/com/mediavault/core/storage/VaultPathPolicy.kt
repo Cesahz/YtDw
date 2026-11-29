@@ -34,7 +34,14 @@ class VaultPathPolicy(
         MediaMode.VIDEO -> "$rootDir/video"
     }
 
+    fun clipsRoot(mode: MediaMode): String = when (mode) {
+        MediaMode.AUDIO -> "$rootDir/clips/audio"
+        MediaMode.VIDEO -> "$rootDir/clips/video"
+    }
+
     fun metaDir(): String = "$rootDir/.meta"
+
+    fun coversDir(): String = "${metaDir()}/covers"
 
     fun tempDir(): String = "$rootDir/.tmp"
 
@@ -69,9 +76,24 @@ class VaultPathPolicy(
         return "$base/$folderSegment/%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
     }
 
+    /**
+     * Plantilla de salida dedicada para clips recortados bajo `clips/audio/` o `clips/video/`.
+     */
+    fun buildClipOutputTemplate(mode: MediaMode, customTitle: String?): String {
+        val base = clipsRoot(mode)
+        val safeTitle = sanitizeFolderName(customTitle)
+        return if (safeTitle != null) {
+            "$base/$safeTitle.%(ext)s"
+        } else {
+            "$base/%(title)s [clip].%(ext)s"
+        }
+    }
+
     companion object {
-        const val DEFAULT_ROOT_FOLDER_NAME = "media"
+        const val DEFAULT_ROOT_FOLDER_NAME = "YtDw"
+        const val LEGACY_ROOT_FOLDER_NAME = "media"
         const val DEFAULT_SINGLES_FOLDER = "General"
+        const val CLIPS_FOLDER_NAME = "Clips"
         private const val MAX_FOLDER_LEN = 64
         private val ILLEGAL_CHARS = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
         private val MULTI_SPACE = Regex("""\s+""")

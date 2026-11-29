@@ -74,6 +74,11 @@ interface DownloadedMediaDao {
         "UPDATE downloaded_media_index SET folderName = :newFolder, filePath = :newPath, updatedAtMillis = :updatedAt WHERE filePath = :oldPath"
     )
     suspend fun updateLocation(oldPath: String, newFolder: String, newPath: String, updatedAt: Long)
+
+    @Query(
+        "UPDATE downloaded_media_index SET filePath = REPLACE(filePath, :oldPrefix, :newPrefix) WHERE filePath LIKE :oldPrefix || '%'"
+    )
+    suspend fun migrateRootPrefix(oldPrefix: String, newPrefix: String)
 }
 
 @Database(

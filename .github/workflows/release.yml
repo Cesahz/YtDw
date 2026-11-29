@@ -81,14 +81,27 @@ jobs:
         run: |
           gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
-      - name: Prepare release artifacts and automated notes
+      - name: Prepare release artifacts, delta patch and automated notes
         id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p release-assets
           TAG="${{ steps.meta.outputs.tag }}"
           APK_OUT="release-assets/YtDw-${TAG}-arm64-v8a.apk"
           cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
-          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+
+          # Generar parche delta ligero (~3-6 MB) respecto al último release estable si está disponible
+          PREV_STABLE=$(git tag --list 'v*' --sort=-v:refname | grep -Ev -- '-alpha|-beta|-rc' | grep -vx "$TAG" | head -n 1 || true)
+          if [ -n "$PREV_STABLE" ]; then
+            PREV_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREV_STABLE}/YtDw-${PREV_STABLE}-arm64-v8a.apk"
+            if curl -fsSL --retry 2 -o "$RUNNER_TEMP/prev.apk" "$PREV_APK_URL"; then
+              DELTA_OUT="release-assets/YtDw-delta-from-${PREV_STABLE}-to-${TAG}.ydelta"
+              python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev.apk" "$APK_OUT" "$DELTA_OUT" || rm -f "$DELTA_OUT"
+            fi
+          fi
+
+          (cd release-assets && sha256sum *.apk *.ydelta 2>/dev/null > SHA256SUMS.txt || sha256sum *.apk > SHA256SUMS.txt)
 
           NOTES_SRC="docs/releases/${TAG}.md"
           if [ -f "$NOTES_SRC" ]; then
@@ -122,4 +135,5 @@ jobs:
           generate_release_notes: false
           files: |
             release-assets/*.apk
+            release-assets/*.ydelta
             release-assets/SHA256SUMS.txt

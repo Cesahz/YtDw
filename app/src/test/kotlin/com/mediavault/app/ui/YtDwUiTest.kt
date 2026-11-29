@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -36,6 +37,7 @@ import com.mediavault.app.ui.theme.MediaVaultTheme
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.AudioFormat
+import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.player.PlayableTrack
@@ -1172,5 +1174,169 @@ class YtDwUiTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(1, enqueuedCount)
+    }
+
+    @Test
+    fun aboutSubScreenShowsMadeByCesahzGplV3AndExportsDiagnostics() {
+        var exported = false
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                SettingsScreen(
+                    section = SettingsSection.ABOUT,
+                    config = DownloadConfig(),
+                    themeMode = ThemeMode.OLED_DARK,
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.29"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.3.0-rc.1"),
+                    githubRepo = "Cesahz/YtDw",
+                    includePrereleases = false,
+                    vaultRootPath = "/storage/emulated/0/Download/YtDw",
+                    freeStorageGb = 95.0,
+                    hasStoragePermission = true,
+                    onSelectSection = {},
+                    onUpdateConfig = {},
+                    onThemeChange = {},
+                    onCheckAppUpdate = {},
+                    onDownloadAndInstallAppUpdate = {},
+                    onInstallDownloadedApk = {},
+                    onSaveGithubRepo = {},
+                    onTogglePrereleases = {},
+                    onUpdateYtDlp = {},
+                    onRepairSplitVideos = {},
+                    onRequestStoragePermission = {},
+                    onExportDiagnostics = { exported = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Made by Cesahz").assertIsDisplayed()
+        composeRule.onNodeWithText("Licencia: GNU GPLv3 (código abierto)").assertIsDisplayed()
+        composeRule.onNodeWithText("Exportar reporte de diagnóstico").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(exported)
+    }
+
+    @Test
+    fun videoPlayerOverlayOpensClipTrimmerAndSubmitsOnlineClip() {
+        var submittedClip: ClipRange? = null
+        var submittedMode: MediaMode? = null
+        val videoTrack = PlayableTrack(
+            id = "online_vod_1",
+            title = "Directo Twitch - Mejor Momento",
+            subtitle = "Twitch • 2:10:00",
+            sourceUri = "https://cdn.example/vod.m3u8",
+            isLocal = false,
+            isVideo = true,
+            originalUrl = "https://www.twitch.tv/videos/123456789"
+        )
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(videoTrack)),
+            currentTrack = videoTrack,
+            isPlaying = false,
+            durationMs = 180_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {},
+                    onDownloadOnlineClip = { _, mode, range ->
+                        submittedMode = mode
+                        submittedClip = range
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Recortar clip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Probar corte en bucle").assertIsDisplayed()
+        composeRule.onNode(hasText("Descargar clip") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        assertEquals(MediaMode.VIDEO, submittedMode)
+        assertTrue((submittedClip?.durationSeconds ?: 0L) > 0L)
+    }
+
+    @Test
+    fun vaultScreenClipsFilterAndLocalTrimActionSheetWork() {
+        var trimmedItemName: String? = null
+        var trimmedKeepOriginal: Boolean? = null
+        val fullSong = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Cancion Completa.m4a",
+            path = "/Download/YtDw/audio/General/Cancion Completa.m4a",
+            sizeBytes = 5_000_000L,
+            lastModified = 1_700_000_000_000L,
+            isClip = false
+        )
+        val savedClip = VaultMediaItem(
+            mode = MediaMode.VIDEO,
+            folderName = "Clips",
+            name = "Momento Epico.mp4",
+            path = "/Download/YtDw/clips/video/Momento Epico.mp4",
+            sizeBytes = 2_200_000L,
+            lastModified = 1_700_000_200_000L,
+            isClip = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(
+                            VaultFolderInfo(MediaMode.AUDIO, "General", "/Download/YtDw/audio/General", 1, 5_000_000L, true)
+                        ),
+                        videoFolders = listOf(
+                            VaultFolderInfo(MediaMode.VIDEO, "Clips", "/Download/YtDw/clips/video", 1, 2_200_000L, false)
+                        ),
+                        items = listOf(fullSong, savedClip),
+                        freeStorageGb = 75.0
+                    ),
+                    onTrimLocalItem = { item, _, keepOriginal ->
+                        trimmedItemName = item.name
+                        trimmedKeepOriginal = keepOriginal
+                    },
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {}
+                )
+            }
+        }
+
+        // Filtro Clips muestra directamente los clips guardados sin capa intermedia de carpetas
+        composeRule.onAllNodesWithText("Clips")[0].performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Momento Epico.mp4").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Cancion Completa.m4a").fetchSemanticsNodes().size)
+
+        // Abrir opciones ⋮ y lanzar Recortar clip en modo local
+        composeRule.onNodeWithContentDescription("Más opciones").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Recortar clip") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Conservar archivo original").assertIsDisplayed()
+        composeRule.onNode(hasText("Crear clip en Bóveda") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        assertEquals("Momento Epico.mp4", trimmedItemName)
+        assertEquals(true, trimmedKeepOriginal)
     }
 }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
@@ -82,6 +83,7 @@ import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.ui.VaultLibraryUiState
 import com.mediavault.app.ui.components.ChipRow
+import com.mediavault.app.ui.components.ClipTrimmerBottomSheet
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.ScreenTitle
@@ -90,6 +92,7 @@ import com.mediavault.app.ui.components.SubScreenHeader
 import com.mediavault.app.ui.components.formatBytes
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.app.ui.theme.StatusSuccess
+import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.MediaMode
 import java.io.File
 import java.text.SimpleDateFormat
@@ -99,7 +102,8 @@ import java.util.Locale
 private enum class VaultFilter(val label: String) {
     ALL("Todo"),
     AUDIO("Audio"),
-    VIDEO("Video")
+    VIDEO("Video"),
+    CLIPS("Clips")
 }
 
 private data class AggregatedVaultFolder(
@@ -135,6 +139,7 @@ fun VaultScreen(
     onDeleteItems: (List<VaultMediaItem>) -> Unit = { items ->
         items.forEach { onDeleteItem(it) }
     },
+    onTrimLocalItem: (VaultMediaItem, ClipRange, Boolean) -> Unit = { _, _, _ -> },
     onRebuildPlaylists: () -> Unit
 ) {
     val context = LocalContext.current
@@ -150,6 +155,7 @@ fun VaultScreen(
     var itemToDelete by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToMove by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemForDetails by remember { mutableStateOf<VaultMediaItem?>(null) }
+    var itemToTrim by remember { mutableStateOf<VaultMediaItem?>(null) }
     var showCreateFolder by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var newFolderMode by remember { mutableStateOf(MediaMode.AUDIO) }
@@ -169,12 +175,14 @@ fun VaultScreen(
             VaultFilter.ALL -> libraryState.audioFolders + libraryState.videoFolders
             VaultFilter.AUDIO -> libraryState.audioFolders
             VaultFilter.VIDEO -> libraryState.videoFolders
+            VaultFilter.CLIPS -> emptyList()
         }
         val modeItems = libraryState.items.filter { item ->
             when (filter) {
                 VaultFilter.ALL -> true
                 VaultFilter.AUDIO -> item.mode == MediaMode.AUDIO
                 VaultFilter.VIDEO -> item.mode == MediaMode.VIDEO
+                VaultFilter.CLIPS -> item.isClip
             }
         }
         val itemsByFolder = modeItems.groupBy { it.folderName }
@@ -226,8 +234,9 @@ fun VaultScreen(
                 VaultFilter.ALL -> true
                 VaultFilter.AUDIO -> item.mode == MediaMode.AUDIO
                 VaultFilter.VIDEO -> item.mode == MediaMode.VIDEO
+                VaultFilter.CLIPS -> item.isClip
             }
-            val folderOk = openedFolder == null || item.folderName == openedFolder
+            val folderOk = openedFolder == null || filter == VaultFilter.CLIPS || item.folderName == openedFolder
             val queryOk = query.isBlank() ||
                 item.name.contains(query, ignoreCase = true) ||
                 item.folderName.contains(query, ignoreCase = true)
@@ -240,7 +249,7 @@ fun VaultScreen(
         }
     }
 
-    val showingFoldersLevel = openedFolder == null && query.isBlank()
+    val showingFoldersLevel = openedFolder == null && query.isBlank() && filter != VaultFilter.CLIPS
     val selectedItems = remember(filteredItems, selectedPaths) {
         if (selectedPaths.isEmpty()) emptyList()
         else filteredItems.filter { it.path in selectedPaths }
@@ -582,12 +591,16 @@ fun VaultScreen(
         } else {
             if (filteredItems.isEmpty()) {
                 EmptyState(
-                    icon = Icons.Rounded.FolderOpen,
-                    title = if (query.isNotBlank()) "Sin coincidencias" else "Carpeta vacía",
-                    text = if (query.isNotBlank()) {
-                        "No se encontraron archivos para \"$query\"."
-                    } else {
-                        "Aún no hay archivos en esta carpeta."
+                    icon = if (filter == VaultFilter.CLIPS) Icons.Rounded.ContentCut else Icons.Rounded.FolderOpen,
+                    title = when {
+                        query.isNotBlank() -> "Sin coincidencias"
+                        filter == VaultFilter.CLIPS -> "Sin clips guardados"
+                        else -> "Carpeta vacía"
+                    },
+                    text = when {
+                        query.isNotBlank() -> "No se encontraron archivos para \"$query\"."
+                        filter == VaultFilter.CLIPS -> "Usa «Recortar clip» en el reproductor o en cualquier archivo de tu Bóveda."
+                        else -> "Aún no hay archivos en esta carpeta."
                     }
                 )
             } else {
@@ -739,6 +752,16 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
+                    title = "Recortar clip",
+                    subtitle = "Extraer fragmento y guardar en Clips",
+                    icon = Icons.Rounded.ContentCut,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        selectedItemForSheet = null
+                        itemToTrim = target
+                    }
+                )
+                SheetActionRow(
                     title = "Abrir con otra app",
                     subtitle = "Usar reproductor externo del sistema",
                     icon = Icons.AutoMirrored.Rounded.OpenInNew,
@@ -783,6 +806,22 @@ fun VaultScreen(
                 )
             }
         }
+    }
+
+    itemToTrim?.let { target ->
+        ClipTrimmerBottomSheet(
+            sourceTitle = target.name.substringBeforeLast('.').ifBlank { target.name },
+            initialDurationSeconds = 60L,
+            initialMode = target.mode,
+            allowModeSwitch = false,
+            showKeepOriginalToggle = true,
+            localFilePathForDurationProbe = target.path,
+            onDismiss = { itemToTrim = null },
+            onConfirmClip = { _, range, keepOriginal ->
+                itemToTrim = null
+                onTrimLocalItem(target, range, keepOriginal)
+            }
+        )
     }
 
     itemForDetails?.let { target ->

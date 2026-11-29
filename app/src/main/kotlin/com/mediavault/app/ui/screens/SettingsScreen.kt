@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
@@ -114,6 +115,7 @@ fun SettingsScreen(
     onUpdateYtDlp: (nightly: Boolean) -> Unit,
     onRepairSplitVideos: () -> Unit,
     onClearCache: () -> Unit = {},
+    onExportDiagnostics: () -> Unit = {},
     onRequestStoragePermission: () -> Unit
 ) {
     if (section != SettingsSection.HUB) {
@@ -206,6 +208,7 @@ fun SettingsScreen(
                     engineVersion = engineState.ytdlpVersion,
                     changelogCount = changelogs.size,
                     onOpenChangelogs = { onSelectSection(SettingsSection.CHANGELOGS) },
+                    onExportDiagnostics = onExportDiagnostics,
                     onBack = { onSelectSection(SettingsSection.HUB) }
                 )
 
@@ -789,13 +792,28 @@ private fun AboutSubScreen(
     engineVersion: String,
     changelogCount: Int,
     onOpenChangelogs: () -> Unit,
+    onExportDiagnostics: () -> Unit = {},
     onBack: () -> Unit
 ) {
     SubScreenHeader(title = "Acerca de YtDw", onBack = onBack)
 
     SectionCard(
         title = "YtDw",
-        icon = Icons.Rounded.Info
+        icon = Icons.Rounded.Info,
+        trailing = {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            ) {
+                Text(
+                    text = "Made by Cesahz",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
     ) {
         Text(
             text = "Versión ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -804,13 +822,18 @@ private fun AboutSubScreen(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Gestor local de descargas y reproductor nativo de audio y video con interfaz OLED Material 3, búsqueda integrada, protección contra duplicados y actualización directa desde GitHub Releases.",
+            text = "Gestor local de descargas y reproductor nativo de audio y video con interfaz OLED Material 3, recorte de clips, búsqueda integrada, protección contra duplicados y actualizaciones firmadas desde GitHub Releases.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(10.dp))
         Text(
             text = "Motor: yt-dlp $engineVersion • FFmpeg integrado",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = "Licencia: GNU GPLv3 (código abierto)",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -830,6 +853,14 @@ private fun AboutSubScreen(
         },
         icon = Icons.Rounded.History,
         onClick = onOpenChangelogs
+    )
+
+    SettingsCategoryRow(
+        title = "Exportar reporte de diagnóstico",
+        subtitle = "Compartir registro técnico local (sin datos personales)",
+        icon = Icons.Rounded.BugReport,
+        accent = MaterialTheme.colorScheme.secondary,
+        onClick = onExportDiagnostics
     )
 }
 

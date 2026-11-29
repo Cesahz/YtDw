@@ -2,4 +2,5 @@
 <paths>
     <external-path name="external_downloads" path="Download/" />
     <cache-path name="apk_updates" path="updates/" />
+    <cache-path name="diagnostic_exports" path="exports/" />
 </paths>
