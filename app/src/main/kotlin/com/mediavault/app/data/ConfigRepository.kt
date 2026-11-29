@@ -24,6 +24,32 @@ enum class ThemeMode(val label: String) {
     DYNAMIC("Dinámico")
 }
 
+enum class BackgroundStyle(val label: String, val subtitle: String) {
+    RIBBONS("Cintas OLED", "Velo diagonal de seda luminosa y partículas"),
+    BUBBLES("Burbujas", "Esferas translúcidas con halo flotando"),
+    AURORA("Aurora", "Ondas difusas de nebulosa en capas suaves"),
+    CONSTELLATION("Constelación", "Destellos estelares con enlaces geométricos")
+}
+
+data class AccentPreset(
+    val name: String,
+    val argb: Int
+)
+
+object AccentPalette {
+    const val DEFAULT_ACCENT_ARGB: Int = 0xFFFF3B4E.toInt()
+
+    val presets: List<AccentPreset> = listOf(
+        AccentPreset("Carmesí", 0xFFFF3B4E.toInt()),
+        AccentPreset("Púrpura", 0xFFA855F7.toInt()),
+        AccentPreset("Zafiro", 0xFF3B82F6.toInt()),
+        AccentPreset("Esmeralda", 0xFF10B981.toInt()),
+        AccentPreset("Ámbar", 0xFFF59E0B.toInt()),
+        AccentPreset("Fucsia", 0xFFEC4899.toInt()),
+        AccentPreset("Cian", 0xFF06B6D4.toInt())
+    )
+}
+
 enum class VaultSortOrder(val label: String) {
     RECENT("Recientes"),
     NAME_AZ("Nombre A–Z"),
@@ -55,6 +81,8 @@ class ConfigRepository(private val context: Context) {
         val VAULT_SORT_ORDER = stringPreferencesKey("vault_sort_order")
         val EQUALIZER_PRESET = stringPreferencesKey("equalizer_preset")
         val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
+        val ACCENT_COLOR_ARGB = intPreferencesKey("accent_color_argb")
+        val BACKGROUND_STYLE = stringPreferencesKey("background_style")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -131,6 +159,15 @@ class ConfigRepository(private val context: Context) {
 
     val crossfadeSecondsFlow: Flow<Int> = context.configDataStore.data.map { prefs ->
         (prefs[Keys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 8)
+    }
+
+    val accentColorArgbFlow: Flow<Int> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.ACCENT_COLOR_ARGB] ?: AccentPalette.DEFAULT_ACCENT_ARGB
+    }
+
+    val backgroundStyleFlow: Flow<BackgroundStyle> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.BACKGROUND_STYLE]?.let { runCatching { BackgroundStyle.valueOf(it) }.getOrNull() }
+            ?: BackgroundStyle.RIBBONS
     }
 
     suspend fun save(config: DownloadConfig) {
@@ -242,6 +279,18 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveCrossfadeSeconds(seconds: Int) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.CROSSFADE_SECONDS] = seconds.coerceIn(0, 8)
+        }
+    }
+
+    suspend fun saveAccentColorArgb(argb: Int) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.ACCENT_COLOR_ARGB] = argb
+        }
+    }
+
+    suspend fun saveBackgroundStyle(style: BackgroundStyle) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.BACKGROUND_STYLE] = style.name
         }
     }
 

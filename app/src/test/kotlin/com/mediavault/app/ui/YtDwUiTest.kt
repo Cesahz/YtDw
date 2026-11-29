@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
+import com.mediavault.app.data.AccentPalette
+import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
@@ -107,7 +109,7 @@ class YtDwUiTest {
         composeRule.onNodeWithText("YTDW").assertIsDisplayed()
         composeRule.onNodeWithText("Buscar en YouTube").assertIsDisplayed()
         composeRule.onNodeWithText("Enlace directo o playlist").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("1 enlace válido detectado").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("YouTube detectado • 1 enlace válido").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Calidad y carpeta").performScrollTo().assertIsDisplayed()
 
         // Abrir hoja modal de opciones y seleccionar OPUS
@@ -1396,5 +1398,106 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Ver detalles").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Copiar registro").assertIsDisplayed()
+    }
+
+    @Test
+    fun appearanceSubScreenSwitchesAccentColorWheelAndBackgroundStyle() {
+        var chosenAccent = AccentPalette.DEFAULT_ACCENT_ARGB
+        var chosenStyle = BackgroundStyle.RIBBONS
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                SettingsScreen(
+                    section = SettingsSection.APPEARANCE,
+                    config = DownloadConfig(),
+                    themeMode = ThemeMode.OLED_DARK,
+                    accentColorArgb = chosenAccent,
+                    backgroundStyle = chosenStyle,
+                    reduceAnimations = true,
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.29"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.3.0-rc.4"),
+                    githubRepo = "Cesahz/YtDw",
+                    includePrereleases = false,
+                    vaultRootPath = "/storage/emulated/0/Download/YtDw",
+                    freeStorageGb = 90.0,
+                    hasStoragePermission = true,
+                    onSelectSection = {},
+                    onUpdateConfig = {},
+                    onThemeChange = {},
+                    onAccentColorChange = { chosenAccent = it },
+                    onBackgroundStyleChange = { chosenStyle = it },
+                    onCheckAppUpdate = {},
+                    onDownloadAndInstallAppUpdate = {},
+                    onInstallDownloadedApk = {},
+                    onSaveGithubRepo = {},
+                    onTogglePrereleases = {},
+                    onUpdateYtDlp = {},
+                    onRepairSplitVideos = {},
+                    onRequestStoragePermission = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Púrpura").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0xFFA855F7.toInt(), chosenAccent)
+
+        composeRule.onNodeWithText("Personalizar con esfera de color").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ocultar esfera de color").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Burbujas").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(BackgroundStyle.BUBBLES, chosenStyle)
+    }
+
+    @Test
+    fun playerDownloadSheetExposesInlineNewFolderButton() {
+        val videoTrack = PlayableTrack(
+            id = "online_vid_folder",
+            title = "Directo Twitch",
+            subtitle = "Twitch • 1:00:00",
+            sourceUri = "https://cdn.example/vod.m3u8",
+            isLocal = false,
+            isVideo = true,
+            originalUrl = "https://www.twitch.tv/videos/123456"
+        )
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(videoTrack)),
+            currentTrack = videoTrack,
+            isPlaying = false,
+            durationMs = 3_600_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    reduceAnimations = true,
+                    downloadConfig = DownloadConfig(mode = MediaMode.VIDEO),
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Descargar").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Nueva") and hasClickAction())
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Nombre de la nueva carpeta").assertIsDisplayed()
+        composeRule.onNodeWithText("Crear").assertIsDisplayed()
     }
 }

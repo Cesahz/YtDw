@@ -94,9 +94,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mediavault.app.ui.theme.CrimsonBorderGlow
-import com.mediavault.app.ui.theme.CrimsonGradientStart
-import com.mediavault.app.ui.theme.CrimsonPrimary
 import com.mediavault.core.queue.DownloadTask
 import kotlin.math.roundToInt
 
@@ -469,8 +466,11 @@ fun PrimaryActionButton(
     }
 
     val shape = RoundedCornerShape(20.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    val accentDark = androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.22f)
+    val accentLight = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.18f)
     val bgBrush = if (enabled) {
-        Brush.horizontalGradient(listOf(CrimsonGradientStart, CrimsonPrimary, Color(0xFFFF5C6C)))
+        Brush.horizontalGradient(listOf(accentDark, accent, accentLight))
     } else {
         Brush.horizontalGradient(
             listOf(
@@ -481,7 +481,7 @@ fun PrimaryActionButton(
     }
 
     val borderColor = if (enabled) {
-        CrimsonBorderGlow.copy(alpha = glowAlpha)
+        accentLight.copy(alpha = glowAlpha)
     } else {
         MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     }

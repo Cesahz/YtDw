@@ -2,6 +2,7 @@ package com.mediavault.app.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +77,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -150,7 +154,30 @@ fun HomeScreen(
     onOpenVault: () -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val scrollState = rememberScrollState()
+    val dismissKeyboard: () -> Unit = {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+    }
+
+    LaunchedEffect(scrollState.isScrollInProgress) {
+        if (scrollState.isScrollInProgress) {
+            dismissKeyboard()
+        }
+    }
+
+    val hasActiveSearch = searchQuery.isNotBlank() || searchResults.isNotEmpty() || isSearching
+    BackHandler(enabled = hasActiveSearch) {
+        dismissKeyboard()
+        onClearSearch()
+    }
+
     val extractedUrls = remember(urlInput) { UrlExtractor.extract(urlInput) }
+    val detectedPlatform = remember(extractedUrls) {
+        extractedUrls.firstOrNull()?.let { UrlExtractor.detectPlatformLabel(it) }
+    }
     val hasPlaylistUrl = remember(extractedUrls) { extractedUrls.any { UrlExtractor.isPlaylistUrl(it) } }
     val searchLooksLikeUrl = remember(searchQuery) { UrlExtractor.extract(searchQuery).isNotEmpty() }
     val linkLooksLikeKeywords = remember(urlInput, extractedUrls) {
@@ -160,6 +187,8 @@ fun HomeScreen(
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
+    var newFolderTargetMode by remember { mutableStateOf<MediaMode?>(null) }
+    var onFolderCreatedCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var searchResultForDownloadSheet by remember { mutableStateOf<SearchResult?>(null) }
 
     val queuedCount = tasks.count { it.status == DownloadStatus.QUEUED }
@@ -187,7 +216,7 @@ fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -270,7 +299,7 @@ fun HomeScreen(
             StatusBanner(
                 color = StatusQueued,
                 title = "Permiso de almacenamiento",
-                detail = "Habilita el acceso al almacenamiento para guardar tus descargas en Download/media.",
+                detail = "Habilita el acceso al almacenamiento para guardar tus descargas en Download/YtDw.",
                 action = {
                     FilledTonalButton(onClick = onRequestStoragePermission) {
                         Text("Permitir")
@@ -285,7 +314,12 @@ fun HomeScreen(
             icon = Icons.Rounded.Search,
             trailing = if (searchResults.isNotEmpty() || searchQuery.isNotEmpty()) {
                 {
-                    TextButton(onClick = onClearSearch) {
+                    TextButton(
+                        onClick = {
+                            dismissKeyboard()
+                            onClearSearch()
+                        }
+                    ) {
                         Text("Limpiar")
                     }
                 }
@@ -299,7 +333,12 @@ fun HomeScreen(
                 placeholder = { Text("Canción, artista o video...") },
                 shape = MaterialTheme.shapes.medium,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(null) }),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        dismissKeyboard()
+                        onSubmitSearch(null)
+                    }
+                ),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
@@ -309,12 +348,20 @@ fun HomeScreen(
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = onClearSearch) {
+                            IconButton(
+                                onClick = {
+                                    dismissKeyboard()
+                                    onClearSearch()
+                                }
+                            ) {
                                 Icon(Icons.Rounded.Clear, contentDescription = "Limpiar búsqueda")
                             }
                         }
                         IconButton(
-                            onClick = { onSubmitSearch(null) },
+                            onClick = {
+                                dismissKeyboard()
+                                onSubmitSearch(null)
+                            },
                             enabled = searchQuery.isNotBlank() && !isSearching
                         ) {
                             Icon(
@@ -366,7 +413,10 @@ fun HomeScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelectSuggestion(suggestion) }
+                                    .clickable {
+                                        dismissKeyboard()
+                                        onSelectSuggestion(suggestion)
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -439,7 +489,10 @@ fun HomeScreen(
                 ) {
                     for (term in recentSearches) {
                         AssistChip(
-                            onClick = { onSubmitSearch(term) },
+                            onClick = {
+                                dismissKeyboard()
+                                onSubmitSearch(term)
+                            },
                             label = {
                                 Text(
                                     text = term,
@@ -488,8 +541,14 @@ fun HomeScreen(
                         }
                         SearchResultRow(
                             result = item,
-                            onPlay = { onPlaySearchResult(item) },
-                            onDownload = { searchResultForDownloadSheet = item }
+                            onPlay = {
+                                dismissKeyboard()
+                                onPlaySearchResult(item)
+                            },
+                            onDownload = {
+                                dismissKeyboard()
+                                searchResultForDownloadSheet = item
+                            }
                         )
                     }
                 }
@@ -508,7 +567,7 @@ fun HomeScreen(
                 minLines = 2,
                 maxLines = 4,
                 placeholder = {
-                    Text("Pega uno o varios enlaces, o una playlist de YouTube...")
+                    Text("Pega uno o varios enlaces (YouTube, TikTok, Twitch...)...")
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -566,6 +625,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
                 val badgeText = when {
                     hasPlaylistUrl -> "Playlist detectada • Se organizará en su carpeta"
+                    extractedUrls.size == 1 && detectedPlatform != null -> "$detectedPlatform detectado • 1 enlace válido"
                     extractedUrls.size == 1 -> "1 enlace válido detectado"
                     else -> "${extractedUrls.size} enlaces válidos detectados"
                 }
@@ -721,6 +781,7 @@ fun HomeScreen(
     // Hoja completa al tocar el botón descargar de un resultado del buscador (calidad, formato y carpeta)
     searchResultForDownloadSheet?.let { selected ->
         var sheetConfig by remember(selected.videoId) { mutableStateOf(config) }
+        var extraSheetFolders by remember(selected.videoId) { mutableStateOf<List<Pair<MediaMode, String>>>(emptyList()) }
         val sheetFolders = if (sheetConfig.mode == MediaMode.AUDIO) audioFolders else videoFolders
 
         ModalBottomSheet(
@@ -796,8 +857,30 @@ fun HomeScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Carpeta de destino", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                    val folderOptions = remember(sheetFolders) { listOf<String?>(null) + sheetFolders.map { it.name } }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Carpeta de destino", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        TextButton(
+                            onClick = {
+                                newFolderTargetMode = sheetConfig.mode
+                                onFolderCreatedCallback = { created ->
+                                    extraSheetFolders = extraSheetFolders + (sheetConfig.mode to created)
+                                    sheetConfig = sheetConfig.copy(customFolder = created)
+                                }
+                                showNewFolderDialog = true
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text("Nueva")
+                        }
+                    }
+                    val extraForMode = extraSheetFolders.filter { it.first == sheetConfig.mode }.map { it.second }
+                    val folderOptions = remember(sheetFolders, extraForMode) {
+                        listOf<String?>(null) + (sheetFolders.map { it.name } + extraForMode).distinct()
+                    }
                     ChipRow(
                         items = folderOptions,
                         selected = sheetConfig.customFolder,
@@ -917,7 +1000,15 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        TextButton(onClick = { showNewFolderDialog = true }) {
+                        TextButton(
+                            onClick = {
+                                newFolderTargetMode = config.mode
+                                onFolderCreatedCallback = { created ->
+                                    onUpdateConfig { it.copy(customFolder = created) }
+                                }
+                                showNewFolderDialog = true
+                            }
+                        ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Text("Nueva")
                         }
@@ -965,11 +1056,15 @@ fun HomeScreen(
                 TextButton(
                     onClick = {
                         val trimmed = newFolderName.trim()
+                        val targetMode = newFolderTargetMode ?: config.mode
                         if (trimmed.isNotEmpty()) {
-                            onCreateFolder(config.mode, trimmed)
-                            onUpdateConfig { it.copy(customFolder = trimmed) }
+                            onCreateFolder(targetMode, trimmed)
+                            onFolderCreatedCallback?.invoke(trimmed)
+                                ?: onUpdateConfig { it.copy(customFolder = trimmed) }
                         }
                         newFolderName = ""
+                        newFolderTargetMode = null
+                        onFolderCreatedCallback = null
                         showNewFolderDialog = false
                     }
                 ) {

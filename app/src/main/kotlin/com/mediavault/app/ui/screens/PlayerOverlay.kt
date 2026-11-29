@@ -100,6 +100,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -381,6 +382,7 @@ fun PlayerOverlay(
     onPlayRelatedVideo: (SearchResult) -> Unit = {},
     onDownloadOnlineWithConfig: (PlayableTrack, DownloadConfig) -> Unit = { _, _ -> },
     onDownloadOnlineClip: (PlayableTrack, MediaMode, ClipRange) -> Unit = { _, _, _ -> },
+    onCreateFolder: (MediaMode, String) -> Unit = { _, _ -> },
     onSetSleepTimerMinutes: (Int) -> Unit = {},
     onExtendSleepTimerMinutes: (Int) -> Unit = {},
     onSetSleepTimerEndOfTrack: () -> Unit = {},
@@ -643,6 +645,7 @@ fun PlayerOverlay(
             initialConfig = downloadConfig,
             audioFolders = audioFolders,
             videoFolders = videoFolders,
+            onCreateFolder = onCreateFolder,
             onDismiss = { showDownloadSheet = false },
             onOpenClipTrimmer = {
                 showDownloadSheet = false
@@ -655,7 +658,7 @@ fun PlayerOverlay(
         )
     }
 
-    // Recortador visual universal de clips en línea con vista previa en bucle sobre ExoPlayer
+    // Recortador visual nativo de clips en línea con timeline, playhead en vivo y vista previa en bucle
     if (showClipTrimmerSheet && track != null && !track.isLocal) {
         val durationSec = (playerState.durationMs / 1000L).coerceAtLeast(30L)
         ClipTrimmerBottomSheet(
@@ -664,7 +667,9 @@ fun PlayerOverlay(
             initialMode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO,
             allowModeSwitch = true,
             showKeepOriginalToggle = false,
+            currentPositionMs = playerState.positionMs,
             isPreviewLooping = previewLoopRange != null,
+            onSeekPreviewTo = onSeekTo,
             onTogglePreviewLoop = { startSec, endSec ->
                 if (previewLoopRange != null) {
                     previewLoopRange = null
@@ -2130,11 +2135,15 @@ private fun PlayerDownloadOptionsSheet(
     initialConfig: DownloadConfig,
     audioFolders: List<VaultFolderInfo>,
     videoFolders: List<VaultFolderInfo>,
+    onCreateFolder: (MediaMode, String) -> Unit,
     onDismiss: () -> Unit,
     onOpenClipTrimmer: () -> Unit,
     onConfirmDownload: (DownloadConfig) -> Unit
 ) {
     var localConfig by remember(track.id) { mutableStateOf(initialConfig) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var createdLocalFolders by remember(track.id) { mutableStateOf<List<Pair<MediaMode, String>>>(emptyList()) }
     val foldersForMode = if (localConfig.mode == MediaMode.AUDIO) audioFolders else videoFolders
 
     ModalBottomSheet(
@@ -2233,13 +2242,58 @@ private fun PlayerDownloadOptionsSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
-                    Text("Carpeta", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                        Text("Carpeta", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    TextButton(onClick = { showCreateFolderDialog = !showCreateFolderDialog }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(if (showCreateFolderDialog) "Cerrar" else "Nueva")
+                    }
                 }
-                val folderOptions = remember(foldersForMode) { listOf<String?>(null) + foldersForMode.map { it.name } }
+                AnimatedVisibility(visible = showCreateFolderDialog) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = newFolderName,
+                            onValueChange = { newFolderName = it },
+                            singleLine = true,
+                            placeholder = { Text("Nombre de la nueva carpeta") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val trimmed = newFolderName.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onCreateFolder(localConfig.mode, trimmed)
+                                    createdLocalFolders = createdLocalFolders + (localConfig.mode to trimmed)
+                                    localConfig = localConfig.copy(customFolder = trimmed)
+                                    newFolderName = ""
+                                    showCreateFolderDialog = false
+                                }
+                            },
+                            enabled = newFolderName.trim().isNotEmpty()
+                        ) {
+                            Text("Crear")
+                        }
+                    }
+                }
+                val extraForMode = createdLocalFolders.filter { it.first == localConfig.mode }.map { it.second }
+                val folderOptions = remember(foldersForMode, extraForMode) {
+                    (listOf<String?>(null) + (foldersForMode.map { it.name } + extraForMode).distinct())
+                }
                 ChipRow(
                     items = folderOptions,
                     selected = localConfig.customFolder,

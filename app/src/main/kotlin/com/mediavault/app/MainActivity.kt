@@ -106,6 +106,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val accentColorArgb by viewModel.accentColorArgb.collectAsStateWithLifecycle()
+            val backgroundStyle by viewModel.backgroundStyle.collectAsStateWithLifecycle()
             val pendingApkPath by viewModel.pendingInstallApkPath.collectAsStateWithLifecycle()
 
             LaunchedEffect(pendingApkPath) {
@@ -114,10 +116,16 @@ class MainActivity : ComponentActivity() {
                 installUpdateApk(File(path))
             }
 
-            MediaVaultTheme(themeMode = themeMode) {
+            MediaVaultTheme(
+                themeMode = themeMode,
+                accentColorArgb = accentColorArgb,
+                backgroundStyle = backgroundStyle
+            ) {
                 YtDwRoot(
                     viewModel = viewModel,
                     themeMode = themeMode,
+                    accentColorArgb = accentColorArgb,
+                    backgroundStyle = backgroundStyle,
                     onRequestStoragePermission = { openAllFilesPermissionSettings() }
                 )
             }
@@ -189,6 +197,8 @@ private fun VaultTab.icon(): ImageVector = when (this) {
 private fun YtDwRoot(
     viewModel: VaultViewModel,
     themeMode: ThemeMode,
+    accentColorArgb: Int,
+    backgroundStyle: com.mediavault.app.data.BackgroundStyle,
     onRequestStoragePermission: () -> Unit
 ) {
     val context = LocalContext.current
@@ -467,6 +477,8 @@ private fun YtDwRoot(
                                             section = settingsSection,
                                             config = config,
                                             themeMode = themeMode,
+                                            accentColorArgb = accentColorArgb,
+                                            backgroundStyle = backgroundStyle,
                                             reduceAnimations = reduceAnimations,
                                             engineState = engineState,
                                             appUpdateState = appUpdateState,
@@ -480,6 +492,8 @@ private fun YtDwRoot(
                                             onSelectSection = viewModel::setSettingsSection,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onThemeChange = viewModel::setThemeMode,
+                                            onAccentColorChange = viewModel::setAccentColorArgb,
+                                            onBackgroundStyleChange = viewModel::setBackgroundStyle,
                                             onToggleReduceAnimations = viewModel::setReduceAnimations,
                                             onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
                                             onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
@@ -550,6 +564,7 @@ private fun YtDwRoot(
                 onPlayRelatedVideo = viewModel::playSearchResult,
                 onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig,
                 onDownloadOnlineClip = viewModel::downloadOnlineClip,
+                onCreateFolder = viewModel::createFolder,
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onExtendSleepTimerMinutes = viewModel::extendSleepTimerMinutes,
                 onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,

@@ -66,6 +66,28 @@ object UrlExtractor {
         }
     }
 
+    /**
+     * Identifica el nombre visible de la plataforma para mostrar retroalimentación clara
+     * al compartir o pegar enlaces (YouTube, TikTok, Twitch, etc.).
+     */
+    fun detectPlatformLabel(url: String): String? {
+        return try {
+            val uri = URI(url.trim())
+            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
+            when {
+                host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> "YouTube"
+                host == "tiktok.com" || host.endsWith(".tiktok.com") -> "TikTok"
+                host == "twitch.tv" || host.endsWith(".twitch.tv") -> "Twitch"
+                host == "soundcloud.com" || host.endsWith(".soundcloud.com") -> "SoundCloud"
+                host == "instagram.com" || host.endsWith(".instagram.com") -> "Instagram"
+                host == "x.com" || host == "twitter.com" || host.endsWith(".twitter.com") -> "X"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun isPlaylistUrl(url: String): Boolean {
         return try {
             val uri = URI(url.trim())

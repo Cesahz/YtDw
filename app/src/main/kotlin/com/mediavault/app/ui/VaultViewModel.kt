@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.exoplayer.ExoPlayer
 import com.mediavault.app.BuildConfig
 import com.mediavault.app.MediaVaultApp
+import com.mediavault.app.data.AccentPalette
+import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
@@ -91,6 +93,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val themeMode: StateFlow<ThemeMode> = app.configRepo.themeModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.OLED_DARK)
+
+    val accentColorArgb: StateFlow<Int> = app.configRepo.accentColorArgbFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccentPalette.DEFAULT_ACCENT_ARGB)
+
+    val backgroundStyle: StateFlow<BackgroundStyle> = app.configRepo.backgroundStyleFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BackgroundStyle.RIBBONS)
 
     val githubRepo: StateFlow<String> = app.configRepo.githubRepoFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BuildConfig.GITHUB_REPO)
@@ -357,6 +365,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             app.configRepo.saveThemeMode(mode)
+        }
+    }
+
+    fun setAccentColorArgb(argb: Int) {
+        viewModelScope.launch {
+            app.configRepo.saveAccentColorArgb(argb)
+        }
+    }
+
+    fun setBackgroundStyle(style: BackgroundStyle) {
+        viewModelScope.launch {
+            app.configRepo.saveBackgroundStyle(style)
         }
     }
 

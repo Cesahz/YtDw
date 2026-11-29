@@ -15,6 +15,7 @@ import com.mediavault.core.storage.VaultPathPolicy
 import com.mediavault.core.update.DeltaApkPatcher
 import com.mediavault.core.update.DeltaPatchResult
 import com.mediavault.core.update.GitHubReleaseParser
+import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -261,5 +262,12 @@ class V030CoreFeaturesTest {
             )
         )
         assertFalse(EngineDiagnostics.isYouTubeBotOrRateLimitError("ERROR: Video unavailable"))
+    }
+
+    @Test
+    fun urlExtractorDetectsYouTubeTikTokAndTwitchPlatforms() {
+        assertEquals("TikTok", UrlExtractor.detectPlatformLabel("https://vm.tiktok.com/ZM8abc123/"))
+        assertEquals("Twitch", UrlExtractor.detectPlatformLabel("https://www.twitch.tv/videos/123456789"))
+        assertEquals("YouTube", UrlExtractor.detectPlatformLabel("https://youtu.be/fregObNcHC8"))
     }
 }

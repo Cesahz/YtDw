@@ -11,8 +11,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,8 +24,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -60,17 +66,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mediavault.app.BuildConfig
+import com.mediavault.app.data.AccentPalette
+import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.ui.SettingsSection
 import com.mediavault.app.ui.components.ChipRow
+import com.mediavault.app.ui.components.ColorWheelPicker
 import com.mediavault.app.ui.components.EmptyState
+import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.SectionCard
 import com.mediavault.app.ui.components.SettingsCategoryRow
@@ -93,6 +104,8 @@ fun SettingsScreen(
     section: SettingsSection,
     config: DownloadConfig,
     themeMode: ThemeMode,
+    accentColorArgb: Int = AccentPalette.DEFAULT_ACCENT_ARGB,
+    backgroundStyle: BackgroundStyle = BackgroundStyle.RIBBONS,
     reduceAnimations: Boolean = false,
     engineState: EngineState,
     appUpdateState: AppUpdateState,
@@ -106,6 +119,8 @@ fun SettingsScreen(
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onAccentColorChange: (Int) -> Unit = {},
+    onBackgroundStyleChange: (BackgroundStyle) -> Unit = {},
     onToggleReduceAnimations: (Boolean) -> Unit = {},
     onCheckAppUpdate: () -> Unit,
     onDownloadAndInstallAppUpdate: () -> Unit,
@@ -197,9 +212,13 @@ fun SettingsScreen(
 
                 SettingsSection.APPEARANCE -> AppearanceSubScreen(
                     themeMode = themeMode,
+                    accentColorArgb = accentColorArgb,
+                    backgroundStyle = backgroundStyle,
                     reduceAnimations = reduceAnimations,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onThemeChange = onThemeChange,
+                    onAccentColorChange = onAccentColorChange,
+                    onBackgroundStyleChange = onBackgroundStyleChange,
                     onToggleReduceAnimations = onToggleReduceAnimations
                 )
 
@@ -706,12 +725,177 @@ private fun UpdatesSubScreen(
 @Composable
 private fun AppearanceSubScreen(
     themeMode: ThemeMode,
+    accentColorArgb: Int,
+    backgroundStyle: BackgroundStyle,
     reduceAnimations: Boolean,
     onBack: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onAccentColorChange: (Int) -> Unit,
+    onBackgroundStyleChange: (BackgroundStyle) -> Unit,
     onToggleReduceAnimations: (Boolean) -> Unit
 ) {
+    var showColorWheel by remember { mutableStateOf(false) }
+
     SubScreenHeader(title = "Apariencia", onBack = onBack)
+
+    // Color de acento personalizable: presets OLED curados + esfera HSV interactiva
+    SectionCard(
+        title = "Color de acento",
+        icon = Icons.Rounded.Palette,
+        trailing = if (accentColorArgb != AccentPalette.DEFAULT_ACCENT_ARGB) {
+            {
+                TextButton(onClick = { onAccentColorChange(AccentPalette.DEFAULT_ACCENT_ARGB) }) {
+                    Text("Restablecer")
+                }
+            }
+        } else null
+    ) {
+        Text(
+            text = "Elige un color predeterminado o ajusta el tono libremente en la esfera.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            for (preset in AccentPalette.presets) {
+                val selected = preset.argb == accentColorArgb
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.clickable { onAccentColorChange(preset.argb) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(preset.argb))
+                            .border(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        }
+                    }
+                    Text(
+                        text = preset.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = { showColorWheel = !showColorWheel },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (showColorWheel) "Ocultar esfera de color" else "Personalizar con esfera de color")
+        }
+
+        if (showColorWheel) {
+            Spacer(Modifier.height(14.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ColorWheelPicker(
+                    selectedColorArgb = accentColorArgb,
+                    onColorSelected = onAccentColorChange,
+                    wheelSize = 196.dp
+                )
+                Text(
+                    text = "Desliza sobre la esfera para ajustar el acento en tiempo real",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    // Estilo del fondo OLED animado (con vista previa en vivo)
+    SectionCard(
+        title = "Estilo de fondo OLED",
+        icon = Icons.Rounded.AutoAwesome
+    ) {
+        val styleRows = BackgroundStyle.entries.chunked(2)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (row in styleRows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    for (style in row) {
+                        val selected = style == backgroundStyle
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onBackgroundStyleChange(style) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                            border = BorderStroke(
+                                width = if (selected) 1.8.dp else 1.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                }
+                            )
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(68.dp)
+                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                ) {
+                                    ReactiveOledBackground(
+                                        selectedTabIndex = 0,
+                                        isActivityActive = true,
+                                        reduceAnimations = reduceAnimations,
+                                        backgroundStyle = style,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {}
+                                }
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = style.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = style.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     SectionCard(
         title = "Movimiento y rendimiento",
@@ -719,7 +903,7 @@ private fun AppearanceSubScreen(
     ) {
         ToggleRow(
             title = "Reducir animaciones",
-            subtitle = "Desactiva la nebulosa y partículas OLED para ahorrar batería",
+            subtitle = "Desactiva los efectos de fondo OLED para ahorrar batería",
             checked = reduceAnimations,
             onCheckedChange = onToggleReduceAnimations
         )
@@ -727,7 +911,7 @@ private fun AppearanceSubScreen(
 
     val descriptions = mapOf(
         ThemeMode.OLED_DARK to "Negro puro de alto contraste ideal para pantallas OLED",
-        ThemeMode.LIGHT to "Superficies claras con acento carmesí",
+        ThemeMode.LIGHT to "Superficies claras adaptadas a tu color de acento",
         ThemeMode.DYNAMIC to "Colores adaptados al fondo de pantalla del sistema"
     )
 
