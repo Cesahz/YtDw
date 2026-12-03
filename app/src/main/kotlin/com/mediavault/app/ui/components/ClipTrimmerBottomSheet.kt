@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LastPage
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.FirstPage
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -524,43 +522,12 @@ fun ClipTrimmerBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (allowModeSwitch) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                FilledTonalButton(
-                                    onClick = { selectedMode = MediaMode.AUDIO },
-                                    modifier = Modifier.weight(1f),
-                                    colors = if (selectedMode == MediaMode.AUDIO) {
-                                        ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    } else {
-                                        ButtonDefaults.filledTonalButtonColors()
-                                    }
-                                ) {
-                                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Audio")
-                                }
-                                FilledTonalButton(
-                                    onClick = { selectedMode = MediaMode.VIDEO },
-                                    modifier = Modifier.weight(1f),
-                                    colors = if (selectedMode == MediaMode.VIDEO) {
-                                        ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    } else {
-                                        ButtonDefaults.filledTonalButtonColors()
-                                    }
-                                ) {
-                                    Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Video MP4")
-                                }
-                            }
+                            MediaModeSegmentedSwitch(
+                                selectedMode = selectedMode,
+                                onSelectMode = { selectedMode = it },
+                                audioLabel = "Audio",
+                                videoLabel = "Video MP4"
+                            )
                         }
 
                         // Bloque de línea de tiempo interactiva con aguja playhead en tiempo real

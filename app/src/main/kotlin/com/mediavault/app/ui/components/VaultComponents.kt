@@ -6,11 +6,13 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.VideoFile
@@ -131,6 +133,116 @@ fun ScreenTitle(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+/**
+ * Interruptor segmentado de alto contraste para distinguir de inmediato entre Solo Audio y Video MP4.
+ * La opción activa usa relleno sólido en color de acento con texto/ícono de alto contraste y marca de
+ * verificación; la inactiva queda transparente y atenuada para evitar descargas en formato equivocado.
+ */
+@Composable
+fun MediaModeSegmentedSwitch(
+    selectedMode: MediaMode,
+    onSelectMode: (MediaMode) -> Unit,
+    modifier: Modifier = Modifier,
+    audioLabel: String = "Solo Audio",
+    videoLabel: String = "Video MP4"
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MediaModeSegmentOption(
+                label = audioLabel,
+                icon = Icons.Rounded.AudioFile,
+                selected = selectedMode == MediaMode.AUDIO,
+                onClick = { onSelectMode(MediaMode.AUDIO) },
+                modifier = Modifier.weight(1f)
+            )
+            MediaModeSegmentOption(
+                label = videoLabel,
+                icon = Icons.Rounded.VideoFile,
+                selected = selectedMode == MediaMode.VIDEO,
+                onClick = { onSelectMode(MediaMode.VIDEO) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaModeSegmentOption(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "mediaModeContainer"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "mediaModeContent"
+    )
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        shadowElevation = if (selected) 3.dp else 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (selected) {
+                Spacer(Modifier.width(5.dp))
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
         }
     }
 }

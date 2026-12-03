@@ -1684,4 +1684,53 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Cola de reproducción (1)").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Más opciones de pista").assertIsDisplayed()
     }
+
+    @Test
+    fun homeScreenSegmentedModeSwitchTogglesBetweenSoloAudioAndVideoMp4() {
+        var config by mutableStateOf(DownloadConfig(mode = MediaMode.AUDIO))
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                HomeScreen(
+                    urlInput = "https://youtu.be/dQw4w9WgXcQ",
+                    searchQuery = "",
+                    searchResults = emptyList(),
+                    recentSearches = emptyList(),
+                    isSearching = false,
+                    searchError = null,
+                    isResolvingLinks = false,
+                    config = config,
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.12.01"),
+                    appUpdateState = AppUpdateState(currentVersion = "0.3.0"),
+                    tasks = emptyList(),
+                    vaultItemCount = 3,
+                    foldersForMode = emptyList(),
+                    hasStoragePermission = true,
+                    onUrlChange = {},
+                    onSearchQueryChange = {},
+                    onSubmitSearch = {},
+                    onClearSearch = {},
+                    onClearRecentSearches = {},
+                    onPlaySearchResult = {},
+                    onDownloadSearchResult = { _, _ -> },
+                    onUpdateConfig = { config = it(config) },
+                    onEnqueue = {},
+                    onCreateFolder = { _, _ -> },
+                    onRequestStoragePermission = {},
+                    onOpenUpdates = {},
+                    onOpenQueue = {},
+                    onOpenVault = {}
+                )
+            }
+        }
+
+        // Cambiar mediante el interruptor segmentado de alto contraste a Video MP4 y volver a Solo Audio
+        composeRule.onNodeWithText("Video MP4").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(MediaMode.VIDEO, config.mode)
+
+        composeRule.onNodeWithText("Solo Audio").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(MediaMode.AUDIO, config.mode)
+    }
 }

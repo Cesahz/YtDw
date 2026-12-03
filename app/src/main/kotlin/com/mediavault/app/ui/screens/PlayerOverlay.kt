@@ -62,7 +62,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
@@ -163,6 +162,7 @@ import com.mediavault.app.player.SleepTimerState
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.ClipTrimmerBottomSheet
 import com.mediavault.app.ui.components.LocalMediaThumbnail
+import com.mediavault.app.ui.components.MediaModeSegmentedSwitch
 import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.SheetActionRow
@@ -2365,43 +2365,12 @@ private fun PlayerDownloadOptionsSheet(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = { localConfig = localConfig.copy(mode = MediaMode.AUDIO, customFolder = null) },
-                    modifier = Modifier.weight(1f),
-                    colors = if (localConfig.mode == MediaMode.AUDIO) {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    } else {
-                        ButtonDefaults.filledTonalButtonColors()
-                    }
-                ) {
-                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Solo Audio")
+            MediaModeSegmentedSwitch(
+                selectedMode = localConfig.mode,
+                onSelectMode = { chosen ->
+                    localConfig = localConfig.copy(mode = chosen, customFolder = null)
                 }
-                FilledTonalButton(
-                    onClick = { localConfig = localConfig.copy(mode = MediaMode.VIDEO, customFolder = null) },
-                    modifier = Modifier.weight(1f),
-                    colors = if (localConfig.mode == MediaMode.VIDEO) {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    } else {
-                        ButtonDefaults.filledTonalButtonColors()
-                    }
-                ) {
-                    Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Video MP4")
-                }
-            }
+            )
 
             if (localConfig.mode == MediaMode.AUDIO) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

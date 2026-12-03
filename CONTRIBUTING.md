@@ -1,50 +1,82 @@
 # Guía de contribución — YtDw
 
-Este documento establece los lineamientos técnicos, el flujo de ramas y los criterios de verificación requeridos para proponer mejoras, correcciones o nuevas funcionalidades en **YtDw** (mantenido por **Cesahz**).
+Este documento define la arquitectura, el flujo de ramas, los contratos de rendimiento y los criterios de verificación requeridos para proponer mejoras, correcciones o nuevas funcionalidades en **YtDw** (mantenido por **Cesahz** bajo licencia **GNU GPLv3**).
 
 ---
 
 ## Requisitos del entorno
 
 - **JDK 17** (Eclipse Temurin recomendado).
-- **Android SDK** con `platform-tools`, `platforms;android-36` y `build-tools;36.0.0`.
-- La compilación y la ejecución completa de pruebas unitarias y de interfaz se realizan desde línea de comandos mediante Gradle, sin requerir emulador ni Android Studio.
+- **Android SDK** con `platform-tools`, `platforms;android-36` y `build-tools;35.0.0` (o superior).
+- **Python 3.10+** (opcional, únicamente si se prueban localmente los parches delta en `scripts/build_apk_delta.py`).
+- Todas las pruebas unitarias (`:core`) y de interfaz Jetpack Compose + Robolectric (`:app`) se ejecutan desde línea de comandos mediante Gradle, sin requerir emulador ni Android Studio.
+
+---
+
+## Estructura del repositorio
+
+```text
+YtDw/
+├── core/                       # Lógica pura Kotlin/JVM (URLs, yt-dlp/FFmpeg, cola, ClipRange, DeltaApkPatcher)
+├── app/                        # Aplicación Android (Compose M3, Media3, Room, DataStore, servicios)
+├── scripts/                    # Utilidades de build y generación de parches delta (.ydelta)
+├── docs/releases/              # Notas de versión sincronizadas automáticamente dentro de la app
+└── .github/workflows/          # Integración continua (ci.yml) y publicación firmada + delta (release.yml)
+```
 
 ---
 
 ## Política de ramas y ciclo de publicación
 
-La rama `main` contiene exclusivamente código estable y validado en dispositivo real. No se aceptan commits ni desarrollo directo sobre `main`.
+La rama `main` contiene exclusivamente código estable y validado en dispositivo real. No se realizan commits ni desarrollo directo sobre `main`.
 
-1. **Ramas de trabajo**: todo cambio debe partir de `develop` utilizando una rama descriptiva (`feat/*`, `fix/*`, `refactor/*` o `docs/*`):
+1. **Ramas de trabajo**: todo cambio debe partir de `develop` utilizando una rama descriptiva (`feat/*`, `fix/*`, `perf/*`, `refactor/*` o `docs/*`):
    ```bash
    git checkout develop
    git checkout -b fix/nombre-descriptivo
    ```
 2. **Separación arquitectónica**:
-   - `:core`: lógica de negocio pura en Kotlin/JVM sin dependencias de Android. Cualquier modificación debe incluir cobertura unitaria en `core/src/test/`.
-   - `:app`: capa Android (Jetpack Compose Material 3, Media3, Room, DataStore y servicios en segundo plano). Toda pantalla nueva, hoja modal o flujo crítico debe cubrirse en `app/src/test/kotlin/com/mediavault/app/ui/YtDwUiTest.kt`.
-3. **Verificación previa obligatoria**: antes de abrir un Pull Request hacia `develop` o preparar una compilación preliminar, se deben ejecutar y aprobar sin errores ni advertencias de compilación:
+   - **`:core`**: lógica de negocio pura en Kotlin/JVM sin dependencias de Android. Todo cambio debe incluir pruebas unitarias determinísticas en `core/src/test/`.
+   - **`:app`**: capa Android (Jetpack Compose Material 3, Media3, Room, DataStore y servicios en segundo plano). Toda pantalla nueva, hoja modal o flujo crítico debe cubrirse en `app/src/test/kotlin/com/mediavault/app/ui/YtDwUiTest.kt`.
+3. **Verificación previa obligatoria**: antes de abrir un Pull Request hacia `develop` o etiquetar una versión preliminar, se deben aprobar con cero errores y cero advertencias de compilación Kotlin:
    ```bat
    gradlew.bat :core:test
    gradlew.bat :app:testDebugUnitTest
    gradlew.bat :app:assembleDebug
    ```
-4. **Integración continua**: los envíos a `develop` y los Pull Requests ejecutan automáticamente el workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
-5. **Validación mediante Release Candidate (`vX.Y.Z-rc.N`)**: antes de promover una versión a `main`, el mantenedor publica un tag preliminar desde `develop` (`vX.Y.Z-rc.1`). GitHub Actions genera un pre-release firmado destinado únicamente a dispositivos con el canal preliminar habilitado.
-6. **Promoción estable (`vX.Y.Z`)**: una vez verificado el Release Candidate en dispositivo real, se documentan las notas de versión en `docs/releases/vX.Y.Z.md`, se actualiza `README.md`, se fusiona `develop` en `main` y se publica el tag estable `vX.Y.Z`.
+4. **Integración continua**: cada envío a `develop` y cada Pull Request ejecuta automáticamente [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+5. **Validación mediante Release Candidate (`vX.Y.Z-rc.N`)**: antes de promover una versión a `main`, se publica un tag preliminar desde `develop` (`vX.Y.Z-rc.1`, `vX.Y.Z-rc.2`, ...). GitHub Actions construye el APK firmado y el parche delta `.ydelta` desde la versión previa para probarlo en dispositivo real con el canal preliminar habilitado.
+6. **Promoción estable (`vX.Y.Z`)**: una vez validado en hardware real, se actualizan las notas en `docs/releases/vX.Y.Z.md`, `README.md`, `CONTRIBUTING.md` (si aplica) y se incrementa `versionCode` por encima del último RC; luego se fusiona `develop` en `main` mediante `git merge --ff-only develop` y se publica el tag anotado `vX.Y.Z`.
+
+---
+
+## Contratos técnicos y de rendimiento
+
+Para preservar la fluidez y la autonomía del dispositivo, toda contribución debe respetar estos principios:
+
+- **Consumo de batería y CPU**:
+  - Nunca ejecutar dos fondos OLED animados de forma simultánea: si una pantalla modal o el reproductor expandido cubren la raíz, el fondo inferior debe quedar pausado.
+  - Las animaciones ambientales decorativas deben ejecutarse en fase de dibujo (`Canvas` sin recomposiciones Compose), alineadas a `<= 30 FPS` según la tasa real del panel, y detenerse por completo en segundo plano, con pantalla apagada, con *Reducir animaciones* o con el modo **Ahorro de batería** del sistema.
+  - No realizar sondeos periódicos de reproducción (`positionMs`) mientras la actividad esté en `onStop`. Aislar flujos de alta frecuencia para no recomponer la raíz (`YtDwRoot`).
+  - Liberar efectos nativos de audio (`Equalizer` / `BassBoost`) cuando el perfil activo sea `Normal`.
+- **Evolución de almacenamiento y caché**:
+  - Toda evolución de esquema en Room debe usar migraciones estrictamente aditivas (`ALTER TABLE ... ADD COLUMN ... DEFAULT ...` o tablas nuevas). Está prohibido usar `fallbackToDestructiveMigration()` en producción.
+  - Respetar la raíz unificada `Download/YtDw/` y mantener compatibilidad con archivos existentes.
+- **Pruebas UI en Robolectric**:
+  - Evitar apilar `AlertDialog` encima de `ModalBottomSheet` (usar secciones desplegables en línea dentro de la hoja modal) para prevenir bloqueos de sincronización en Compose/Espresso y ofrecer una experiencia más fluida.
 
 ---
 
 ## Estándar de estilo y redacción
 
-- **Commits**: utilizar [Conventional Commits](https://www.conventionalcommits.org/) en minúsculas y sin emojis (`feat(scope): ...`, `fix(scope): ...`, `refactor(scope): ...`, `test(scope): ...`, `docs(scope): ...`, `ci(scope): ...`, `chore(scope): ...`).
-- **Documentación y notas de versión**: redacción impersonal, precisa y profesional, sin emojis ni compromisos sobre versiones no publicadas.
-- **Interfaz**: español universal con ortografía completa y estética Negro OLED (`#000000`) con acento carmesí (`#FF3B4E`), respetando el ajuste *Reducir animaciones*.
+- **Commits**: utilizar [Conventional Commits](https://www.conventionalcommits.org/) en minúsculas y sin emojis (`feat(scope): ...`, `fix(scope): ...`, `perf(scope): ...`, `refactor(scope): ...`, `test(scope): ...`, `docs(scope): ...`, `ci(scope): ...`, `chore(scope): ...`).
+- **Documentación y notas de versión**: redacción impersonal, precisa y profesional, sin emojis ni promesas sobre funciones aún no publicadas.
+- **Interfaz**: español universal con ortografía completa, estética Negro OLED puro (`#000000`) con acento personalizable (Carmesí `#FF3B4E` por defecto) y controles de alto contraste.
 
 ---
 
-## Seguridad e integridad de lanzamientos
+## Seguridad, integridad de lanzamientos y licencia
 
 - Está estrictamente prohibido incluir archivos `.jks`, `.keystore`, binarios `.apk`/`.aab`, contraseñas, tokens o rutas locales de equipos en el control de versiones.
-- Todos los lanzamientos oficiales y preliminares firmados (`v*`) se construyen y firman exclusivamente a través de GitHub Actions con el certificado de producción, preservando la compatibilidad de actualizaciones directas dentro de la aplicación.
+- Todos los lanzamientos oficiales y preliminares firmados (`v*`) se construyen y firman con el certificado de producción mediante [`.github/workflows/release.yml`](.github/workflows/release.yml), garantizando compatibilidad de actualizaciones directas y generación automática de parches delta `.ydelta`.
+- Al contribuir a **YtDw**, aceptas que tus aportes se distribuyan bajo la licencia **GNU General Public License v3.0 (GPLv3)** descrita en [LICENSE](LICENSE).

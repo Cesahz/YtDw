@@ -29,7 +29,6 @@ import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -90,6 +88,7 @@ import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.ui.components.ChipRow
+import com.mediavault.app.ui.components.MediaModeSegmentedSwitch
 import com.mediavault.app.ui.components.PrimaryActionButton
 import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.SectionCard
@@ -648,26 +647,13 @@ fun HomeScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Selector directo Audio / Video
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ModeSelectorTile(
-                    label = "Solo Audio",
-                    icon = Icons.Rounded.AudioFile,
-                    selected = config.mode == MediaMode.AUDIO,
-                    onClick = { onUpdateConfig { it.copy(mode = MediaMode.AUDIO, customFolder = null) } },
-                    modifier = Modifier.weight(1f)
-                )
-                ModeSelectorTile(
-                    label = "Video MP4",
-                    icon = Icons.Rounded.VideoFile,
-                    selected = config.mode == MediaMode.VIDEO,
-                    onClick = { onUpdateConfig { it.copy(mode = MediaMode.VIDEO, customFolder = null) } },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            // Interruptor segmentado de alto contraste Audio / Video MP4
+            MediaModeSegmentedSwitch(
+                selectedMode = config.mode,
+                onSelectMode = { chosen ->
+                    onUpdateConfig { it.copy(mode = chosen, customFolder = null) }
+                }
+            )
 
             Spacer(Modifier.height(12.dp))
 
@@ -805,25 +791,12 @@ fun HomeScreen(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ModeSelectorTile(
-                        label = "Solo Audio",
-                        icon = Icons.Rounded.AudioFile,
-                        selected = sheetConfig.mode == MediaMode.AUDIO,
-                        onClick = { sheetConfig = sheetConfig.copy(mode = MediaMode.AUDIO, customFolder = null) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ModeSelectorTile(
-                        label = "Video MP4",
-                        icon = Icons.Rounded.VideoFile,
-                        selected = sheetConfig.mode == MediaMode.VIDEO,
-                        onClick = { sheetConfig = sheetConfig.copy(mode = MediaMode.VIDEO, customFolder = null) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                MediaModeSegmentedSwitch(
+                    selectedMode = sheetConfig.mode,
+                    onSelectMode = { chosen ->
+                        sheetConfig = sheetConfig.copy(mode = chosen, customFolder = null)
+                    }
+                )
 
                 if (sheetConfig.mode == MediaMode.AUDIO) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -932,6 +905,13 @@ fun HomeScreen(
                     text = "Opciones de descarga",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface
+                )
+
+                MediaModeSegmentedSwitch(
+                    selectedMode = config.mode,
+                    onSelectMode = { chosen ->
+                        onUpdateConfig { it.copy(mode = chosen, customFolder = null) }
+                    }
                 )
 
                 if (config.mode == MediaMode.AUDIO) {
@@ -1304,58 +1284,4 @@ fun DuplicateConflictDialog(
             }
         }
     )
-}
-
-@Composable
-private fun ModeSelectorTile(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val container = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val border = if (selected) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-    }
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
-        color = container,
-        border = BorderStroke(1.dp, border)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.size(8.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium,
-                color = contentColor,
-                maxLines = 1
-            )
-        }
-    }
 }
