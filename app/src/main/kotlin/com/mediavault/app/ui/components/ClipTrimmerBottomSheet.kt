@@ -2,6 +2,7 @@ package com.mediavault.app.ui.components
 
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.view.LayoutInflater
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -76,6 +77,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.mediavault.app.R
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.MediaMode
 import kotlinx.coroutines.Dispatchers
@@ -363,7 +365,11 @@ fun ClipTrimmerBottomSheet(
                     if (activePlayer != null) {
                         AndroidView(
                             factory = { ctx ->
-                                PlayerView(ctx).apply {
+                                val inflated = runCatching {
+                                    LayoutInflater.from(ctx)
+                                        .inflate(R.layout.ytdw_texture_player_view, null, false) as? PlayerView
+                                }.getOrNull()
+                                (inflated ?: PlayerView(ctx)).apply {
                                     useController = false
                                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                                     player = activePlayer

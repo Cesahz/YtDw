@@ -1630,4 +1630,58 @@ class YtDwUiTest {
         composeRule.onNodeWithContentDescription("Más opciones de pista").assertIsDisplayed()
         composeRule.onNodeWithText("Recortar clip").assertIsDisplayed()
     }
+
+    @Test
+    fun unifiedVideoStageSwitchesSmoothlyBetweenFullscreenAndNormalMode() {
+        val videoTrack = PlayableTrack(
+            id = "local_fs_1",
+            title = "Video Vertical TikTok",
+            subtitle = "General • 0:30",
+            sourceUri = "/storage/emulated/0/Download/YtDw/video/General/Video Vertical TikTok.mp4",
+            isLocal = true,
+            isVideo = true,
+            folderName = "General"
+        )
+        var fullscreen by mutableStateOf(true)
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = PlayerUiState(
+                        queueState = PlaybackQueueState.fromTracks(listOf(videoTrack)),
+                        currentTrack = videoTrack,
+                        isPlaying = false,
+                        durationMs = 30_000L,
+                        videoWidth = 1080,
+                        videoHeight = 1920,
+                        isExpanded = true,
+                        isFullscreenVideo = fullscreen
+                    ),
+                    exoPlayer = null,
+                    reduceAnimations = true,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = { fullscreen = it },
+                    onSwitchOnlineMode = {}
+                )
+            }
+        }
+
+        // En pantalla completa se muestra el botón para salir y no el panel inferior
+        composeRule.onNodeWithContentDescription("Salir de pantalla completa").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Cola de reproducción (1)").fetchSemanticsNodes().size)
+
+        // Salir de pantalla completa restaura el modo normal sobre el mismo stage unificado
+        composeRule.onNodeWithContentDescription("Salir de pantalla completa").performClick()
+        composeRule.waitForIdle()
+        assertEquals(false, fullscreen)
+        composeRule.onNodeWithText("Cola de reproducción (1)").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Más opciones de pista").assertIsDisplayed()
+    }
 }

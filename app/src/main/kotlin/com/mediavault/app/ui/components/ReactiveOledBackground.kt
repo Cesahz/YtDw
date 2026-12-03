@@ -1,5 +1,7 @@
 package com.mediavault.app.ui.components
 
+import android.content.Context
+import android.os.PowerManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -26,6 +28,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -38,6 +42,8 @@ import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sin
 
 private data class StardustParticle(
@@ -97,6 +103,40 @@ fun rememberIsAppForegroundOrWindowVisible(): Boolean {
 }
 
 /**
+ * Calcula un intervalo de actualización ambiental alineado con la tasa real del panel del usuario
+ * (60 Hz, 90 Hz, 120 Hz o variable) sin superar nunca 30 FPS para el fondo decorativo.
+ * El resto de la UI, desplazamientos y video se mantienen en la tasa nativa del dispositivo.
+ */
+@Composable
+fun rememberAmbientFrameDelayMs(): Long {
+    val view = LocalView.current
+    val displayHz = runCatching { view.display?.refreshRate ?: 60f }
+        .getOrDefault(60f)
+        .coerceIn(30f, 240f)
+    return remember(displayHz) {
+        val divider = (displayHz / 30f).roundToInt().coerceAtLeast(1)
+        val effectiveFps = (displayHz / divider).coerceIn(15f, 30f)
+        (1000f / effectiveFps).roundToLong().coerceIn(33L, 67L)
+    }
+}
+
+/**
+ * Detecta si el dispositivo tiene activo el modo Ahorro de batería del sistema para
+ * pausar automáticamente animaciones ambientales decorativas.
+ */
+@Composable
+fun rememberIsPowerSaveMode(): Boolean {
+    val context = LocalContext.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    return remember(context, lifecycleState) {
+        runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isPowerSaveMode == true
+        }.getOrDefault(false)
+    }
+}
+
+/**
  * Fondo OLED vivo inspirado en consolas de nueva generación (PS5 / Xbox):
  * - Base negro puro (#000000) con 3 cintas de seda luminosas carmesí en flujo diagonal continuo.
  * - 30 partículas tipo polvo estelar / bokeh en 3 planos de profundidad ascendiendo suavemente.
@@ -142,7 +182,9 @@ fun ReactiveOledBackground(
     val ribbonPathC = remember { Path() }
 
     val isUiVisible = rememberIsAppForegroundOrWindowVisible()
-    val shouldAnimate = !reduceAnimations && !paused && isUiVisible
+    val isPowerSave = rememberIsPowerSaveMode()
+    val ambientFrameMs = rememberAmbientFrameDelayMs()
+    val shouldAnimate = !reduceAnimations && !paused && isUiVisible && !isPowerSave
 
     val tabParallax by animateFloatAsState(
         targetValue = if (!shouldAnimate) 0f else (selectedTabIndex - 1.5f),
@@ -171,14 +213,13 @@ fun ReactiveOledBackground(
         }
     }
 
-    // Reloj único a ~30 FPS leído únicamente en fase de dibujo (Canvas) -> 0 recomposiciones/s y ~80% menos CPU/GPU
+    // Reloj único adaptado al refresco del panel (<= 30 FPS) leído solo en fase de dibujo (0 recomposiciones/s)
     val ambientClockMs = remember { mutableLongStateOf(1_800L) }
-    LaunchedEffect(shouldAnimate) {
+    LaunchedEffect(shouldAnimate, ambientFrameMs) {
         if (!shouldAnimate) return@LaunchedEffect
-        val frameMs = 33L
         while (isActive) {
-            delay(frameMs)
-            ambientClockMs.longValue = (ambientClockMs.longValue + frameMs) % 224_000L
+            delay(ambientFrameMs)
+            ambientClockMs.longValue = (ambientClockMs.longValue + ambientFrameMs) % 224_000L
         }
     }
 
