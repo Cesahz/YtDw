@@ -4,12 +4,14 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +41,82 @@ data class DownloadedMediaEntity(
     val folderName: String,
     val filePath: String,
     val updatedAtMillis: Long
+)
+
+/**
+ * Índice evolutivo de metadatos locales (`v3`, migración estrictamente aditiva).
+ * Guarda huella de archivo (`fileSizeBytes`, `lastModifiedMillis`) para evitar re-lecturas de
+ * `MediaMetadataRetriever` y preservar ediciones manuales y campos futuros (`variantTag`).
+ */
+@Entity(tableName = "local_media_metadata")
+data class LocalMediaMetadataEntity(
+    @PrimaryKey val filePath: String,
+    val fileSizeBytes: Long,
+    val lastModifiedMillis: Long,
+    val durationMs: Long,
+    val artist: String? = null,
+    val album: String? = null,
+    val cleanTitle: String? = null,
+    val variantTag: String? = null,
+    val customCoverPath: String? = null,
+    val mimeType: String? = null,
+    val sourceType: String = SOURCE_VAULT,
+    val isHidden: Boolean = false,
+    val indexedAtMillis: Long = 0L
+) {
+    companion object {
+        const val SOURCE_VAULT: String = "VAULT"
+        const val SOURCE_MAPPED_EXTERNAL: String = "MAPPED_EXTERNAL"
+    }
+}
+
+/**
+ * Playlist virtual que referencia archivos sin duplicar un solo byte en disco.
+ * Incluye la lista fija de Favoritas (`isFavorites = true`) y listas personalizadas con orden persistente.
+ */
+@Entity(tableName = "user_playlists")
+data class UserPlaylistEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val isFavorites: Boolean = false,
+    val sortMode: String = SORT_CUSTOM,
+    val coverPath: String? = null,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long
+) {
+    companion object {
+        const val SORT_CUSTOM: String = "CUSTOM"
+        const val SORT_RECENT: String = "RECENT"
+        const val SORT_TITLE: String = "TITLE"
+        const val SORT_DURATION: String = "DURATION"
+    }
+}
+
+/**
+ * Relación ordenada entre una playlist virtual y cada archivo multimedia (`position` persistente).
+ */
+@Entity(
+    tableName = "playlist_entries",
+    primaryKeys = ["playlistId", "filePath"],
+    indices = [Index(value = ["playlistId"])]
+)
+data class PlaylistEntryEntity(
+    val playlistId: Long,
+    val filePath: String,
+    val position: Int,
+    val addedAtMillis: Long
+)
+
+/**
+ * Carpeta externa local del teléfono vinculada/mapeada sin copiar ni mover archivos manualmente.
+ */
+@Entity(tableName = "mapped_folders")
+data class MappedFolderEntity(
+    @PrimaryKey val dirPath: String,
+    val displayName: String,
+    val includeAudio: Boolean = true,
+    val includeVideo: Boolean = false,
+    val addedAtMillis: Long
 )
 
 @Dao
@@ -81,14 +159,135 @@ interface DownloadedMediaDao {
     suspend fun migrateRootPrefix(oldPrefix: String, newPrefix: String)
 }
 
+@Dao
+interface LocalMediaMetadataDao {
+    @Query("SELECT * FROM local_media_metadata")
+    fun observeAll(): Flow<List<LocalMediaMetadataEntity>>
+
+    @Query("SELECT * FROM local_media_metadata")
+    suspend fun getAllOnce(): List<LocalMediaMetadataEntity>
+
+    @Query("SELECT * FROM local_media_metadata WHERE filePath = :filePath LIMIT 1")
+    suspend fun getByPath(filePath: String): LocalMediaMetadataEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LocalMediaMetadataEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<LocalMediaMetadataEntity>)
+
+    @Query("DELETE FROM local_media_metadata WHERE filePath = :filePath")
+    suspend fun deleteByPath(filePath: String)
+
+    @Query("UPDATE local_media_metadata SET filePath = :newPath WHERE filePath = :oldPath")
+    suspend fun updateFilePath(oldPath: String, newPath: String)
+}
+
+@Dao
+interface UserPlaylistDao {
+    @Query("SELECT * FROM user_playlists ORDER BY isFavorites DESC, updatedAtMillis DESC, name ASC")
+    fun observePlaylists(): Flow<List<UserPlaylistEntity>>
+
+    @Query("SELECT * FROM user_playlists ORDER BY isFavorites DESC, updatedAtMillis DESC, name ASC")
+    suspend fun getPlaylistsOnce(): List<UserPlaylistEntity>
+
+    @Query("SELECT * FROM user_playlists WHERE isFavorites = 1 LIMIT 1")
+    suspend fun getFavoritesPlaylistOnce(): UserPlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylist(playlist: UserPlaylistEntity): Long
+
+    @Query("UPDATE user_playlists SET name = :name, updatedAtMillis = :updatedAt WHERE id = :playlistId")
+    suspend fun renamePlaylist(playlistId: Long, name: String, updatedAt: Long)
+
+    @Query("UPDATE user_playlists SET sortMode = :sortMode, updatedAtMillis = :updatedAt WHERE id = :playlistId")
+    suspend fun updateSortMode(playlistId: Long, sortMode: String, updatedAt: Long)
+
+    @Query("UPDATE user_playlists SET updatedAtMillis = :updatedAt WHERE id = :playlistId")
+    suspend fun touchPlaylist(playlistId: Long, updatedAt: Long)
+
+    @Query("DELETE FROM user_playlists WHERE id = :playlistId AND isFavorites = 0")
+    suspend fun deletePlaylist(playlistId: Long)
+
+    @Query("SELECT * FROM playlist_entries ORDER BY playlistId ASC, position ASC, addedAtMillis ASC")
+    fun observeAllEntries(): Flow<List<PlaylistEntryEntity>>
+
+    @Query("SELECT * FROM playlist_entries WHERE playlistId = :playlistId ORDER BY position ASC, addedAtMillis ASC")
+    suspend fun getEntriesForPlaylistOnce(playlistId: Long): List<PlaylistEntryEntity>
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlistId = :playlistId")
+    suspend fun getMaxPosition(playlistId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEntryIgnore(entry: PlaylistEntryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEntries(entries: List<PlaylistEntryEntity>)
+
+    @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId AND filePath = :filePath")
+    suspend fun deleteEntry(playlistId: Long, filePath: String)
+
+    @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId")
+    suspend fun deleteAllEntriesForPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM playlist_entries WHERE filePath = :filePath")
+    suspend fun deletePathFromAllPlaylists(filePath: String)
+
+    @Query("UPDATE OR IGNORE playlist_entries SET filePath = :newPath WHERE filePath = :oldPath")
+    suspend fun updateFilePathInEntries(oldPath: String, newPath: String)
+
+    @Transaction
+    suspend fun replaceOrder(playlistId: Long, orderedPaths: List<String>, now: Long) {
+        val existingByPath = getEntriesForPlaylistOnce(playlistId).associateBy { it.filePath }
+        deleteAllEntriesForPlaylist(playlistId)
+        val rebuilt = orderedPaths.distinct().mapIndexed { index, path ->
+            PlaylistEntryEntity(
+                playlistId = playlistId,
+                filePath = path,
+                position = index,
+                addedAtMillis = existingByPath[path]?.addedAtMillis ?: now
+            )
+        }
+        if (rebuilt.isNotEmpty()) {
+            upsertEntries(rebuilt)
+        }
+        updateSortMode(playlistId, UserPlaylistEntity.SORT_CUSTOM, now)
+    }
+}
+
+@Dao
+interface MappedFolderDao {
+    @Query("SELECT * FROM mapped_folders ORDER BY displayName ASC")
+    fun observeAll(): Flow<List<MappedFolderEntity>>
+
+    @Query("SELECT * FROM mapped_folders ORDER BY displayName ASC")
+    suspend fun getAllOnce(): List<MappedFolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(folder: MappedFolderEntity)
+
+    @Query("DELETE FROM mapped_folders WHERE dirPath = :dirPath")
+    suspend fun deleteByPath(dirPath: String)
+}
+
 @Database(
-    entities = [DownloadRecordEntity::class, DownloadedMediaEntity::class],
-    version = 2,
+    entities = [
+        DownloadRecordEntity::class,
+        DownloadedMediaEntity::class,
+        LocalMediaMetadataEntity::class,
+        UserPlaylistEntity::class,
+        PlaylistEntryEntity::class,
+        MappedFolderEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class VaultDatabase : RoomDatabase() {
     abstract fun downloadRecordDao(): DownloadRecordDao
     abstract fun downloadedMediaDao(): DownloadedMediaDao
+    abstract fun localMediaMetadataDao(): LocalMediaMetadataDao
+    abstract fun userPlaylistDao(): UserPlaylistDao
+    abstract fun mappedFolderDao(): MappedFolderDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -110,13 +309,77 @@ abstract class VaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_media_metadata` (
+                        `filePath` TEXT NOT NULL,
+                        `fileSizeBytes` INTEGER NOT NULL,
+                        `lastModifiedMillis` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `artist` TEXT,
+                        `album` TEXT,
+                        `cleanTitle` TEXT,
+                        `variantTag` TEXT,
+                        `customCoverPath` TEXT,
+                        `mimeType` TEXT,
+                        `sourceType` TEXT NOT NULL,
+                        `isHidden` INTEGER NOT NULL,
+                        `indexedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`filePath`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_playlists` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `isFavorites` INTEGER NOT NULL,
+                        `sortMode` TEXT NOT NULL,
+                        `coverPath` TEXT,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playlist_entries` (
+                        `playlistId` INTEGER NOT NULL,
+                        `filePath` TEXT NOT NULL,
+                        `position` INTEGER NOT NULL,
+                        `addedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`playlistId`, `filePath`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_playlist_entries_playlistId` ON `playlist_entries` (`playlistId`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mapped_folders` (
+                        `dirPath` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `includeAudio` INTEGER NOT NULL,
+                        `includeVideo` INTEGER NOT NULL,
+                        `addedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`dirPath`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun build(context: Context): VaultDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 VaultDatabase::class.java,
                 "media_vault.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

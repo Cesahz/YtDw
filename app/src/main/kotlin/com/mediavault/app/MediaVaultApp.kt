@@ -7,6 +7,8 @@ import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.DownloadRecordEntity
 import com.mediavault.app.data.LocalCoverArtStore
+import com.mediavault.app.data.LocalMetadataIndexer
+import com.mediavault.app.data.UserPlaylistEntity
 import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.app.engine.AndroidEngineBridge
@@ -65,6 +67,8 @@ class MediaVaultApp : Application() {
         private set
     lateinit var libraryRepo: VaultLibraryRepository
         private set
+    lateinit var metadataIndexer: LocalMetadataIndexer
+        private set
     lateinit var engineBridge: AndroidEngineBridge
         private set
     lateinit var searchRepo: YouTubeSearchRepository
@@ -97,6 +101,7 @@ class MediaVaultApp : Application() {
         diagnosticLogger = DiagnosticLogger(this)
         coverArtStore = LocalCoverArtStore(this, vaultPolicy.coversDir())
         libraryRepo = VaultLibraryRepository(this, vaultPolicy)
+        metadataIndexer = LocalMetadataIndexer(database.localMediaMetadataDao())
         engineBridge = AndroidEngineBridge(
             context = this,
             policy = vaultPolicy,
@@ -131,8 +136,23 @@ class MediaVaultApp : Application() {
             }
         }
 
-        // Arranque eficiente: migración segura media -> YtDw, limpieza de temporales y actualización del motor
+        // Arranque eficiente: migración segura media -> YtDw, playlist Favoritas base, limpieza y motor
         appScope.launch {
+            runCatching {
+                val fav = database.userPlaylistDao().getFavoritesPlaylistOnce()
+                if (fav == null) {
+                    val now = System.currentTimeMillis()
+                    database.userPlaylistDao().insertPlaylist(
+                        UserPlaylistEntity(
+                            name = "Favoritas",
+                            isFavorites = true,
+                            sortMode = UserPlaylistEntity.SORT_CUSTOM,
+                            createdAtMillis = now,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
             runCatching {
                 val moved = libraryRepo.migrateLegacyVaultRootIfNeeded(downloadsRoot, database.downloadedMediaDao())
                 if (moved > 0) notifyCoverArtUpdated()

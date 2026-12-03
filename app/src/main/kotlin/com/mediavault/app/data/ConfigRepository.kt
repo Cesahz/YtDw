@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mediavault.app.BuildConfig
 import com.mediavault.app.player.AudioEqualizerPreset
+import com.mediavault.core.library.SessionSnapshot
 import com.mediavault.core.model.AudioBitrate
 import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
@@ -51,8 +52,11 @@ object AccentPalette {
 }
 
 enum class VaultSortOrder(val label: String) {
-    RECENT("Recientes"),
+    RECENT("Más recientes"),
+    OLDEST("Más antiguos"),
     NAME_AZ("Nombre A–Z"),
+    DURATION_ASC("Duración (corta → larga)"),
+    DURATION_DESC("Duración (larga → corta)"),
     SIZE_DESC("Mayor tamaño")
 }
 
@@ -83,6 +87,9 @@ class ConfigRepository(private val context: Context) {
         val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
         val ACCENT_COLOR_ARGB = intPreferencesKey("accent_color_argb")
         val BACKGROUND_STYLE = stringPreferencesKey("background_style")
+        val MIN_MAPPED_AUDIO_DURATION_SEC = intPreferencesKey("min_mapped_audio_duration_sec")
+        val EXCLUDE_NOISY_FOLDERS = booleanPreferencesKey("exclude_noisy_folders")
+        val SESSION_SNAPSHOT = stringPreferencesKey("session_snapshot")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -168,6 +175,18 @@ class ConfigRepository(private val context: Context) {
     val backgroundStyleFlow: Flow<BackgroundStyle> = context.configDataStore.data.map { prefs ->
         prefs[Keys.BACKGROUND_STYLE]?.let { runCatching { BackgroundStyle.valueOf(it) }.getOrNull() }
             ?: BackgroundStyle.RIBBONS
+    }
+
+    val minMappedAudioDurationSecFlow: Flow<Int> = context.configDataStore.data.map { prefs ->
+        (prefs[Keys.MIN_MAPPED_AUDIO_DURATION_SEC] ?: DEFAULT_MIN_MAPPED_DURATION_SEC).coerceIn(0, 600)
+    }
+
+    val excludeNoisyFoldersFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.EXCLUDE_NOISY_FOLDERS] ?: true
+    }
+
+    val sessionSnapshotFlow: Flow<SessionSnapshot?> = context.configDataStore.data.map { prefs ->
+        SessionSnapshot.decode(prefs[Keys.SESSION_SNAPSHOT])
     }
 
     suspend fun save(config: DownloadConfig) {
@@ -294,7 +313,26 @@ class ConfigRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveMinMappedAudioDurationSec(seconds: Int) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.MIN_MAPPED_AUDIO_DURATION_SEC] = seconds.coerceIn(0, 600)
+        }
+    }
+
+    suspend fun saveExcludeNoisyFolders(exclude: Boolean) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.EXCLUDE_NOISY_FOLDERS] = exclude
+        }
+    }
+
+    suspend fun saveSessionSnapshot(snapshot: SessionSnapshot) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.SESSION_SNAPSHOT] = snapshot.encode()
+        }
+    }
+
     companion object {
         private const val MAX_RECENT_SEARCHES = 8
+        const val DEFAULT_MIN_MAPPED_DURATION_SEC = 30
     }
 }

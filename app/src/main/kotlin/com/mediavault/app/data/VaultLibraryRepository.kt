@@ -2,7 +2,12 @@ package com.mediavault.app.data
 
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Environment
 import android.os.StatFs
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import com.mediavault.core.library.MappedFolderNoiseFilter
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.storage.PlaylistM3u8Builder
 import com.mediavault.core.storage.VaultPathPolicy
@@ -17,7 +22,8 @@ data class VaultFolderInfo(
     val hasPlaylistM3u8: Boolean,
     val latestModified: Long = 0L,
     val previewCoverPath: String? = null,
-    val previewMediaPath: String? = null
+    val previewMediaPath: String? = null,
+    val isMappedExternal: Boolean = false
 )
 
 data class VaultMediaItem(
@@ -29,8 +35,17 @@ data class VaultMediaItem(
     val lastModified: Long,
     val videoId: String? = null,
     val coverPath: String? = null,
-    val isClip: Boolean = false
-)
+    val isClip: Boolean = false,
+    val durationMs: Long = 0L,
+    val artist: String? = null,
+    val album: String? = null,
+    val cleanTitle: String? = null,
+    val isMappedExternal: Boolean = false,
+    val isFavorite: Boolean = false
+) {
+    val displayTitle: String
+        get() = cleanTitle?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').ifBlank { name }
+}
 
 class VaultLibraryRepository(
     private val context: Context,
@@ -422,6 +437,179 @@ class VaultLibraryRepository(
         return stat.availableBytes / (1024.0 * 1024.0 * 1024.0)
     }
 
+    /**
+     * Escanea una carpeta externa mapeada del teléfono sin mover ni duplicar archivos.
+     * Omite el propio directorio de Bóveda (`Download/YtDw/`) y las carpetas ruidosas si el escudo está activo.
+     */
+    fun scanMappedFolder(
+        mapped: MappedFolderEntity,
+        excludeNoisyFolders: Boolean
+    ): List<VaultMediaItem> {
+        val rootDir = File(mapped.dirPath)
+        if (!rootDir.isDirectory) return emptyList()
+        val vaultCanonical = runCatching { File(policy.rootDir).canonicalPath }.getOrDefault(policy.rootDir)
+        val collected = mutableListOf<VaultMediaItem>()
+
+        fun walk(dir: File, depth: Int) {
+            if (depth > MAX_MAPPED_SCAN_DEPTH) return
+            val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (canonical == vaultCanonical || canonical.startsWith("$vaultCanonical${File.separator}")) return
+            if (depth > 0 && MappedFolderNoiseFilter.isNoisyDirectory(dir.name, excludeNoisyFolders)) return
+            if (depth > 0 && File(dir, ".nomedia").isFile) return
+
+            dir.listFiles().orEmpty().forEach { child ->
+                if (child.isDirectory) {
+                    walk(child, depth + 1)
+                } else if (child.isFile && !child.name.startsWith(".")) {
+                    val isAudio = mapped.includeAudio && isMediaFile(child, MediaMode.AUDIO)
+                    val isVideo = mapped.includeVideo && isMediaFile(child, MediaMode.VIDEO)
+                    val detectedMode = when {
+                        isAudio -> MediaMode.AUDIO
+                        isVideo -> MediaMode.VIDEO
+                        else -> null
+                    }
+                    if (detectedMode != null) {
+                        collected += VaultMediaItem(
+                            mode = detectedMode,
+                            folderName = mapped.displayName,
+                            name = child.name,
+                            path = child.absolutePath,
+                            sizeBytes = child.length(),
+                            lastModified = child.lastModified(),
+                            isMappedExternal = true
+                        )
+                    }
+                }
+            }
+        }
+
+        walk(rootDir, 0)
+        return collected
+    }
+
+    /**
+     * Descubre carpetas locales comunes existentes en el almacenamiento del dispositivo para vincularlas en 1 toque.
+     */
+    fun discoverSuggestedLocalFolders(): List<Pair<String, String>> {
+        val extRoot = Environment.getExternalStorageDirectory() ?: return emptyList()
+        val candidates = listOf(
+            "Music" to File(extRoot, Environment.DIRECTORY_MUSIC),
+            "Download" to File(extRoot, Environment.DIRECTORY_DOWNLOADS),
+            "Movies" to File(extRoot, Environment.DIRECTORY_MOVIES),
+            "Podcasts" to File(extRoot, Environment.DIRECTORY_PODCASTS),
+            "Documents" to File(extRoot, Environment.DIRECTORY_DOCUMENTS)
+        )
+        return candidates
+            .filter { (_, dir) -> dir.isDirectory }
+            .map { (label, dir) -> label to dir.absolutePath }
+    }
+
+    /**
+     * Resuelve un URI de selector de árbol de documentos (`ACTION_OPEN_DOCUMENT_TREE`) hacia
+     * su ruta física local en `/storage/emulated/0/...` cuando está en almacenamiento primario.
+     */
+    fun resolveDocumentTreeUriToPath(treeUri: Uri): String? {
+        return runCatching {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parts = docId.split(':')
+            if (parts.isEmpty()) return null
+            val volume = parts[0]
+            val relPath = parts.getOrNull(1).orEmpty().trim('/')
+            val base = if (volume.equals("primary", ignoreCase = true)) {
+                Environment.getExternalStorageDirectory().absolutePath
+            } else {
+                "/storage/$volume"
+            }
+            val full = if (relPath.isBlank()) base else "$base/$relPath"
+            File(full).takeIf { it.isDirectory }?.absolutePath
+        }.getOrNull()
+    }
+
+    /**
+     * Importa archivos de audio o video seleccionados desde el dispositivo hacia una carpeta de la Bóveda.
+     */
+    fun importExternalUris(uris: List<Uri>, targetFolderName: String): Int {
+        if (uris.isEmpty()) return 0
+        ensureBaseDirectories()
+        val resolver = context.contentResolver
+        var imported = 0
+        val importedPaths = mutableListOf<String>()
+        val touchedAudioDirs = mutableSetOf<File>()
+
+        for (uri in uris) {
+            val metaName = queryDisplayName(uri) ?: "importado_${System.currentTimeMillis()}"
+            val mime = resolver.getType(uri).orEmpty().lowercase()
+            val ext = metaName.substringAfterLast('.', "").lowercase()
+            val mode = when {
+                mime.startsWith("video/") || ext in VIDEO_EXTS -> MediaMode.VIDEO
+                mime.startsWith("audio/") || ext in AUDIO_EXTS -> MediaMode.AUDIO
+                else -> MediaMode.AUDIO
+            }
+            val safeName = metaName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank {
+                "importado_${System.currentTimeMillis()}.${if (mode == MediaMode.VIDEO) "mp4" else "m4a"}"
+            }
+            val finalName = if (safeName.contains('.')) {
+                safeName
+            } else {
+                "$safeName.${if (mode == MediaMode.VIDEO) "mp4" else "m4a"}"
+            }
+            val targetDir = createFolder(mode, targetFolderName) ?: File(policy.mediaRoot(mode), policy.singlesFolderName).apply { mkdirs() }
+            var dest = File(targetDir, finalName)
+            if (dest.exists()) {
+                val base = finalName.substringBeforeLast('.')
+                val suffixExt = finalName.substringAfterLast('.', "")
+                dest = File(targetDir, "${base}_${System.currentTimeMillis() % 10_000}.$suffixExt")
+            }
+            val ok = runCatching {
+                resolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } != null && dest.isFile && dest.length() > 0L
+            }.getOrDefault(false)
+            if (ok) {
+                imported++
+                importedPaths += dest.absolutePath
+                if (mode == MediaMode.AUDIO) touchedAudioDirs += targetDir
+            } else {
+                dest.delete()
+            }
+        }
+
+        touchedAudioDirs.forEach { rebuildM3u8(it) }
+        if (importedPaths.isNotEmpty()) scanFiles(importedPaths)
+        return imported
+    }
+
+    /**
+     * Exporta una playlist virtual ordenada a un archivo `.m3u8` estándar en `Download/YtDw/audio/`.
+     */
+    fun exportVirtualPlaylistM3u8(playlistName: String, orderedPaths: List<String>): File? {
+        if (orderedPaths.isEmpty()) return null
+        val safeName = VaultPathPolicy.sanitizeFolderName(playlistName) ?: "Playlist"
+        val audioRoot = File(policy.mediaRoot(MediaMode.AUDIO)).apply { mkdirs() }
+        val outFile = File(audioRoot, "$safeName.m3u8")
+        val entries = orderedPaths.mapNotNull { rawPath ->
+            val file = File(rawPath)
+            if (!file.isFile) return@mapNotNull null
+            runCatching { file.relativeTo(audioRoot).path.replace('\\', '/') }
+                .getOrDefault(file.absolutePath)
+        }
+        if (entries.isEmpty()) return null
+        outFile.writeText(PlaylistM3u8Builder.build(entries), Charsets.UTF_8)
+        scanFiles(listOf(outFile.absolutePath))
+        return outFile
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     private fun isMediaFile(file: File, mode: MediaMode): Boolean {
         val ext = file.extension.lowercase()
         return when (mode) {
@@ -431,6 +619,7 @@ class VaultLibraryRepository(
     }
 
     companion object {
+        private const val MAX_MAPPED_SCAN_DEPTH = 4
         private val AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "flac", "wav", "aac")
         private val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov")
     }

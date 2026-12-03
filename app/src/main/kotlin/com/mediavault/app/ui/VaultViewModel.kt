@@ -1,6 +1,7 @@
 package com.mediavault.app.ui
 
 import android.app.Application
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
@@ -10,7 +11,12 @@ import com.mediavault.app.BuildConfig
 import com.mediavault.app.MediaVaultApp
 import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
+import com.mediavault.app.data.ConfigRepository
+import com.mediavault.app.data.LocalMediaMetadataEntity
+import com.mediavault.app.data.MappedFolderEntity
+import com.mediavault.app.data.PlaylistEntryEntity
 import com.mediavault.app.data.ThemeMode
+import com.mediavault.app.data.UserPlaylistEntity
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.data.VaultSortOrder
@@ -18,10 +24,14 @@ import com.mediavault.app.engine.EngineState
 import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.update.AppUpdateState
+import com.mediavault.core.library.MappedFolderNoiseFilter
+import com.mediavault.core.library.PlaylistOrderHelper
+import com.mediavault.core.library.SessionSnapshot
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.player.PlayableTrack
+import com.mediavault.core.player.RepeatMode
 import com.mediavault.core.queue.DownloadStatus
 import com.mediavault.core.queue.DownloadTask
 import com.mediavault.core.repair.RepairSummary
@@ -59,6 +69,25 @@ enum class VaultTab(val label: String) {
     SETTINGS("Ajustes")
 }
 
+enum class VaultSubTab(val label: String) {
+    FOLDERS("Carpetas"),
+    SONGS("Canciones"),
+    PLAYLISTS("Playlists"),
+    VIDEOS("Videos"),
+    CLIPS("Clips"),
+    ARTISTS("Artistas")
+}
+
+data class UserPlaylistUi(
+    val id: Long,
+    val name: String,
+    val isFavorites: Boolean,
+    val sortMode: String = UserPlaylistEntity.SORT_CUSTOM,
+    val trackPaths: List<String> = emptyList(),
+    val coverPath: String? = null,
+    val updatedAtMillis: Long = 0L
+)
+
 enum class SettingsSection(val title: String) {
     HUB("Ajustes"),
     DOWNLOADS("Descargas"),
@@ -73,6 +102,11 @@ data class VaultLibraryUiState(
     val audioFolders: List<VaultFolderInfo> = emptyList(),
     val videoFolders: List<VaultFolderInfo> = emptyList(),
     val items: List<VaultMediaItem> = emptyList(),
+    val mappedFolders: List<MappedFolderEntity> = emptyList(),
+    val playlists: List<UserPlaylistUi> = emptyList(),
+    val favoritePaths: Set<String> = emptySet(),
+    val hiddenByNoiseShieldCount: Int = 0,
+    val isIndexingMetadata: Boolean = false,
     val freeStorageGb: Double = 0.0,
     val cacheSizeBytes: Long = 0L,
     val isLoading: Boolean = false
@@ -118,7 +152,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val vaultSortOrder: StateFlow<VaultSortOrder> = app.configRepo.vaultSortOrderFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VaultSortOrder.RECENT)
 
+    val minMappedAudioDurationSec: StateFlow<Int> = app.configRepo.minMappedAudioDurationSecFlow
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            ConfigRepository.DEFAULT_MIN_MAPPED_DURATION_SEC
+        )
+
+    val excludeNoisyFolders: StateFlow<Boolean> = app.configRepo.excludeNoisyFoldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
     private val requestedCoverBackfills = Collections.synchronizedSet(HashSet<String>())
+    private var metadataIndexJob: Job? = null
+    @Volatile
+    private var sessionRestored = false
 
     val engineState: StateFlow<EngineState> = app.engineBridge.state
 
@@ -134,6 +181,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedTab = MutableStateFlow(VaultTab.HOME)
     val selectedTab: StateFlow<VaultTab> = _selectedTab.asStateFlow()
+
+    private val _vaultSubTab = MutableStateFlow(VaultSubTab.FOLDERS)
+    val vaultSubTab: StateFlow<VaultSubTab> = _vaultSubTab.asStateFlow()
+
+    private val _vaultOpenFolder = MutableStateFlow<String?>(null)
+    val vaultOpenFolder: StateFlow<String?> = _vaultOpenFolder.asStateFlow()
+
+    private val _vaultOpenPlaylistId = MutableStateFlow<Long?>(null)
+    val vaultOpenPlaylistId: StateFlow<Long?> = _vaultOpenPlaylistId.asStateFlow()
+
+    private val _suggestedLocalFolders = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    val suggestedLocalFolders: StateFlow<List<Pair<String, String>>> = _suggestedLocalFolders.asStateFlow()
 
     private val _settingsSection = MutableStateFlow(SettingsSection.HUB)
     val settingsSection: StateFlow<SettingsSection> = _settingsSection.asStateFlow()
@@ -186,11 +245,117 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val vaultRootPath: String get() = app.vaultPolicy.rootDir
 
     init {
-        refreshLibrary()
+        restoreSessionAndLoadLibrary()
         loadChangelogs()
         checkAppUpdate(silent = true)
         observeDownloadCompletions()
         observeCoverArtUpdates()
+        observePlayerSessionPersistence()
+    }
+
+    private fun restoreSessionAndLoadLibrary() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _suggestedLocalFolders.value = app.libraryRepo.discoverSuggestedLocalFolders()
+            val snapshot = runCatching { app.configRepo.sessionSnapshotFlow.first() }.getOrNull()
+            if (snapshot != null) {
+                runCatching { VaultTab.valueOf(snapshot.tabName) }.getOrNull()?.let { tab ->
+                    if (_urlInput.value.isBlank()) _selectedTab.value = tab
+                }
+                runCatching { VaultSubTab.valueOf(snapshot.vaultSubTabName) }.getOrNull()?.let { sub ->
+                    _vaultSubTab.value = sub
+                }
+                _vaultOpenFolder.value = snapshot.vaultOpenFolder
+                _vaultOpenPlaylistId.value = snapshot.vaultOpenPlaylistId
+            }
+            refreshLibraryInternal()
+            if (snapshot != null && snapshot.queueTrackPaths.isNotEmpty() && playerState.value.currentTrack == null) {
+                val itemsByPath = _libraryState.value.items.associateBy { it.path }
+                val restoredTracks = snapshot.queueTrackPaths.mapNotNull { path ->
+                    val existingItem = itemsByPath[path]
+                    if (existingItem != null) {
+                        existingItem.toPlayableTrack()
+                    } else {
+                        val file = File(path)
+                        if (file.isFile) {
+                            val isVideo = file.extension.lowercase() in setOf("mp4", "mkv", "webm", "mov")
+                            PlayableTrack(
+                                id = file.absolutePath,
+                                title = file.nameWithoutExtension.ifBlank { file.name },
+                                subtitle = file.parentFile?.name ?: "Bóveda",
+                                sourceUri = file.absolutePath,
+                                isLocal = true,
+                                isVideo = isVideo,
+                                folderName = file.parentFile?.name
+                            )
+                        } else null
+                    }
+                }
+                if (restoredTracks.isNotEmpty()) {
+                    val safeIdx = snapshot.currentIndex.coerceIn(0, restoredTracks.lastIndex)
+                    val curItem = itemsByPath[restoredTracks[safeIdx].sourceUri]
+                    val repMode = runCatching { RepeatMode.valueOf(snapshot.repeatModeName) }
+                        .getOrDefault(RepeatMode.OFF)
+                    app.playerController.restoreOfflineQueuePaused(
+                        tracks = restoredTracks,
+                        startIndex = safeIdx,
+                        positionMs = snapshot.positionMs,
+                        durationMs = curItem?.durationMs ?: 0L,
+                        shuffle = snapshot.shuffleEnabled,
+                        repeatMode = repMode
+                    )
+                }
+            }
+            sessionRestored = true
+        }
+    }
+
+    private fun observePlayerSessionPersistence() {
+        var lastTrackId: String? = null
+        var lastPlaying = false
+        viewModelScope.launch(Dispatchers.IO) {
+            playerState.collect { st ->
+                if (!sessionRestored) return@collect
+                val trackId = st.currentTrack?.id
+                val trackChanged = trackId != null && trackId != lastTrackId
+                val pausedJustNow = lastPlaying && !st.isPlaying && trackId != null
+                lastTrackId = trackId
+                lastPlaying = st.isPlaying
+                if (trackChanged || pausedJustNow) {
+                    persistSessionSnapshotNow()
+                }
+            }
+        }
+    }
+
+    fun persistSessionSnapshot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            persistSessionSnapshotNow()
+        }
+    }
+
+    private suspend fun persistSessionSnapshotNow() {
+        val st = playerState.value
+        val track = st.currentTrack
+        val queuePaths = if (track != null && track.isLocal) {
+            st.queueState.orderedTracks.filter { it.isLocal }.map { it.sourceUri }
+        } else {
+            emptyList()
+        }
+        val currentIdx = if (queuePaths.isNotEmpty()) {
+            st.queueState.orderPosition.coerceIn(0, queuePaths.lastIndex)
+        } else 0
+        val snapshot = SessionSnapshot(
+            tabName = _selectedTab.value.name,
+            vaultSubTabName = _vaultSubTab.value.name,
+            vaultOpenFolder = _vaultOpenFolder.value,
+            vaultOpenPlaylistId = _vaultOpenPlaylistId.value,
+            queueTrackPaths = queuePaths,
+            currentIndex = currentIdx,
+            positionMs = if (queuePaths.isNotEmpty()) playbackPositionMs.value.coerceAtLeast(0L) else 0L,
+            shuffleEnabled = st.queueState.shuffleEnabled,
+            repeatModeName = st.queueState.repeatMode.name
+        )
+        runCatching { app.configRepo.saveSessionSnapshot(snapshot) }
     }
 
     private fun observeCoverArtUpdates() {
@@ -239,6 +404,43 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _selectedTab.value = tab
         if (tab == VaultTab.VAULT || tab == VaultTab.SETTINGS) {
             refreshLibrary()
+        }
+        if (sessionRestored) persistSessionSnapshot()
+    }
+
+    fun setVaultSubTab(subTab: VaultSubTab) {
+        _vaultSubTab.value = subTab
+        if (subTab != VaultSubTab.FOLDERS) _vaultOpenFolder.value = null
+        if (subTab != VaultSubTab.PLAYLISTS) _vaultOpenPlaylistId.value = null
+        if (sessionRestored) persistSessionSnapshot()
+    }
+
+    fun setVaultOpenFolder(folderName: String?) {
+        _vaultOpenFolder.value = folderName
+        if (sessionRestored) persistSessionSnapshot()
+    }
+
+    fun setVaultOpenPlaylistId(playlistId: Long?) {
+        _vaultOpenPlaylistId.value = playlistId
+        if (sessionRestored) persistSessionSnapshot()
+    }
+
+    fun setMinMappedAudioDurationSec(seconds: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.configRepo.saveMinMappedAudioDurationSec(seconds)
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = if (seconds == 0) {
+                "Filtro de duración mínima desactivado"
+            } else {
+                "Ocultando audios externos menores a ${seconds}s"
+            }
+        }
+    }
+
+    fun setExcludeNoisyFolders(exclude: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.configRepo.saveExcludeNoisyFolders(exclude)
+            refreshLibraryInternal(skipIndexing = false)
         }
     }
 
@@ -990,8 +1192,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun VaultMediaItem.toPlayableTrack(): PlayableTrack = PlayableTrack(
         id = path,
-        title = name.substringBeforeLast('.').ifBlank { name },
-        subtitle = folderName,
+        title = displayTitle,
+        subtitle = artist?.takeIf { it.isNotBlank() } ?: folderName,
         sourceUri = path,
         isLocal = true,
         isVideo = mode == MediaMode.VIDEO,
@@ -1016,46 +1218,473 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
             _libraryState.value = _libraryState.value.copy(isLoading = true)
-            refreshLibraryInternal()
+            refreshLibraryInternal(skipIndexing = false)
         }
     }
 
-    private suspend fun refreshLibraryInternal() {
+    private suspend fun refreshLibraryInternal(skipIndexing: Boolean = false) {
         app.libraryRepo.ensureBaseDirectories()
         val rawAudioFolders = app.libraryRepo.listFolders(MediaMode.AUDIO)
         val rawVideoFolders = app.libraryRepo.listFolders(MediaMode.VIDEO)
-        val items = enrichItemsWithCoverArt(app.libraryRepo.listAllItems(null))
-        val itemsByModeFolder = items.groupBy { it.mode to it.folderName }
+        val vaultItems = app.libraryRepo.listAllItems(null)
 
-        val audioFolders = rawAudioFolders.map { folder ->
+        val mappedFolderEntities = runCatching { app.database.mappedFolderDao().getAllOnce() }
+            .getOrDefault(emptyList())
+        val excludeNoisy = runCatching { app.configRepo.excludeNoisyFoldersFlow.first() }.getOrDefault(true)
+        val minMappedSec = runCatching { app.configRepo.minMappedAudioDurationSecFlow.first() }
+            .getOrDefault(ConfigRepository.DEFAULT_MIN_MAPPED_DURATION_SEC)
+
+        val mappedRawItems = mutableListOf<VaultMediaItem>()
+        val extraAudioFolders = mutableListOf<VaultFolderInfo>()
+        val extraVideoFolders = mutableListOf<VaultFolderInfo>()
+        val seenPaths = HashSet<String>(vaultItems.size + 64)
+        vaultItems.forEach { seenPaths.add(it.path) }
+
+        for (mapped in mappedFolderEntities) {
+            val scanned = app.libraryRepo.scanMappedFolder(mapped, excludeNoisy)
+                .filter { seenPaths.add(it.path) }
+            mappedRawItems += scanned
+            val audioInMapped = scanned.filter { it.mode == MediaMode.AUDIO }
+            val videoInMapped = scanned.filter { it.mode == MediaMode.VIDEO }
+            if (mapped.includeAudio) {
+                extraAudioFolders += VaultFolderInfo(
+                    mode = MediaMode.AUDIO,
+                    name = mapped.displayName,
+                    path = mapped.dirPath,
+                    itemCount = audioInMapped.size,
+                    totalBytes = audioInMapped.sumOf { it.sizeBytes },
+                    hasPlaylistM3u8 = false,
+                    latestModified = audioInMapped.maxOfOrNull { it.lastModified } ?: mapped.addedAtMillis,
+                    previewMediaPath = audioInMapped.firstOrNull()?.path,
+                    isMappedExternal = true
+                )
+            }
+            if (mapped.includeVideo) {
+                extraVideoFolders += VaultFolderInfo(
+                    mode = MediaMode.VIDEO,
+                    name = mapped.displayName,
+                    path = mapped.dirPath,
+                    itemCount = videoInMapped.size,
+                    totalBytes = videoInMapped.sumOf { it.sizeBytes },
+                    hasPlaylistM3u8 = false,
+                    latestModified = videoInMapped.maxOfOrNull { it.lastModified } ?: mapped.addedAtMillis,
+                    previewMediaPath = videoInMapped.firstOrNull()?.path,
+                    isMappedExternal = true
+                )
+            }
+        }
+
+        val combinedRaw = vaultItems + mappedRawItems
+        val enrichedWithCovers = enrichItemsWithCoverArt(combinedRaw)
+
+        // Mezclar caché de metadatos Room (`local_media_metadata`) y estado de Favoritas/Playlists
+        val metadataByPath = runCatching { app.database.localMediaMetadataDao().getAllOnce() }
+            .getOrDefault(emptyList())
+            .associateBy { it.filePath }
+        val playlistEntities = runCatching { app.database.userPlaylistDao().getPlaylistsOnce() }
+            .getOrDefault(emptyList())
+        val allEntries = runCatching {
+            val map = LinkedHashMap<Long, List<PlaylistEntryEntity>>()
+            for (pl in playlistEntities) {
+                map[pl.id] = app.database.userPlaylistDao().getEntriesForPlaylistOnce(pl.id)
+            }
+            map
+        }.getOrDefault(emptyMap())
+        val favoritesPlaylistId = playlistEntities.firstOrNull { it.isFavorites }?.id
+        val favoritePaths = favoritesPlaylistId?.let { id ->
+            allEntries[id].orEmpty().map { it.filePath }.toSet()
+        }.orEmpty()
+
+        var hiddenByShield = 0
+        val finalItems = mutableListOf<VaultMediaItem>()
+        for (item in enrichedWithCovers) {
+            val meta = metadataByPath[item.path]
+            val merged = item.copy(
+                durationMs = meta?.durationMs ?: item.durationMs,
+                artist = meta?.artist?.takeIf { it.isNotBlank() } ?: item.artist,
+                album = meta?.album?.takeIf { it.isNotBlank() } ?: item.album,
+                cleanTitle = meta?.cleanTitle?.takeIf { it.isNotBlank() } ?: item.cleanTitle,
+                coverPath = meta?.customCoverPath?.takeIf { File(it).isFile } ?: item.coverPath,
+                isFavorite = item.path in favoritePaths
+            )
+            val passesShield = MappedFolderNoiseFilter.passesDurationShield(
+                durationMs = merged.durationMs,
+                minDurationSeconds = minMappedSec,
+                isMappedExternal = merged.isMappedExternal,
+                isAudio = merged.mode == MediaMode.AUDIO
+            )
+            if (passesShield) {
+                finalItems += merged
+            } else {
+                hiddenByShield++
+            }
+        }
+
+        val itemsByModeFolder = finalItems.groupBy { it.mode to it.folderName }
+        val itemsByPath = finalItems.associateBy { it.path }
+
+        val audioFolders = (rawAudioFolders + extraAudioFolders).map { folder ->
             val folderItems = itemsByModeFolder[folder.mode to folder.name].orEmpty()
             val preview = folderItems.firstOrNull { !it.coverPath.isNullOrBlank() } ?: folderItems.firstOrNull()
             folder.copy(
+                itemCount = if (folder.isMappedExternal) folderItems.size else folder.itemCount,
+                totalBytes = if (folder.isMappedExternal) folderItems.sumOf { it.sizeBytes } else folder.totalBytes,
                 previewCoverPath = preview?.coverPath,
                 previewMediaPath = preview?.path ?: folder.previewMediaPath,
                 latestModified = folderItems.maxOfOrNull { it.lastModified } ?: folder.latestModified
             )
         }
-        val videoFolders = rawVideoFolders.map { folder ->
+        val videoFolders = (rawVideoFolders + extraVideoFolders).map { folder ->
             val folderItems = itemsByModeFolder[folder.mode to folder.name].orEmpty()
             val preview = folderItems.firstOrNull { !it.coverPath.isNullOrBlank() } ?: folderItems.firstOrNull()
             folder.copy(
+                itemCount = if (folder.isMappedExternal) folderItems.size else folder.itemCount,
+                totalBytes = if (folder.isMappedExternal) folderItems.sumOf { it.sizeBytes } else folder.totalBytes,
                 previewCoverPath = preview?.coverPath,
                 previewMediaPath = preview?.path ?: folder.previewMediaPath,
                 latestModified = folderItems.maxOfOrNull { it.lastModified } ?: folder.latestModified
+            )
+        }
+
+        val playlistUis = playlistEntities.map { pl ->
+            val entries = allEntries[pl.id].orEmpty()
+            val validPaths = entries.map { it.filePath }.filter { path -> path in itemsByPath || File(path).isFile }
+            val cover = pl.coverPath?.takeIf { File(it).isFile }
+                ?: validPaths.firstNotNullOfOrNull { itemsByPath[it]?.coverPath }
+            UserPlaylistUi(
+                id = pl.id,
+                name = pl.name,
+                isFavorites = pl.isFavorites,
+                sortMode = pl.sortMode,
+                trackPaths = validPaths,
+                coverPath = cover,
+                updatedAtMillis = pl.updatedAtMillis
             )
         }
 
         val freeGb = app.libraryRepo.freeStorageGb()
         val cacheBytes = app.calculateCacheAndTempBytes()
+        val needsIndexing = !skipIndexing && combinedRaw.any { item ->
+            val cached = metadataByPath[item.path]
+            cached == null ||
+                cached.fileSizeBytes != item.sizeBytes ||
+                cached.lastModifiedMillis != item.lastModified ||
+                cached.durationMs <= 0L
+        }
+
         _libraryState.value = VaultLibraryUiState(
             audioFolders = audioFolders,
             videoFolders = videoFolders,
-            items = items,
+            items = finalItems,
+            mappedFolders = mappedFolderEntities,
+            playlists = playlistUis,
+            favoritePaths = favoritePaths,
+            hiddenByNoiseShieldCount = hiddenByShield,
+            isIndexingMetadata = needsIndexing,
             freeStorageGb = freeGb,
             cacheSizeBytes = cacheBytes,
             isLoading = false
         )
+
+        if (needsIndexing) {
+            scheduleBackgroundMetadataIndexing(combinedRaw)
+        }
+    }
+
+    private fun scheduleBackgroundMetadataIndexing(itemsSnapshot: List<VaultMediaItem>) {
+        metadataIndexJob?.cancel()
+        metadataIndexJob = viewModelScope.launch(Dispatchers.IO) {
+            val indexed = runCatching {
+                app.metadataIndexer.indexMissingOrChanged(itemsSnapshot)
+            }.getOrDefault(0)
+            if (indexed > 0) {
+                refreshLibraryInternal(skipIndexing = true)
+            } else {
+                _libraryState.value = _libraryState.value.copy(isIndexingMetadata = false)
+            }
+        }
+    }
+
+    // --- Playlists virtuales sin duplicar archivos + Favoritas (♥) ---
+
+    private suspend fun ensureFavoritesPlaylistId(): Long {
+        val dao = app.database.userPlaylistDao()
+        val existing = dao.getFavoritesPlaylistOnce()
+        if (existing != null) return existing.id
+        val now = System.currentTimeMillis()
+        return dao.insertPlaylist(
+            UserPlaylistEntity(
+                name = "Favoritas",
+                isFavorites = true,
+                sortMode = UserPlaylistEntity.SORT_CUSTOM,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        )
+    }
+
+    fun toggleFavorite(filePath: String) {
+        if (filePath.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.userPlaylistDao()
+            val favId = ensureFavoritesPlaylistId()
+            val entries = dao.getEntriesForPlaylistOnce(favId)
+            val alreadyFav = entries.any { it.filePath == filePath }
+            val now = System.currentTimeMillis()
+            if (alreadyFav) {
+                dao.deleteEntry(favId, filePath)
+                dao.touchPlaylist(favId, now)
+                _feedbackMessage.value = "Quitada de Favoritas"
+            } else {
+                val nextPos = dao.getMaxPosition(favId) + 1
+                dao.insertEntryIgnore(
+                    PlaylistEntryEntity(
+                        playlistId = favId,
+                        filePath = filePath,
+                        position = nextPos,
+                        addedAtMillis = now
+                    )
+                )
+                dao.touchPlaylist(favId, now)
+                _feedbackMessage.value = "Añadida a Favoritas"
+            }
+            refreshLibraryInternal(skipIndexing = true)
+        }
+    }
+
+    fun createVirtualPlaylist(name: String, initialTrackPaths: List<String> = emptyList()) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.userPlaylistDao()
+            val now = System.currentTimeMillis()
+            val id = dao.insertPlaylist(
+                UserPlaylistEntity(
+                    name = clean,
+                    isFavorites = false,
+                    sortMode = UserPlaylistEntity.SORT_CUSTOM,
+                    createdAtMillis = now,
+                    updatedAtMillis = now
+                )
+            )
+            if (initialTrackPaths.isNotEmpty()) {
+                val entries = initialTrackPaths.distinct().mapIndexed { idx, path ->
+                    PlaylistEntryEntity(
+                        playlistId = id,
+                        filePath = path,
+                        position = idx,
+                        addedAtMillis = now
+                    )
+                }
+                dao.upsertEntries(entries)
+            }
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "Playlist '$clean' creada"
+        }
+    }
+
+    fun renameVirtualPlaylist(playlistId: Long, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            app.database.userPlaylistDao().renamePlaylist(playlistId, clean, System.currentTimeMillis())
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "Playlist renombrada a '$clean'"
+        }
+    }
+
+    fun deleteVirtualPlaylist(playlistId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.userPlaylistDao()
+            dao.deleteAllEntriesForPlaylist(playlistId)
+            dao.deletePlaylist(playlistId)
+            if (_vaultOpenPlaylistId.value == playlistId) {
+                _vaultOpenPlaylistId.value = null
+            }
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "Playlist eliminada (tus archivos siguen intactos)"
+        }
+    }
+
+    fun addTracksToPlaylist(playlistId: Long, trackPaths: List<String>) {
+        if (trackPaths.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.userPlaylistDao()
+            val now = System.currentTimeMillis()
+            var nextPos = dao.getMaxPosition(playlistId) + 1
+            var added = 0
+            for (path in trackPaths.distinct()) {
+                val inserted = dao.insertEntryIgnore(
+                    PlaylistEntryEntity(
+                        playlistId = playlistId,
+                        filePath = path,
+                        position = nextPos,
+                        addedAtMillis = now
+                    )
+                )
+                if (inserted != -1L) {
+                    nextPos++
+                    added++
+                }
+            }
+            dao.touchPlaylist(playlistId, now)
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = if (added > 0) {
+                "$added pista(s) añadida(s) a la playlist"
+            } else {
+                "Las pistas ya estaban en esta playlist"
+            }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: Long, filePath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.userPlaylistDao()
+            dao.deleteEntry(playlistId, filePath)
+            dao.touchPlaylist(playlistId, System.currentTimeMillis())
+            refreshLibraryInternal(skipIndexing = true)
+        }
+    }
+
+    fun reorderVirtualPlaylistTrack(playlistId: Long, fromIndex: Int, toIndex: Int) {
+        val current = _libraryState.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        val reordered = PlaylistOrderHelper.reorder(current.trackPaths, fromIndex, toIndex)
+        if (reordered == current.trackPaths) return
+
+        // Actualización optimista inmediata para arrastre 100 % fluido incluso con 120+ pistas
+        _libraryState.value = _libraryState.value.copy(
+            playlists = _libraryState.value.playlists.map { pl ->
+                if (pl.id == playlistId) pl.copy(trackPaths = reordered) else pl
+            }
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            app.database.userPlaylistDao().replaceOrder(playlistId, reordered, System.currentTimeMillis())
+        }
+    }
+
+    fun playVirtualPlaylist(playlist: UserPlaylistUi, startIndex: Int = 0, shuffle: Boolean = false) {
+        val itemsByPath = _libraryState.value.items.associateBy { it.path }
+        val resolvedItems = playlist.trackPaths.mapNotNull { itemsByPath[it] }
+        if (resolvedItems.isEmpty()) {
+            _feedbackMessage.value = "Esta playlist no tiene pistas disponibles"
+            return
+        }
+        val tracks = resolvedItems.map { it.toPlayableTrack() }
+        val safeIdx = if (shuffle) Random.nextInt(tracks.size) else startIndex.coerceIn(0, tracks.lastIndex)
+        app.playerController.playOfflineQueue(
+            tracks = tracks,
+            startIndex = safeIdx,
+            shuffle = shuffle,
+            expandPlayer = false
+        )
+        _feedbackMessage.value = if (shuffle) {
+            "Aleatorio: ${playlist.name} (${tracks.size})"
+        } else {
+            "Reproduciendo ${playlist.name} (${tracks.size})"
+        }
+    }
+
+    fun exportVirtualPlaylistM3u8(playlist: UserPlaylistUi) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val out = app.libraryRepo.exportVirtualPlaylistM3u8(playlist.name, playlist.trackPaths)
+            _feedbackMessage.value = if (out != null) {
+                "Exportada como ${out.name}"
+            } else {
+                "No se pudo exportar la playlist"
+            }
+        }
+    }
+
+    // --- Carpetas externas mapeadas + Importación de archivos locales ---
+
+    fun linkLocalFolder(
+        dirPath: String,
+        displayName: String? = null,
+        includeAudio: Boolean = true,
+        includeVideo: Boolean = false
+    ) {
+        val dir = File(dirPath)
+        if (!dir.isDirectory) {
+            _feedbackMessage.value = "La carpeta seleccionada no está disponible"
+            return
+        }
+        val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: dir.name.ifBlank { "Carpeta local" }
+        viewModelScope.launch(Dispatchers.IO) {
+            app.database.mappedFolderDao().upsert(
+                MappedFolderEntity(
+                    dirPath = dir.absolutePath,
+                    displayName = cleanName,
+                    includeAudio = includeAudio,
+                    includeVideo = includeVideo,
+                    addedAtMillis = System.currentTimeMillis()
+                )
+            )
+            refreshLibraryInternal(skipIndexing = false)
+            _feedbackMessage.value = "Carpeta '$cleanName' vinculada sin duplicar archivos"
+        }
+    }
+
+    fun linkDocumentTreeUri(treeUri: Uri, includeAudio: Boolean = true, includeVideo: Boolean = false) {
+        val resolved = app.libraryRepo.resolveDocumentTreeUriToPath(treeUri)
+        if (resolved == null) {
+            _feedbackMessage.value = "No se pudo leer la ruta de esa carpeta (usa almacenamiento interno)"
+            return
+        }
+        linkLocalFolder(resolved, includeAudio = includeAudio, includeVideo = includeVideo)
+    }
+
+    fun unlinkLocalFolder(dirPath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.database.mappedFolderDao().deleteByPath(dirPath)
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "Carpeta desvinculada (tus archivos locales siguen intactos)"
+        }
+    }
+
+    fun importLocalMediaUris(uris: List<Uri>, targetFolder: String = "General") {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = app.libraryRepo.importExternalUris(uris, targetFolder)
+            if (count > 0) {
+                refreshLibraryInternal(skipIndexing = false)
+                _feedbackMessage.value = "$count archivo(s) importado(s) en '$targetFolder'"
+            } else {
+                _feedbackMessage.value = "No se pudo importar ningún archivo"
+            }
+        }
+    }
+
+    // --- Editor rápido de metadatos (título limpio y artista sin romper el archivo) ---
+
+    fun updateTrackMetadata(item: VaultMediaItem, cleanTitle: String, artist: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.localMediaMetadataDao()
+            val existing = dao.getByPath(item.path)
+            val now = System.currentTimeMillis()
+            dao.upsert(
+                LocalMediaMetadataEntity(
+                    filePath = item.path,
+                    fileSizeBytes = item.sizeBytes,
+                    lastModifiedMillis = item.lastModified,
+                    durationMs = existing?.durationMs ?: item.durationMs,
+                    artist = artist.trim().takeIf { it.isNotEmpty() },
+                    album = existing?.album ?: item.album,
+                    cleanTitle = cleanTitle.trim().takeIf { it.isNotEmpty() },
+                    variantTag = existing?.variantTag,
+                    customCoverPath = existing?.customCoverPath,
+                    mimeType = existing?.mimeType,
+                    sourceType = existing?.sourceType ?: if (item.isMappedExternal) {
+                        LocalMediaMetadataEntity.SOURCE_MAPPED_EXTERNAL
+                    } else {
+                        LocalMediaMetadataEntity.SOURCE_VAULT
+                    },
+                    isHidden = existing?.isHidden ?: false,
+                    indexedAtMillis = existing?.indexedAtMillis?.takeIf { it > 0L } ?: now
+                )
+            )
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "Información actualizada"
+        }
     }
 
     private suspend fun enrichItemsWithCoverArt(rawItems: List<VaultMediaItem>): List<VaultMediaItem> {
@@ -1175,6 +1804,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         newPath = dest.absolutePath,
                         updatedAt = now
                     )
+                    app.database.localMediaMetadataDao().updateFilePath(item.path, dest.absolutePath)
+                    app.database.userPlaylistDao().updateFilePathInEntries(item.path, dest.absolutePath)
                     movedCount++
                 }
             }
@@ -1198,6 +1829,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             for (item in items) {
                 if (app.libraryRepo.deleteItem(item)) {
                     app.database.downloadedMediaDao().deleteByPath(item.path)
+                    app.database.localMediaMetadataDao().deleteByPath(item.path)
+                    app.database.userPlaylistDao().deletePathFromAllPlaylists(item.path)
                     deletedCount++
                 }
             }

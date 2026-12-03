@@ -1733,4 +1733,245 @@ class YtDwUiTest {
         composeRule.waitForIdle()
         assertEquals(MediaMode.AUDIO, config.mode)
     }
+
+    @Test
+    fun vaultScreenSubTabsDurationFilterAndMetadataEditorWork() {
+        var savedTitle: String? = null
+        var savedArtist: String? = null
+        val shortSong = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Tema Corto.m4a",
+            path = "/Download/YtDw/audio/General/Tema Corto.m4a",
+            sizeBytes = 3_000_000L,
+            lastModified = 1_700_000_000_000L,
+            durationMs = 195_000L,
+            artist = "Nirvana"
+        )
+        val longMix = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Session Mix 1h.m4a",
+            path = "/Download/YtDw/audio/General/Session Mix 1h.m4a",
+            sizeBytes = 45_000_000L,
+            lastModified = 1_700_000_500_000L,
+            durationMs = 3_600_000L,
+            artist = "DJ Mix"
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(
+                            VaultFolderInfo(MediaMode.AUDIO, "General", "/audio/General", 2, 48_000_000L, true)
+                        ),
+                        items = listOf(shortSong, longMix),
+                        freeStorageGb = 80.0
+                    ),
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {},
+                    onUpdateTrackMetadata = { _, t, a ->
+                        savedTitle = t
+                        savedArtist = a
+                    }
+                )
+            }
+        }
+
+        // Cambiar a pestaña directa Canciones y probar filtro de duración > 20 min vs < 5 min
+        composeRule.onNodeWithText("Canciones").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tema Corto.m4a").assertIsDisplayed()
+        composeRule.onNodeWithText("Session Mix 1h.m4a").assertIsDisplayed()
+
+        composeRule.onNodeWithText("> 20 min").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Session Mix 1h.m4a").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Tema Corto.m4a").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithText("< 5 min").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tema Corto.m4a").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Session Mix 1h.m4a").fetchSemanticsNodes().size)
+
+        // Abrir menú ⋮ y probar editor rápido inline de metadatos
+        composeRule.onNodeWithContentDescription("Más opciones").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Editar información") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Guardar cambios") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        assertEquals("Tema Corto", savedTitle)
+        assertEquals("Nirvana", savedArtist)
+    }
+
+    @Test
+    fun vaultScreenVirtualPlaylistsSupportReorderingAndOrderedPlayback() {
+        var reorderedPair: Pair<Int, Int>? = null
+        var playedPlaylistName: String? = null
+        val t1 = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Primera.m4a",
+            path = "/a/Primera.m4a",
+            sizeBytes = 2_000_000L,
+            lastModified = 1_700_000_000_000L,
+            durationMs = 180_000L
+        )
+        val t2 = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "General",
+            name = "Segunda.m4a",
+            path = "/a/Segunda.m4a",
+            sizeBytes = 2_500_000L,
+            lastModified = 1_700_000_100_000L,
+            durationMs = 200_000L
+        )
+        val fav = UserPlaylistUi(id = 1L, name = "Favoritas", isFavorites = true, trackPaths = listOf(t1.path))
+        val gym = UserPlaylistUi(id = 2L, name = "Gym", isFavorites = false, trackPaths = listOf(t1.path, t2.path))
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        items = listOf(t1, t2),
+                        playlists = listOf(fav, gym),
+                        freeStorageGb = 90.0
+                    ),
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {},
+                    onReorderPlaylistTrack = { _, from, to -> reorderedPair = from to to },
+                    onPlayVirtualPlaylist = { pl, _, _ -> playedPlaylistName = pl.name }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Playlists").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Favoritas").assertIsDisplayed()
+        composeRule.onNodeWithText("Gym").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Primera.m4a").assertIsDisplayed()
+        composeRule.onNodeWithText("Segunda.m4a").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Subir en la playlist").performClick()
+        assertEquals(1 to 0, reorderedPair)
+
+        composeRule.onNodeWithText("Reproducir en orden").performClick()
+        assertEquals("Gym", playedPlaylistName)
+    }
+
+    @Test
+    fun vaultScreenImportAndMappedFoldersSheetControlsNoiseShield() {
+        var chosenMinSec = 30
+        var linkedFolderLabel: String? = null
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        hiddenByNoiseShieldCount = 7,
+                        freeStorageGb = 70.0
+                    ),
+                    suggestedLocalFolders = listOf("Music" to "/storage/emulated/0/Music"),
+                    minMappedAudioDurationSec = 30,
+                    excludeNoisyFolders = true,
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {},
+                    onLinkLocalFolder = { _, label, _ -> linkedFolderLabel = label },
+                    onSetMinMappedAudioDurationSec = { chosenMinSec = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Importar y vincular carpetas").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Importar y carpetas locales").assertIsDisplayed()
+        composeRule.onNodeWithText("7 audio(s) corto(s) filtrado(s) actualmente").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNode(hasText("≥ 60s") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(60, chosenMinSec)
+
+        composeRule.onNode(hasText("+ Music") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("Music", linkedFolderLabel)
+    }
+
+    @Test
+    fun audioPlayerOverlayTogglesFavoriteAndAddsTrackToVirtualPlaylist() {
+        var toggledFavPath: String? = null
+        var addedPlaylistId: Long? = null
+        val track = PlayableTrack(
+            id = "local_fav_1",
+            title = "Tema Favorito",
+            subtitle = "Artista",
+            sourceUri = "/Download/YtDw/audio/General/Tema Favorito.m4a",
+            isLocal = true,
+            isVideo = false,
+            folderName = "General"
+        )
+        val playlist = UserPlaylistUi(id = 7L, name = "Viaje", isFavorites = false)
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = PlayerUiState(
+                        queueState = PlaybackQueueState.fromTracks(listOf(track)),
+                        currentTrack = track,
+                        isPlaying = false,
+                        durationMs = 210_000L,
+                        isExpanded = true
+                    ),
+                    exoPlayer = null,
+                    reduceAnimations = true,
+                    playlists = listOf(playlist),
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {},
+                    onToggleFavorite = { toggledFavPath = it },
+                    onAddTrackToPlaylist = { id, _ -> addedPlaylistId = id }
+                )
+            }
+        }
+
+        // Botón ♥ directo en el reproductor de audio
+        composeRule.onNodeWithContentDescription("Añadir a Favoritas").performClick()
+        assertEquals(track.sourceUri, toggledFavPath)
+
+        // Menú ⋮ -> Añadir a playlist virtual sin duplicar archivo
+        composeRule.onNodeWithContentDescription("Más opciones de pista").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Añadir a playlist") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Viaje") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(7L, addedPlaylistId)
+    }
 }

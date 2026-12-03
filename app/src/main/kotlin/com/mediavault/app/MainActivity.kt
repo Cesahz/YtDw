@@ -87,9 +87,34 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: VaultViewModel by viewModels()
 
+    private var pendingImportFolder: String = "General"
+    private var pendingMapIncludeVideo: Boolean = false
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* manejado silenciosamente */ }
+
+    private val importMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (!uris.isNullOrEmpty()) {
+            viewModel.importLocalMediaUris(uris, pendingImportFolder)
+        }
+    }
+
+    private val pickExternalFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.linkDocumentTreeUri(treeUri, includeAudio = true, includeVideo = pendingMapIncludeVideo)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,7 +151,15 @@ class MainActivity : ComponentActivity() {
                     themeMode = themeMode,
                     accentColorArgb = accentColorArgb,
                     backgroundStyle = backgroundStyle,
-                    onRequestStoragePermission = { openAllFilesPermissionSettings() }
+                    onRequestStoragePermission = { openAllFilesPermissionSettings() },
+                    onRequestImportFiles = { targetFolder ->
+                        pendingImportFolder = targetFolder
+                        importMediaLauncher.launch(arrayOf("audio/*", "video/*"))
+                    },
+                    onRequestPickExternalFolder = { includeVideo ->
+                        pendingMapIncludeVideo = includeVideo
+                        pickExternalFolderLauncher.launch(null)
+                    }
                 )
             }
         }
@@ -144,6 +177,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         viewModel.setPlayerUiVisible(false)
+        viewModel.persistSessionSnapshot()
         super.onStop()
     }
 
@@ -209,12 +243,20 @@ private fun YtDwRoot(
     themeMode: ThemeMode,
     accentColorArgb: Int,
     backgroundStyle: com.mediavault.app.data.BackgroundStyle,
-    onRequestStoragePermission: () -> Unit
+    onRequestStoragePermission: () -> Unit,
+    onRequestImportFiles: (String) -> Unit,
+    onRequestPickExternalFolder: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val vaultSubTab by viewModel.vaultSubTab.collectAsStateWithLifecycle()
+    val vaultOpenFolder by viewModel.vaultOpenFolder.collectAsStateWithLifecycle()
+    val vaultOpenPlaylistId by viewModel.vaultOpenPlaylistId.collectAsStateWithLifecycle()
+    val suggestedLocalFolders by viewModel.suggestedLocalFolders.collectAsStateWithLifecycle()
+    val minMappedAudioDurationSec by viewModel.minMappedAudioDurationSec.collectAsStateWithLifecycle()
+    val excludeNoisyFolders by viewModel.excludeNoisyFolders.collectAsStateWithLifecycle()
     val settingsSection by viewModel.settingsSection.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -472,6 +514,15 @@ private fun YtDwRoot(
                                             libraryState = libraryState,
                                             pinnedFolders = pinnedFolders,
                                             sortOrder = vaultSortOrder,
+                                            selectedSubTab = vaultSubTab,
+                                            onSelectSubTab = viewModel::setVaultSubTab,
+                                            hoistedOpenFolder = vaultOpenFolder,
+                                            onChangeOpenFolder = viewModel::setVaultOpenFolder,
+                                            hoistedOpenPlaylistId = vaultOpenPlaylistId,
+                                            onChangeOpenPlaylistId = viewModel::setVaultOpenPlaylistId,
+                                            suggestedLocalFolders = suggestedLocalFolders,
+                                            minMappedAudioDurationSec = minMappedAudioDurationSec,
+                                            excludeNoisyFolders = excludeNoisyFolders,
                                             onPlayItem = viewModel::playVaultItem,
                                             onPlaySelection = viewModel::playVaultSelection,
                                             onPlayNextItems = viewModel::playNextVaultItems,
@@ -485,7 +536,25 @@ private fun YtDwRoot(
                                             onDeleteItem = viewModel::deleteItem,
                                             onDeleteItems = viewModel::deleteItems,
                                             onTrimLocalItem = viewModel::trimLocalVaultItem,
-                                            onRebuildPlaylists = viewModel::rebuildPlaylists
+                                            onRebuildPlaylists = viewModel::rebuildPlaylists,
+                                            onToggleFavorite = viewModel::toggleFavorite,
+                                            onCreateVirtualPlaylist = viewModel::createVirtualPlaylist,
+                                            onRenameVirtualPlaylist = viewModel::renameVirtualPlaylist,
+                                            onDeleteVirtualPlaylist = viewModel::deleteVirtualPlaylist,
+                                            onAddTracksToPlaylist = viewModel::addTracksToPlaylist,
+                                            onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
+                                            onReorderPlaylistTrack = viewModel::reorderVirtualPlaylistTrack,
+                                            onPlayVirtualPlaylist = viewModel::playVirtualPlaylist,
+                                            onExportVirtualPlaylistM3u8 = viewModel::exportVirtualPlaylistM3u8,
+                                            onRequestImportFiles = onRequestImportFiles,
+                                            onRequestPickExternalFolder = onRequestPickExternalFolder,
+                                            onLinkLocalFolder = { path, label, includeVideo ->
+                                                viewModel.linkLocalFolder(path, label, includeAudio = true, includeVideo = includeVideo)
+                                            },
+                                            onUnlinkLocalFolder = viewModel::unlinkLocalFolder,
+                                            onSetMinMappedAudioDurationSec = viewModel::setMinMappedAudioDurationSec,
+                                            onSetExcludeNoisyFolders = viewModel::setExcludeNoisyFolders,
+                                            onUpdateTrackMetadata = viewModel::updateTrackMetadata
                                         )
                                     }
 
@@ -564,6 +633,8 @@ private fun YtDwRoot(
                 downloadConfig = config,
                 audioFolders = libraryState.audioFolders,
                 videoFolders = libraryState.videoFolders,
+                favoritePaths = libraryState.favoritePaths,
+                playlists = libraryState.playlists,
                 onCollapse = { viewModel.setPlayerExpanded(false) },
                 onClose = viewModel::closePlayer,
                 onTogglePlayPause = viewModel::togglePlayPause,
@@ -584,6 +655,13 @@ private fun YtDwRoot(
                 onDownloadOnlineClip = viewModel::downloadOnlineClip,
                 onTrimLocalTrack = viewModel::trimPlayingLocalTrack,
                 onMoveLocalTrack = viewModel::movePlayingLocalTrack,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onAddTrackToPlaylist = { playlistId, path ->
+                    viewModel.addTracksToPlaylist(playlistId, listOf(path))
+                },
+                onCreatePlaylistWithTrack = { name, path ->
+                    viewModel.createVirtualPlaylist(name, listOf(path))
+                },
                 onCreateFolder = viewModel::createFolder,
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onExtendSleepTimerMinutes = viewModel::extendSleepTimerMinutes,

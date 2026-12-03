@@ -307,6 +307,51 @@ class YtDwPlayerController(
         }
     }
 
+    /**
+     * Restaura la última cola offline de la sesión anterior en pausa dentro del mini reproductor
+     * sin instanciar ExoPlayer ni abrir hardware de audio hasta que el usuario toque Reproducir.
+     */
+    fun restoreOfflineQueuePaused(
+        tracks: List<PlayableTrack>,
+        startIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+        shuffle: Boolean,
+        repeatMode: RepeatMode
+    ) {
+        if (tracks.isEmpty()) return
+        if (_uiState.value.currentTrack != null) return
+        val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
+        val queue = PlaybackQueueState.fromTracks(
+            tracks = tracks,
+            startIndex = safeIdx,
+            shuffle = shuffle,
+            repeatMode = repeatMode
+        )
+        val track = queue.currentTrack ?: return
+        val safePos = positionMs.coerceAtLeast(0L)
+        mainScope.launch {
+            if (_uiState.value.currentTrack != null) return@launch
+            _playbackPositionMs.value = safePos
+            _uiState.value = _uiState.value.copy(
+                queueState = queue,
+                currentTrack = track,
+                resolvedStream = null,
+                availableVideoQualities = emptyList(),
+                relatedVideos = emptyList(),
+                isLoadingRelated = false,
+                isResolvingStream = false,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = safePos,
+                durationMs = durationMs.coerceAtLeast(0L),
+                isExpanded = false,
+                isFullscreenVideo = false,
+                errorMessage = null
+            )
+        }
+    }
+
     fun playOnlineSearchResult(result: SearchResult, audioOnly: Boolean = false) {
         resolveJob?.cancel()
         relatedJob?.cancel()
@@ -532,7 +577,16 @@ class YtDwPlayerController(
 
     fun togglePlayPause() {
         mainScope.launch {
-            val player = exoPlayer ?: return@launch
+            val player = exoPlayer
+            if (player == null) {
+                val restored = _uiState.value.currentTrack
+                if (restored != null && restored.isLocal) {
+                    val resumeAt = _playbackPositionMs.value.coerceAtLeast(0L)
+                    _uiState.value = _uiState.value.copy(isBuffering = true, errorMessage = null)
+                    startLocalPlayback(restored, startPositionMs = resumeAt)
+                }
+                return@launch
+            }
             if (player.isPlaying) {
                 player.pause()
             } else {
@@ -548,9 +602,13 @@ class YtDwPlayerController(
 
     fun seekTo(positionMs: Long) {
         mainScope.launch {
-            val player = exoPlayer ?: return@launch
             val safePos = positionMs.coerceAtLeast(0L)
-            player.seekTo(safePos)
+            val player = exoPlayer
+            if (player != null) {
+                player.seekTo(safePos)
+            } else if (_uiState.value.currentTrack?.isLocal != true) {
+                return@launch
+            }
             _playbackPositionMs.value = safePos
             _uiState.value = _uiState.value.copy(positionMs = safePos)
         }
@@ -911,7 +969,11 @@ class YtDwPlayerController(
         player.playWhenReady = true
     }
 
-    private fun startLocalPlayback(track: PlayableTrack, softFadeIn: Boolean = false) {
+    private fun startLocalPlayback(
+        track: PlayableTrack,
+        softFadeIn: Boolean = false,
+        startPositionMs: Long = 0L
+    ) {
         localPlaybackJob?.cancel()
         fadeInJob?.cancel()
         crossfadeTriggeredTrackId = null
@@ -933,7 +995,7 @@ class YtDwPlayerController(
             ensureServiceConnected()
             player.setPlaybackSpeed(_uiState.value.playbackSpeed)
             player.volume = if (softFadeIn) 0.14f else 1f
-            player.setMediaItem(mediaItem)
+            player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
             player.prepare()
             player.playWhenReady = true
             if (softFadeIn) {

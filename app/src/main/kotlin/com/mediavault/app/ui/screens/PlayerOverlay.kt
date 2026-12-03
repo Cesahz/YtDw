@@ -60,6 +60,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
@@ -67,6 +68,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -159,6 +162,7 @@ import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.player.SleepTimerMode
 import com.mediavault.app.player.SleepTimerState
+import com.mediavault.app.ui.UserPlaylistUi
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.ClipTrimmerBottomSheet
 import com.mediavault.app.ui.components.LocalMediaThumbnail
@@ -392,6 +396,8 @@ fun PlayerOverlay(
     downloadConfig: DownloadConfig = DownloadConfig(),
     audioFolders: List<VaultFolderInfo> = emptyList(),
     videoFolders: List<VaultFolderInfo> = emptyList(),
+    favoritePaths: Set<String> = emptySet(),
+    playlists: List<UserPlaylistUi> = emptyList(),
     onCollapse: () -> Unit,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -412,6 +418,9 @@ fun PlayerOverlay(
     onDownloadOnlineClip: (PlayableTrack, MediaMode, ClipRange) -> Unit = { _, _, _ -> },
     onTrimLocalTrack: (PlayableTrack, ClipRange, Boolean) -> Unit = { _, _, _ -> },
     onMoveLocalTrack: (PlayableTrack, String) -> Unit = { _, _ -> },
+    onToggleFavorite: (String) -> Unit = {},
+    onAddTrackToPlaylist: (Long, String) -> Unit = { _, _ -> },
+    onCreatePlaylistWithTrack: (String, String) -> Unit = { _, _ -> },
     onCreateFolder: (MediaMode, String) -> Unit = { _, _ -> },
     onSetSleepTimerMinutes: (Int) -> Unit = {},
     onExtendSleepTimerMinutes: (Int) -> Unit = {},
@@ -515,6 +524,7 @@ fun PlayerOverlay(
                     track = track,
                     playerState = playerState,
                     positionMs = livePositionMs,
+                    isFavorite = track.isLocal && track.sourceUri in favoritePaths,
                     backgroundPaused = showClipTrimmerSheet,
                     reduceAnimations = reduceAnimations,
                     onCollapse = onCollapse,
@@ -526,6 +536,7 @@ fun PlayerOverlay(
                     onPrevious = onPrevious,
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
+                    onToggleFavorite = { onToggleFavorite(track.sourceUri) },
                     onOpenQueueSheet = { showAudioQueueSheet = true },
                     onOpenSleepTimerSheet = { showSleepTimerSheet = true },
                     onOpenAudioToolsSheet = { showAudioToolsSheet = true },
@@ -744,13 +755,24 @@ fun PlayerOverlay(
         )
     }
 
-    // Hoja de opciones de pista offline (Recortar, Compartir, Mover a carpeta, Detalles)
+    // Hoja de opciones de pista offline (Favoritas, Playlists, Recortar, Compartir, Mover, Detalles)
     if (showOfflineOptionsSheet && track != null && track.isLocal) {
         OfflineTrackOptionsSheet(
             track = track,
             durationMs = playerState.durationMs,
+            isFavorite = track.sourceUri in favoritePaths,
             folders = if (track.isVideo) videoFolders else audioFolders,
+            playlists = playlists,
             onDismiss = { showOfflineOptionsSheet = false },
+            onToggleFavorite = { onToggleFavorite(track.sourceUri) },
+            onAddToPlaylist = { playlistId ->
+                showOfflineOptionsSheet = false
+                onAddTrackToPlaylist(playlistId, track.sourceUri)
+            },
+            onCreatePlaylist = { name ->
+                showOfflineOptionsSheet = false
+                onCreatePlaylistWithTrack(name, track.sourceUri)
+            },
             onOpenClipTrimmer = {
                 showOfflineOptionsSheet = false
                 showClipTrimmerSheet = true
@@ -1583,6 +1605,7 @@ private fun AudioMusicPlayerStage(
     track: PlayableTrack,
     playerState: PlayerUiState,
     positionMs: Long,
+    isFavorite: Boolean,
     backgroundPaused: Boolean,
     reduceAnimations: Boolean,
     onCollapse: () -> Unit,
@@ -1594,6 +1617,7 @@ private fun AudioMusicPlayerStage(
     onPrevious: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onOpenQueueSheet: () -> Unit,
     onOpenSleepTimerSheet: () -> Unit,
     onOpenAudioToolsSheet: () -> Unit,
@@ -1908,6 +1932,19 @@ private fun AudioMusicPlayerStage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (track.isLocal) {
+                            IconButton(
+                                onClick = onToggleFavorite,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = if (isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
+                                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
                         Surface(
                             modifier = Modifier.clickable(onClick = onOpenAudioToolsSheet),
                             shape = CircleShape,
@@ -3321,13 +3358,21 @@ private fun openSystemAudioEqualizer(context: Context, audioSessionId: Int) {
 private fun OfflineTrackOptionsSheet(
     track: PlayableTrack,
     durationMs: Long,
+    isFavorite: Boolean,
     folders: List<VaultFolderInfo>,
+    playlists: List<UserPlaylistUi>,
     onDismiss: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: (Long) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
     onOpenClipTrimmer: () -> Unit,
     onMoveToFolder: (String) -> Unit,
     onCreateFolder: (String) -> Unit
 ) {
     val context = LocalContext.current
+    var showPlaylistPicker by remember(track.id) { mutableStateOf(false) }
+    var showCreatePlaylist by remember(track.id) { mutableStateOf(false) }
+    var newPlaylistName by remember(track.id) { mutableStateOf("") }
     var showMovePicker by remember(track.id) { mutableStateOf(false) }
     var showCreateFolder by remember(track.id) { mutableStateOf(false) }
     var newFolderName by remember(track.id) { mutableStateOf("") }
@@ -3366,6 +3411,98 @@ private fun OfflineTrackOptionsSheet(
                 modifier = Modifier.padding(vertical = 4.dp),
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
             )
+
+            SheetActionRow(
+                title = if (isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
+                subtitle = "Sin duplicar el archivo en disco",
+                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                onClick = {
+                    onToggleFavorite()
+                    onDismiss()
+                }
+            )
+
+            SheetActionRow(
+                title = "Añadir a playlist",
+                subtitle = "Incluir en varias playlists sin copiar el archivo",
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                onClick = { showPlaylistPicker = !showPlaylistPicker }
+            )
+
+            AnimatedVisibility(visible = showPlaylistPicker) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Elegir playlist virtual",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(onClick = { showCreatePlaylist = !showCreatePlaylist }) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(if (showCreatePlaylist) "Cerrar" else "Nueva")
+                            }
+                        }
+                        AnimatedVisibility(visible = showCreatePlaylist) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = newPlaylistName,
+                                    onValueChange = { newPlaylistName = it },
+                                    singleLine = true,
+                                    placeholder = { Text("Nombre de la playlist") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        val trimmed = newPlaylistName.trim()
+                                        if (trimmed.isNotEmpty()) {
+                                            newPlaylistName = ""
+                                            showCreatePlaylist = false
+                                            onCreatePlaylist(trimmed)
+                                        }
+                                    },
+                                    enabled = newPlaylistName.trim().isNotEmpty()
+                                ) {
+                                    Text("Crear")
+                                }
+                            }
+                        }
+                        if (playlists.isEmpty()) {
+                            Text(
+                                text = "Crea tu primera playlist virtual arriba.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            ChipRow<UserPlaylistUi?>(
+                                items = playlists,
+                                selected = null,
+                                labelOf = { it?.name.orEmpty() },
+                                onSelect = { chosen -> if (chosen != null) onAddToPlaylist(chosen.id) }
+                            )
+                        }
+                    }
+                }
+            }
 
             SheetActionRow(
                 title = "Recortar clip",
