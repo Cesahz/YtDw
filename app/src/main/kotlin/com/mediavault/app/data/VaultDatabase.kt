@@ -179,7 +179,7 @@ interface LocalMediaMetadataDao {
     @Query("DELETE FROM local_media_metadata WHERE filePath = :filePath")
     suspend fun deleteByPath(filePath: String)
 
-    @Query("UPDATE local_media_metadata SET filePath = :newPath WHERE filePath = :oldPath")
+    @Query("UPDATE OR IGNORE local_media_metadata SET filePath = :newPath WHERE filePath = :oldPath")
     suspend fun updateFilePath(oldPath: String, newPath: String)
 }
 

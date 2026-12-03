@@ -38,13 +38,16 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
@@ -58,7 +61,6 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -111,6 +113,7 @@ import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.app.ui.theme.StatusSuccess
 import com.mediavault.core.library.DurationFilter
+import com.mediavault.core.library.FolderDuplicateReport
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.MediaMode
 import java.io.File
@@ -129,7 +132,8 @@ private data class AggregatedVaultFolder(
     val previewMediaPath: String?,
     val previewMode: MediaMode,
     val isPinned: Boolean,
-    val isMappedExternal: Boolean
+    val isMappedExternal: Boolean,
+    val duplicateCopyCount: Int = 0
 )
 
 private data class ArtistGroup(
@@ -162,14 +166,21 @@ fun VaultScreen(
     onTogglePinFolder: (String) -> Unit = {},
     onChangeSortOrder: (VaultSortOrder) -> Unit = {},
     onCreateFolder: (MediaMode, String) -> Unit,
+    onDeleteFolder: (folderName: String, moveContentsToGeneral: Boolean) -> Unit = { _, _ -> },
     onMoveItem: (VaultMediaItem, String) -> Unit,
     onMoveItems: (List<VaultMediaItem>, String) -> Unit = { items, folder ->
         items.forEach { onMoveItem(it, folder) }
+    },
+    onCopyItem: (VaultMediaItem, String) -> Unit = { _, _ -> },
+    onCopyItems: (List<VaultMediaItem>, String) -> Unit = { items, folder ->
+        items.forEach { onCopyItem(it, folder) }
     },
     onDeleteItem: (VaultMediaItem) -> Unit,
     onDeleteItems: (List<VaultMediaItem>) -> Unit = { items ->
         items.forEach { onDeleteItem(it) }
     },
+    onCleanDuplicatesInFolder: (String) -> Unit = {},
+    onCleanGlobalDuplicates: () -> Unit = {},
     onTrimLocalItem: (VaultMediaItem, ClipRange, Boolean) -> Unit = { _, _, _ -> },
     onRebuildPlaylists: () -> Unit,
     onToggleFavorite: (String) -> Unit = {},
@@ -214,6 +225,7 @@ fun VaultScreen(
 
     var openedArtist by remember { mutableStateOf<String?>(null) }
     var durationFilter by remember { mutableStateOf(DurationFilter.ALL) }
+    var onlyDuplicatesFilter by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showSortSheet by remember { mutableStateOf(false) }
     var showAddMenuSheet by remember { mutableStateOf(false) }
@@ -228,13 +240,19 @@ fun VaultScreen(
 
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchMoveDialog by remember { mutableStateOf(false) }
+    var showBatchCopyDialog by remember { mutableStateOf(false) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var showBatchPlaylistSheet by remember { mutableStateOf(false) }
     var selectedItemForSheet by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToDelete by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToMove by remember { mutableStateOf<VaultMediaItem?>(null) }
+    var itemToCopy by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemForDetails by remember { mutableStateOf<VaultMediaItem?>(null) }
     var itemToTrim by remember { mutableStateOf<VaultMediaItem?>(null) }
+    var folderForOptionsSheet by remember { mutableStateOf<AggregatedVaultFolder?>(null) }
+    var folderToDelete by remember { mutableStateOf<AggregatedVaultFolder?>(null) }
+    var confirmDuplicateCleanScope by remember { mutableStateOf<String?>(null) }
+    var confirmGlobalDuplicateClean by remember { mutableStateOf(false) }
     var showCreateFolder by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var newFolderMode by remember { mutableStateOf(MediaMode.AUDIO) }
@@ -251,12 +269,23 @@ fun VaultScreen(
             isSelectionMode -> selectedPaths = emptySet()
             openedPlaylist != null -> setOpenedPlaylistId(null)
             openedArtist != null -> openedArtist = null
-            openedFolder != null -> setOpenedFolder(null)
+            openedFolder != null -> {
+                onlyDuplicatesFilter = false
+                setOpenedFolder(null)
+            }
         }
     }
 
     val itemsByPath = remember(libraryState.items) {
         libraryState.items.associateBy { it.path }
+    }
+
+    val activeDuplicateReport: FolderDuplicateReport = remember(libraryState, openedFolder) {
+        if (openedFolder != null) {
+            libraryState.duplicateReportByFolder[openedFolder] ?: FolderDuplicateReport()
+        } else {
+            libraryState.globalDuplicateReport
+        }
     }
 
     val folderCards = remember(libraryState, pinnedFolders, sortOrder) {
@@ -290,6 +319,7 @@ fun VaultScreen(
                 entries.maxOfOrNull { it.latestModified } ?: 0L,
                 folderItems.maxOfOrNull { it.lastModified } ?: 0L
             )
+            val dupCount = libraryState.duplicateReportByFolder[folderName]?.redundantCount ?: 0
             AggregatedVaultFolder(
                 name = folderName,
                 itemCount = count,
@@ -301,7 +331,8 @@ fun VaultScreen(
                 previewMediaPath = previewMedia,
                 previewMode = previewMode,
                 isPinned = folderName in pinnedFolders,
-                isMappedExternal = isMapped
+                isMappedExternal = isMapped,
+                duplicateCopyCount = dupCount
             )
         }
 
@@ -355,6 +386,8 @@ fun VaultScreen(
         openedArtist,
         query,
         durationFilter,
+        onlyDuplicatesFilter,
+        activeDuplicateReport,
         sortOrder
     ) {
         val base = libraryState.items.filter { item ->
@@ -375,21 +408,38 @@ fun VaultScreen(
                 item.artist.orEmpty().contains(query, ignoreCase = true) ||
                 item.folderName.contains(query, ignoreCase = true)
             val durationOk = durationFilter.matches(item.durationMs)
-            tabOk && folderOk && artistOk && queryOk && durationOk
+            val dupOk = !onlyDuplicatesFilter || item.path in activeDuplicateReport.allDuplicatePaths
+            tabOk && folderOk && artistOk && queryOk && durationOk && dupOk
         }
-        when (sortOrder) {
-            VaultSortOrder.RECENT -> base.sortedByDescending { it.lastModified }
-            VaultSortOrder.OLDEST -> base.sortedBy { it.lastModified }
-            VaultSortOrder.NAME_AZ -> base.sortedBy { (it.cleanTitle?.takeIf { c -> c.isNotBlank() } ?: it.name).lowercase() }
-            VaultSortOrder.DURATION_ASC -> base.sortedWith(
-                compareBy<VaultMediaItem> { it.durationMs <= 0L }.thenBy { it.durationMs }
-            )
-            VaultSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
-            VaultSortOrder.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
+        if (onlyDuplicatesFilter && !activeDuplicateReport.isEmpty) {
+            val orderByPath = HashMap<String, Int>()
+            var rank = 0
+            for (group in activeDuplicateReport.groups) {
+                orderByPath[group.keeper.path] = rank++
+                for (copy in group.redundantCopies) {
+                    orderByPath[copy.path] = rank++
+                }
+            }
+            base.sortedBy { orderByPath[it.path] ?: Int.MAX_VALUE }
+        } else {
+            when (sortOrder) {
+                VaultSortOrder.RECENT -> base.sortedByDescending { it.lastModified }
+                VaultSortOrder.OLDEST -> base.sortedBy { it.lastModified }
+                VaultSortOrder.NAME_AZ -> base.sortedBy { (it.cleanTitle?.takeIf { c -> c.isNotBlank() } ?: it.name).lowercase() }
+                VaultSortOrder.DURATION_ASC -> base.sortedWith(
+                    compareBy<VaultMediaItem> { it.durationMs <= 0L }.thenBy { it.durationMs }
+                )
+                VaultSortOrder.DURATION_DESC -> base.sortedByDescending { it.durationMs }
+                VaultSortOrder.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
+            }
         }
     }
 
-    val showingFoldersLevel = activeSubTab == VaultSubTab.FOLDERS && openedFolder == null && query.isBlank() && durationFilter == DurationFilter.ALL
+    val showingFoldersLevel = activeSubTab == VaultSubTab.FOLDERS &&
+        openedFolder == null &&
+        query.isBlank() &&
+        durationFilter == DurationFilter.ALL &&
+        !onlyDuplicatesFilter
     val showingPlaylistsLevel = activeSubTab == VaultSubTab.PLAYLISTS && openedPlaylist == null
     val showingArtistsLevel = activeSubTab == VaultSubTab.ARTISTS && openedArtist == null
 
@@ -490,6 +540,12 @@ fun VaultScreen(
                     onClick = { showBatchMoveDialog = true }
                 )
                 BatchActionPill(
+                    label = "Copiar",
+                    icon = Icons.Rounded.ContentCopy,
+                    enabled = selectedItems.isNotEmpty(),
+                    onClick = { showBatchCopyDialog = true }
+                )
+                BatchActionPill(
                     label = "Reproducir",
                     icon = Icons.Rounded.PlayArrow,
                     enabled = selectedItems.isNotEmpty(),
@@ -537,6 +593,9 @@ fun VaultScreen(
                 }
             }
         } else if (openedFolder != null) {
+            val activeFolderCard = remember(folderCards, openedFolder) {
+                folderCards.firstOrNull { it.name == openedFolder }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -546,23 +605,30 @@ fun VaultScreen(
                     title = openedFolder,
                     onBack = {
                         selectedPaths = emptySet()
+                        onlyDuplicatesFilter = false
                         setOpenedFolder(null)
                     },
                     modifier = Modifier.weight(1f)
                 )
-                Row {
-                    IconButton(onClick = { openExplorerFor(openedFolder, null) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { openExplorerFor(openedFolder, null) },
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(
                             Icons.Rounded.Add,
                             contentDescription = "Agregar o importar",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    IconButton(onClick = { showSortSheet = true }) {
+                    IconButton(
+                        onClick = { showSortSheet = true },
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(
                             Icons.Rounded.Tune,
                             contentDescription = "Ordenar Bóveda",
-                            tint = if (durationFilter != DurationFilter.ALL) {
+                            tint = if (durationFilter != DurationFilter.ALL || onlyDuplicatesFilter) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurface
@@ -570,11 +636,26 @@ fun VaultScreen(
                         )
                     }
                     if (filteredItems.isNotEmpty()) {
-                        IconButton(onClick = { onShufflePlay(filteredItems) }) {
+                        IconButton(
+                            onClick = { onShufflePlay(filteredItems) },
+                            modifier = Modifier.size(40.dp)
+                        ) {
                             Icon(
                                 Icons.Rounded.Shuffle,
                                 contentDescription = "Reproducir en aleatorio",
                                 tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (activeFolderCard != null) {
+                        IconButton(
+                            onClick = { folderForOptionsSheet = activeFolderCard },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "Opciones de carpeta $openedFolder",
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -696,42 +777,157 @@ fun VaultScreen(
                     setActiveSubTab(chosen)
                     selectedPaths = emptySet()
                     openedArtist = null
+                    onlyDuplicatesFilter = false
                 },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
         }
 
-        // Indicador discreto SOLO cuando hay un filtro de duración activo (evita saturar la pantalla)
-        if (durationFilter != DurationFilter.ALL && !showingPlaylistsLevel && !showingArtistsLevel) {
-            Surface(
+        // Indicadores discretos SOLO cuando hay filtro activo (duración o duplicados)
+        if ((durationFilter != DurationFilter.ALL || onlyDuplicatesFilter) && !showingPlaylistsLevel && !showingArtistsLevel) {
+            Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .padding(bottom = 10.dp)
-                    .clickable {
-                        durationFilter = DurationFilter.ALL
-                        selectedPaths = emptySet()
-                    },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                if (durationFilter != DurationFilter.ALL) {
+                    Surface(
+                        modifier = Modifier.clickable {
+                            durationFilter = DurationFilter.ALL
+                            selectedPaths = emptySet()
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Filtro: ${durationFilter.label}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Quitar filtro de duración",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+                if (onlyDuplicatesFilter) {
+                    Surface(
+                        modifier = Modifier.clickable {
+                            onlyDuplicatesFilter = false
+                            selectedPaths = emptySet()
+                        },
+                        shape = CircleShape,
+                        color = StatusError.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Solo duplicados",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusError
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Quitar filtro de duplicados",
+                                tint = StatusError,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tarjeta nativa de duplicados: aparece automáticamente SOLO si la carpeta abierta (o vista filtrada) tiene copias repetidas
+        if (!isSelectionMode &&
+            !showingFoldersLevel &&
+            !showingPlaylistsLevel &&
+            !showingArtistsLevel &&
+            !activeDuplicateReport.isEmpty &&
+            (openedFolder != null || onlyDuplicatesFilter)
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Filtro: ${durationFilter.label}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Quitar filtro de duración",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FilterNone,
+                            contentDescription = null,
+                            tint = StatusError,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${activeDuplicateReport.redundantCount} copia(s) duplicada(s) (${formatBytes(activeDuplicateReport.totalReclaimableBytes)})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Originales protegidos • Al limpiar se conserva siempre 1 copia intacta",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            onClick = { onlyDuplicatesFilter = !onlyDuplicatesFilter },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (onlyDuplicatesFilter) "Ver todos" else "Ver duplicados")
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                if (openedFolder != null) {
+                                    confirmDuplicateCleanScope = openedFolder
+                                } else {
+                                    confirmGlobalDuplicateClean = true
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Limpiar sin riesgo", maxLines = 1)
+                        }
+                    }
                 }
             }
         }
@@ -909,8 +1105,12 @@ fun VaultScreen(
                         items(folderCards, key = { it.name }) { folder ->
                             VaultFolderCard(
                                 folder = folder,
-                                onOpen = { setOpenedFolder(folder.name) },
-                                onTogglePin = { onTogglePinFolder(folder.name) }
+                                onOpen = {
+                                    onlyDuplicatesFilter = false
+                                    setOpenedFolder(folder.name)
+                                },
+                                onTogglePin = { onTogglePinFolder(folder.name) },
+                                onMoreActions = { folderForOptionsSheet = folder }
                             )
                         }
                     }
@@ -925,13 +1125,15 @@ fun VaultScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         EmptyState(
-                            icon = when (activeSubTab) {
-                                VaultSubTab.CLIPS -> Icons.Rounded.ContentCut
-                                VaultSubTab.VIDEOS -> Icons.Rounded.VideoLibrary
-                                VaultSubTab.SONGS -> Icons.Rounded.MusicNote
+                            icon = when {
+                                onlyDuplicatesFilter -> Icons.Rounded.FilterNone
+                                activeSubTab == VaultSubTab.CLIPS -> Icons.Rounded.ContentCut
+                                activeSubTab == VaultSubTab.VIDEOS -> Icons.Rounded.VideoLibrary
+                                activeSubTab == VaultSubTab.SONGS -> Icons.Rounded.MusicNote
                                 else -> Icons.Rounded.FolderOpen
                             },
                             title = when {
+                                onlyDuplicatesFilter -> "Sin duplicados aquí"
                                 query.isNotBlank() -> "Sin coincidencias"
                                 durationFilter != DurationFilter.ALL -> "Sin pistas en este rango"
                                 activeSubTab == VaultSubTab.CLIPS -> "Sin clips guardados"
@@ -940,6 +1142,7 @@ fun VaultScreen(
                                 else -> "Carpeta vacía"
                             },
                             text = when {
+                                onlyDuplicatesFilter -> "No hay archivos repetidos en esta vista. Todos tus archivos son únicos."
                                 query.isNotBlank() -> "No se encontraron archivos para \"$query\"."
                                 durationFilter != DurationFilter.ALL -> "Prueba otro filtro de duración o espera a que termine la indexación."
                                 activeSubTab == VaultSubTab.CLIPS -> "Usa «Recortar clip» en el reproductor o en cualquier archivo de tu Bóveda."
@@ -947,7 +1150,7 @@ fun VaultScreen(
                                 else -> "Descarga contenido o toca el botón + arriba para explorar y vincular tus carpetas locales."
                             }
                         )
-                        if (openedFolder != null && query.isBlank() && durationFilter == DurationFilter.ALL) {
+                        if (openedFolder != null && query.isBlank() && durationFilter == DurationFilter.ALL && !onlyDuplicatesFilter) {
                             FilledTonalButton(onClick = { openExplorerFor(openedFolder, null) }) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -963,10 +1166,19 @@ fun VaultScreen(
                     ) {
                         items(filteredItems, key = { it.path }) { item ->
                             val isSelected = item.path in selectedPaths
+                            val showDupTag = onlyDuplicatesFilter || (openedFolder != null && !activeDuplicateReport.isEmpty)
+                            val dupRole = when {
+                                !showDupTag -> null
+                                item.path in activeDuplicateReport.keeperPaths -> "Original (protegido)"
+                                item.path in activeDuplicateReport.redundantPaths -> "Copia duplicada"
+                                else -> null
+                            }
                             VaultItemCard(
                                 item = item,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
+                                duplicateBadgeLabel = dupRole,
+                                isProtectedOriginal = item.path in activeDuplicateReport.keeperPaths,
                                 onOpen = {
                                     if (isSelectionMode) {
                                         selectedPaths = if (isSelected) selectedPaths - item.path else selectedPaths + item.path
@@ -1150,9 +1362,9 @@ fun VaultScreen(
         )
     }
 
-    // Hoja unificada de Filtros y Orden (Ordenar + Duración de vista + Filtro permanente anti-basura)
+    // Hoja limpia de Filtros y Orden (Ordenar + Duración de vista + Filtro nativo de duplicados)
+    // Las configuraciones permanentes de carpetas locales viven en Ajustes -> Almacenamiento (y en el explorador al importar).
     if (showSortSheet) {
-        val durationShieldOptions = listOf(0, 15, 30, 60, 120)
         ModalBottomSheet(
             onDismissRequest = { showSortSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1270,54 +1482,51 @@ fun VaultScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Filtro permanente anti-basura",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (libraryState.hiddenByNoiseShieldCount > 0) {
-                                        "${libraryState.hiddenByNoiseShieldCount} audio(s) corto(s) filtrado(s) actualmente"
+                        ToggleRow(
+                            title = if (openedFolder != null) {
+                                "Solo duplicados en $openedFolder"
+                            } else {
+                                "Solo archivos duplicados"
+                            },
+                            subtitle = if (!activeDuplicateReport.isEmpty) {
+                                "${activeDuplicateReport.redundantCount} copia(s) repetida(s) (${formatBytes(activeDuplicateReport.totalReclaimableBytes)})"
+                            } else {
+                                "No hay copias byte-a-byte duplicadas aquí"
+                            },
+                            checked = onlyDuplicatesFilter,
+                            onCheckedChange = { enabled ->
+                                onlyDuplicatesFilter = enabled
+                                selectedPaths = emptySet()
+                            }
+                        )
+                        if (!activeDuplicateReport.isEmpty) {
+                            FilledTonalButton(
+                                onClick = {
+                                    showSortSheet = false
+                                    if (openedFolder != null) {
+                                        confirmDuplicateCleanScope = openedFolder
                                     } else {
-                                        "Oculta de forma permanente notas de voz, tonos y audios basura en carpetas locales"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                        confirmGlobalDuplicateClean = true
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Limpiar ${activeDuplicateReport.redundantCount} duplicado(s) sin riesgo")
                             }
                         }
-                        Text(
-                            text = "Duración mínima al explorar o vincular carpetas",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        ChipRow(
-                            items = durationShieldOptions,
-                            selected = durationShieldOptions.minByOrNull { kotlin.math.abs(it - minMappedAudioDurationSec) } ?: 30,
-                            labelOf = { if (it == 0) "Sin filtro" else "≥ ${it}s" },
-                            onSelect = onSetMinMappedAudioDurationSec
-                        )
-                        ToggleRow(
-                            title = "Omitir carpetas ruidosas",
-                            subtitle = "Ignora WhatsApp Audio, Notifications, Ringtones y Recordings",
-                            checked = excludeNoisyFolders,
-                            onCheckedChange = onSetExcludeNoisyFolders
-                        )
                     }
                 }
+
+                Text(
+                    text = "Los filtros permanentes anti-basura de carpetas locales se configuran en Ajustes → Almacenamiento o directamente al importar.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
             }
         }
     }
@@ -1585,16 +1794,21 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = if (target.isMappedExternal) "Importar a carpeta de Bóveda" else "Mover a otra carpeta",
-                    subtitle = if (target.isMappedExternal) {
-                        "Copia dentro de Download/YtDw sin alterar el origen"
-                    } else {
-                        "Actual: ${target.folderName}"
-                    },
+                    title = "Mover a otra carpeta",
+                    subtitle = "Desplaza el archivo físico desde ${target.folderName} sin crear duplicados",
                     icon = Icons.AutoMirrored.Rounded.DriveFileMove,
                     onClick = {
                         selectedItemForSheet = null
                         itemToMove = target
+                    }
+                )
+                SheetActionRow(
+                    title = "Copiar a otra carpeta",
+                    subtitle = "Crea una copia explícita conservando el original en ${target.folderName}",
+                    icon = Icons.Rounded.ContentCopy,
+                    onClick = {
+                        selectedItemForSheet = null
+                        itemToCopy = target
                     }
                 )
                 SheetActionRow(
@@ -1710,7 +1924,6 @@ fun VaultScreen(
 
     if (showBatchMoveDialog && selectedItems.isNotEmpty()) {
         val batch = selectedItems
-        val hasExternal = batch.any { it.isMappedExternal }
         val folders = remember(libraryState.audioFolders, libraryState.videoFolders) {
             (listOf("General") +
                 (libraryState.audioFolders + libraryState.videoFolders)
@@ -1723,13 +1936,11 @@ fun VaultScreen(
             title = { Text("Mover ${batch.size} archivo(s)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (hasExternal) {
-                        Text(
-                            text = "Los archivos de carpetas vinculadas se copiarán dentro de tu Bóveda en la carpeta elegida.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Desplaza los archivos físicos hacia la carpeta elegida sin duplicarlos.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     for (folderName in folders) {
                         Surface(
                             modifier = Modifier
@@ -1758,6 +1969,53 @@ fun VaultScreen(
         )
     }
 
+    if (showBatchCopyDialog && selectedItems.isNotEmpty()) {
+        val batch = selectedItems
+        val folders = remember(libraryState.audioFolders, libraryState.videoFolders) {
+            (listOf("General") +
+                (libraryState.audioFolders + libraryState.videoFolders)
+                    .filter { !it.isMappedExternal }
+                    .map { it.name })
+                .distinct()
+        }
+        AlertDialog(
+            onDismissRequest = { showBatchCopyDialog = false },
+            title = { Text("Copiar ${batch.size} archivo(s)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Crea una copia explícita en la carpeta elegida conservando los archivos originales.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    for (folderName in folders) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedPaths = emptySet()
+                                    showBatchCopyDialog = false
+                                    onCopyItems(batch, folderName)
+                                },
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = folderName,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showBatchCopyDialog = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
     itemToMove?.let { target ->
         val folders = remember(libraryState.audioFolders, libraryState.videoFolders, target.folderName, target.isMappedExternal) {
             (listOf("General") +
@@ -1769,12 +2027,17 @@ fun VaultScreen(
         }
         AlertDialog(
             onDismissRequest = { itemToMove = null },
-            title = { Text(if (target.isMappedExternal) "Importar a carpeta" else "Mover a carpeta") },
+            title = { Text("Mover a carpeta") },
             text = {
                 if (folders.isEmpty()) {
                     Text("Crea otra carpeta primero con el botón + superior.")
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Se desplazará el archivo físico sin dejar copias repetidas.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         for (folderName in folders) {
                             Surface(
                                 modifier = Modifier
@@ -1799,6 +2062,284 @@ fun VaultScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { itemToMove = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    itemToCopy?.let { target ->
+        val folders = remember(libraryState.audioFolders, libraryState.videoFolders, target.folderName, target.isMappedExternal) {
+            (listOf("General") +
+                (libraryState.audioFolders + libraryState.videoFolders)
+                    .filter { !it.isMappedExternal }
+                    .map { it.name })
+                .distinct()
+                .filter { target.isMappedExternal || it != target.folderName }
+        }
+        AlertDialog(
+            onDismissRequest = { itemToCopy = null },
+            title = { Text("Copiar a carpeta") },
+            text = {
+                if (folders.isEmpty()) {
+                    Text("Crea otra carpeta primero con el botón + superior.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Se creará una copia explícita conservando el archivo original.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        for (folderName in folders) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onCopyItem(target, folderName)
+                                        itemToCopy = null
+                                    },
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = folderName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { itemToCopy = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    // Menú ⋮ de opciones de carpeta (Fijar, Importar, Filtrar/Limpiar duplicados, Eliminar o Desvincular)
+    folderForOptionsSheet?.let { folder ->
+        val folderDupReport = libraryState.duplicateReportByFolder[folder.name] ?: FolderDuplicateReport()
+        val mappedEntity = remember(libraryState.mappedFolders, folder.name) {
+            libraryState.mappedFolders.firstOrNull { it.displayName == folder.name }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { folderForOptionsSheet = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                SheetActionRow(
+                    title = if (folder.isPinned) "Desfijar carpeta" else "Fijar arriba",
+                    subtitle = "Mantiene esta carpeta al principio de tu Bóveda",
+                    icon = Icons.Rounded.PushPin,
+                    onClick = {
+                        folderForOptionsSheet = null
+                        onTogglePinFolder(folder.name)
+                    }
+                )
+                if (!folder.isMappedExternal) {
+                    SheetActionRow(
+                        title = "Importar archivos aquí",
+                        subtitle = "Abre el explorador OLED apuntando a «${folder.name}»",
+                        icon = Icons.Rounded.Add,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            folderForOptionsSheet = null
+                            openExplorerFor(folder.name, null)
+                        }
+                    )
+                }
+                SheetActionRow(
+                    title = "Filtrar duplicados de esta carpeta",
+                    subtitle = if (!folderDupReport.isEmpty) {
+                        "${folderDupReport.redundantCount} copia(s) duplicada(s) (${formatBytes(folderDupReport.totalReclaimableBytes)})"
+                    } else {
+                        "Sin archivos duplicados detectados"
+                    },
+                    icon = Icons.Rounded.FilterNone,
+                    onClick = {
+                        folderForOptionsSheet = null
+                        setActiveSubTab(VaultSubTab.FOLDERS)
+                        setOpenedFolder(folder.name)
+                        onlyDuplicatesFilter = true
+                    }
+                )
+                if (!folderDupReport.isEmpty) {
+                    SheetActionRow(
+                        title = "Limpiar duplicados sin riesgo",
+                        subtitle = "Borra solo las ${folderDupReport.redundantCount} copia(s) repetida(s) y protege los originales",
+                        icon = Icons.Rounded.CleaningServices,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            folderForOptionsSheet = null
+                            confirmDuplicateCleanScope = folder.name
+                        }
+                    )
+                }
+                if (folder.isMappedExternal && mappedEntity != null) {
+                    SheetActionRow(
+                        title = "Desvincular carpeta",
+                        subtitle = "Quita esta carpeta de YtDw; tus archivos del teléfono siguen intactos",
+                        icon = Icons.Rounded.LinkOff,
+                        tint = StatusError,
+                        onClick = {
+                            folderForOptionsSheet = null
+                            if (openedFolder == folder.name) setOpenedFolder(null)
+                            onUnlinkLocalFolder(mappedEntity.dirPath)
+                        }
+                    )
+                } else if (!folder.isMappedExternal && !folder.name.equals("General", ignoreCase = true)) {
+                    SheetActionRow(
+                        title = "Eliminar carpeta",
+                        subtitle = if (folder.itemCount > 0) {
+                            "Podrás mover sus ${folder.itemCount} archivo(s) a General o eliminar todo"
+                        } else {
+                            "Elimina esta carpeta vacía de tu Bóveda"
+                        },
+                        icon = Icons.Rounded.Delete,
+                        tint = StatusError,
+                        onClick = {
+                            folderForOptionsSheet = null
+                            folderToDelete = folder
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Diálogo seguro para eliminar carpeta de Bóveda (vacía o con 2 opciones si contiene archivos)
+    folderToDelete?.let { targetFolder ->
+        AlertDialog(
+            onDismissRequest = { folderToDelete = null },
+            title = { Text("Eliminar carpeta «${targetFolder.name}»", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (targetFolder.itemCount == 0) {
+                        Text("¿Eliminar esta carpeta vacía de tu Bóveda?")
+                    } else {
+                        Text(
+                            text = "Esta carpeta contiene ${targetFolder.itemCount} archivo(s). Elige qué hacer con su contenido:",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val name = targetFolder.name
+                                folderToDelete = null
+                                onlyDuplicatesFilter = false
+                                onDeleteFolder(name, true)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Mover contenido a General y eliminar")
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val name = targetFolder.name
+                                    folderToDelete = null
+                                    onlyDuplicatesFilter = false
+                                    onDeleteFolder(name, false)
+                                },
+                            shape = MaterialTheme.shapes.medium,
+                            color = StatusError.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "Eliminar carpeta y sus ${targetFolder.itemCount} archivo(s)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusError,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (targetFolder.itemCount == 0) {
+                    TextButton(
+                        onClick = {
+                            val name = targetFolder.name
+                            folderToDelete = null
+                            onlyDuplicatesFilter = false
+                            onDeleteFolder(name, false)
+                        }
+                    ) { Text("Eliminar", color = StatusError) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderToDelete = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    // Confirmación de limpieza segura de duplicados por carpeta
+    confirmDuplicateCleanScope?.let { scopeFolder ->
+        val report = libraryState.duplicateReportByFolder[scopeFolder] ?: FolderDuplicateReport()
+        AlertDialog(
+            onDismissRequest = { confirmDuplicateCleanScope = null },
+            title = { Text("Limpiar duplicados en $scopeFolder", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Se eliminarán únicamente las ${report.redundantCount} copia(s) redundante(s) (${formatBytes(report.totalReclaimableBytes)}). " +
+                        "Cada canción conservará intacto 1 archivo original y tus playlists se actualizarán automáticamente si apuntaban a una copia."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDuplicateCleanScope = null
+                        onlyDuplicatesFilter = false
+                        onCleanDuplicatesInFolder(scopeFolder)
+                    }
+                ) { Text("Limpiar sin riesgo") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDuplicateCleanScope = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    // Confirmación de limpieza segura global de duplicados
+    if (confirmGlobalDuplicateClean) {
+        val report = libraryState.globalDuplicateReport
+        AlertDialog(
+            onDismissRequest = { confirmGlobalDuplicateClean = false },
+            title = { Text("Limpiar duplicados en la Bóveda", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Se eliminarán únicamente las ${report.redundantCount} copia(s) duplicada(s) (${formatBytes(report.totalReclaimableBytes)}). " +
+                        "Se protege siempre 1 archivo original por cada pista y las playlists se reasignan automáticamente."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmGlobalDuplicateClean = false
+                        onlyDuplicatesFilter = false
+                        onCleanGlobalDuplicates()
+                    }
+                ) { Text("Limpiar sin riesgo") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmGlobalDuplicateClean = false }) { Text("Cancelar") }
             }
         )
     }
@@ -1886,7 +2427,8 @@ private fun BatchActionPill(
 private fun VaultFolderCard(
     folder: AggregatedVaultFolder,
     onOpen: () -> Unit,
-    onTogglePin: () -> Unit
+    onTogglePin: () -> Unit,
+    onMoreActions: () -> Unit
 ) {
     val isVideoDominant = folder.videoCount > 0 && folder.audioCount == 0 ||
         (folder.itemCount == 0 && folder.previewMode == MediaMode.VIDEO)
@@ -1924,7 +2466,7 @@ private fun VaultFolderCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!folder.previewCoverPath.isNullOrBlank() || !folder.previewMediaPath.isNullOrBlank()) {
                 LocalMediaThumbnail(
@@ -2008,6 +2550,20 @@ private fun VaultFolderCard(
                             )
                         }
                     }
+                    if (folder.duplicateCopyCount > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = StatusError.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "${folder.duplicateCopyCount} dup.",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = StatusError,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(3.dp))
                 val detailText = buildString {
@@ -2035,7 +2591,7 @@ private fun VaultFolderCard(
 
             IconButton(
                 onClick = onTogglePin,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(34.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
@@ -2045,15 +2601,21 @@ private fun VaultFolderCard(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                     },
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            IconButton(
+                onClick = onMoreActions,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Opciones de carpeta ${folder.name}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
@@ -2064,6 +2626,8 @@ private fun VaultItemCard(
     item: VaultMediaItem,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    duplicateBadgeLabel: String? = null,
+    isProtectedOriginal: Boolean = false,
     onOpen: () -> Unit,
     onLongPress: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
@@ -2092,6 +2656,8 @@ private fun VaultItemCard(
             width = if (isSelected) 1.4.dp else 1.dp,
             color = if (isSelected) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+            } else if (duplicateBadgeLabel != null && !isProtectedOriginal) {
+                StatusError.copy(alpha = 0.5f)
             } else {
                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             }
@@ -2123,6 +2689,22 @@ private fun VaultItemCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (duplicateBadgeLabel != null) {
+                    Spacer(Modifier.height(3.dp))
+                    val roleTint = if (isProtectedOriginal) StatusSuccess else StatusError
+                    Surface(
+                        shape = CircleShape,
+                        color = roleTint.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = duplicateBadgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = roleTint,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

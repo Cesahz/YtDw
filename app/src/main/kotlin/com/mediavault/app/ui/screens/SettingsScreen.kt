@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
@@ -116,6 +117,11 @@ fun SettingsScreen(
     freeStorageGb: Double,
     cacheSizeBytes: Long = 0L,
     hasStoragePermission: Boolean,
+    minMappedAudioDurationSec: Int = 30,
+    excludeNoisyFolders: Boolean = true,
+    hiddenByNoiseShieldCount: Int = 0,
+    globalDuplicateCount: Int = 0,
+    globalDuplicateBytes: Long = 0L,
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -130,6 +136,9 @@ fun SettingsScreen(
     onUpdateYtDlp: (nightly: Boolean) -> Unit,
     onRepairSplitVideos: () -> Unit,
     onClearCache: () -> Unit = {},
+    onSetMinMappedAudioDurationSec: (Int) -> Unit = {},
+    onSetExcludeNoisyFolders: (Boolean) -> Unit = {},
+    onCleanGlobalDuplicates: () -> Unit = {},
     onExportDiagnostics: () -> Unit = {},
     onRequestStoragePermission: () -> Unit
 ) {
@@ -190,9 +199,17 @@ fun SettingsScreen(
                     freeStorageGb = freeStorageGb,
                     cacheSizeBytes = cacheSizeBytes,
                     hasStoragePermission = hasStoragePermission,
+                    minMappedAudioDurationSec = minMappedAudioDurationSec,
+                    excludeNoisyFolders = excludeNoisyFolders,
+                    hiddenByNoiseShieldCount = hiddenByNoiseShieldCount,
+                    globalDuplicateCount = globalDuplicateCount,
+                    globalDuplicateBytes = globalDuplicateBytes,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onRepairSplitVideos = onRepairSplitVideos,
                     onClearCache = onClearCache,
+                    onSetMinMappedAudioDurationSec = onSetMinMappedAudioDurationSec,
+                    onSetExcludeNoisyFolders = onSetExcludeNoisyFolders,
+                    onCleanGlobalDuplicates = onCleanGlobalDuplicates,
                     onRequestStoragePermission = onRequestStoragePermission
                 )
 
@@ -421,11 +438,22 @@ private fun StorageSubScreen(
     freeStorageGb: Double,
     cacheSizeBytes: Long,
     hasStoragePermission: Boolean,
+    minMappedAudioDurationSec: Int,
+    excludeNoisyFolders: Boolean,
+    hiddenByNoiseShieldCount: Int,
+    globalDuplicateCount: Int,
+    globalDuplicateBytes: Long,
     onBack: () -> Unit,
     onRepairSplitVideos: () -> Unit,
     onClearCache: () -> Unit,
+    onSetMinMappedAudioDurationSec: (Int) -> Unit,
+    onSetExcludeNoisyFolders: (Boolean) -> Unit,
+    onCleanGlobalDuplicates: () -> Unit,
     onRequestStoragePermission: () -> Unit
 ) {
+    val durationShieldOptions = listOf(0, 15, 30, 60, 120)
+    var confirmGlobalClean by remember { mutableStateOf(false) }
+
     SubScreenHeader(title = "Almacenamiento", onBack = onBack)
 
     SectionCard(
@@ -460,6 +488,71 @@ private fun StorageSubScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Conceder permiso de almacenamiento")
+            }
+        }
+    }
+
+    SectionCard(
+        title = "Filtro permanente de carpetas locales",
+        icon = Icons.Rounded.Shield
+    ) {
+        Text(
+            text = if (hiddenByNoiseShieldCount > 0) {
+                "$hiddenByNoiseShieldCount audio(s) corto(s) filtrado(s) actualmente en tus carpetas vinculadas."
+            } else {
+                "Configuración global predeterminada para ocultar notas de voz, tonos y audios basura al vincular o importar carpetas."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Duración mínima predeterminada de audio",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(6.dp))
+        ChipRow(
+            items = durationShieldOptions,
+            selected = durationShieldOptions.minByOrNull { kotlin.math.abs(it - minMappedAudioDurationSec) } ?: 30,
+            labelOf = { if (it == 0) "Sin filtro" else "≥ ${it}s" },
+            onSelect = onSetMinMappedAudioDurationSec
+        )
+        Spacer(Modifier.height(8.dp))
+        ToggleRow(
+            title = "Omitir carpetas ruidosas",
+            subtitle = "Ignora WhatsApp Audio, Notifications, Ringtones y Recordings",
+            checked = excludeNoisyFolders,
+            onCheckedChange = onSetExcludeNoisyFolders
+        )
+    }
+
+    SectionCard(
+        title = "Duplicados en tu Bóveda",
+        icon = Icons.Rounded.CleaningServices
+    ) {
+        Text(
+            text = if (globalDuplicateCount > 0) {
+                "$globalDuplicateCount copia(s) duplicada(s) detectada(s) (${formatBytes(globalDuplicateBytes)})"
+            } else {
+                "Sin copias duplicadas detectadas"
+            },
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Detecta archivos byte-a-byte idénticos y borra únicamente las copias repetidas conservando siempre un original intacto.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (globalDuplicateCount > 0) {
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(
+                onClick = { confirmGlobalClean = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Limpiar $globalDuplicateCount duplicado(s) sin riesgo")
             }
         }
     }
@@ -504,6 +597,30 @@ private fun StorageSubScreen(
         ) {
             Text("Reparar archivos incompletos")
         }
+    }
+
+    if (confirmGlobalClean) {
+        AlertDialog(
+            onDismissRequest = { confirmGlobalClean = false },
+            title = { Text("Limpiar duplicados sin riesgo", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Se eliminarán únicamente las $globalDuplicateCount copia(s) redundante(s) (${formatBytes(globalDuplicateBytes)}). " +
+                        "Cada canción conservará intacto su archivo original y tus playlists se actualizarán automáticamente."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmGlobalClean = false
+                        onCleanGlobalDuplicates()
+                    }
+                ) { Text("Limpiar ahora") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmGlobalClean = false }) { Text("Cancelar") }
+            }
+        )
     }
 }
 

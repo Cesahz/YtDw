@@ -7,11 +7,30 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.mediavault.core.library.FolderDuplicatePolicy
 import com.mediavault.core.library.MappedFolderNoiseFilter
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.storage.PlaylistM3u8Builder
 import com.mediavault.core.storage.VaultPathPolicy
 import java.io.File
+
+data class LocalFileTransferSummary(
+    val transferredPaths: Map<String, String> = emptyMap(),
+    val deduplicatedPaths: Map<String, String> = emptyMap(),
+    val skippedDuplicates: Int = 0,
+    val skippedAlreadyInOtherVaultFolder: Int = 0,
+    val failedCount: Int = 0
+) {
+    val movedOrCopiedCount: Int get() = transferredPaths.size
+    val totalHandledCount: Int get() = transferredPaths.size + deduplicatedPaths.size
+}
+
+data class FolderDeleteResult(
+    val folderRemoved: Boolean = false,
+    val movedToGeneralPaths: Map<String, String> = emptyMap(),
+    val deduplicatedToGeneralPaths: Map<String, String> = emptyMap(),
+    val deletedPaths: List<String> = emptyList()
+)
 
 data class VaultFolderInfo(
     val mode: MediaMode,
@@ -580,23 +599,65 @@ class VaultLibraryRepository(
     }
 
     /**
-     * Importa archivos locales físicos (copiando o moviendo) directamente hacia una carpeta destino
-     * de la Bóveda (`Download/YtDw/<audio|video>/<targetFolderName>/`), sin pasar por SAF externo.
+     * Mueve o copia archivos físicos hacia una carpeta destino de la Bóveda (`Download/YtDw/<audio|video>/<targetFolderName>/`).
+     *
+     * Reglas de integridad:
+     * - En modo **Mover** (`moveFiles = true`): desplaza realmente el archivo (con verificación de borrado en origen),
+     *   jamás crea copias `_1234`, consolida si ya existe un archivo byte-a-byte idéntico en la carpeta destino, y respeta
+     *   la filosofía de unicidad entre carpetas de la Bóveda (si ya existe en otra carpeta de la Bóveda, no duplica).
+     * - En modo **Copiar** (`moveFiles = false`): permite duplicar explícitamente hacia otra carpeta, pero bloquea
+     *   duplicados idénticos repetidos dentro de la misma carpeta destino.
      */
-    fun importLocalFiles(
+    fun transferLocalFiles(
         sourcePaths: List<String>,
         targetFolderName: String,
-        moveFiles: Boolean = false
-    ): Int {
-        if (sourcePaths.isEmpty()) return 0
+        moveFiles: Boolean
+    ): LocalFileTransferSummary {
+        if (sourcePaths.isEmpty()) return LocalFileTransferSummary()
         ensureBaseDirectories()
-        var imported = 0
-        val importedPaths = mutableListOf<String>()
-        val touchedAudioDirs = mutableSetOf<File>()
+
+        val transferred = linkedMapOf<String, String>()
+        val deduplicated = linkedMapOf<String, String>()
+        var skippedDuplicates = 0
+        var skippedOtherFolder = 0
+        var failedCount = 0
+
+        val scannedPaths = mutableListOf<String>()
+        val touchedVaultAudioDirs = mutableSetOf<File>()
+        val vaultAudioRootCanonical = runCatching { File(policy.mediaRoot(MediaMode.AUDIO)).canonicalPath }
+            .getOrDefault(policy.mediaRoot(MediaMode.AUDIO))
+
+        // Caché por tamaño y firma en la carpeta destino y en la Bóveda para evitar re-lecturas innecesarias
+        val signatureCache = HashMap<String, String?>()
+        fun sigOf(file: File): String? {
+            val key = file.absolutePath
+            if (signatureCache.containsKey(key)) return signatureCache[key]
+            val computed = FolderDuplicatePolicy.computeFastContentSignature(file)
+            signatureCache[key] = computed
+            return computed
+        }
+
+        val vaultFilesByModeAndSize = mutableMapOf<MediaMode, MutableMap<Long, MutableList<File>>>()
+        fun vaultFilesFor(mode: MediaMode): MutableMap<Long, MutableList<File>> {
+            return vaultFilesByModeAndSize.getOrPut(mode) {
+                val map = HashMap<Long, MutableList<File>>()
+                val root = File(policy.mediaRoot(mode))
+                root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }?.forEach { dir ->
+                    dir.listFiles()?.filter { it.isFile && isMediaFile(it, mode) }?.forEach { f ->
+                        val len = f.length()
+                        if (len > 0L) map.getOrPut(len) { mutableListOf() }.add(f)
+                    }
+                }
+                map
+            }
+        }
 
         for (rawPath in sourcePaths.distinct()) {
             val src = File(rawPath)
-            if (!src.isFile) continue
+            if (!src.isFile) {
+                failedCount++
+                continue
+            }
             val mode = when {
                 isMediaFile(src, MediaMode.VIDEO) -> MediaMode.VIDEO
                 isMediaFile(src, MediaMode.AUDIO) -> MediaMode.AUDIO
@@ -604,42 +665,233 @@ class VaultLibraryRepository(
             }
             val targetDir = createFolder(mode, targetFolderName)
                 ?: File(policy.mediaRoot(mode), policy.singlesFolderName).apply { mkdirs() }
-            if (src.parentFile?.absolutePath == targetDir.absolutePath) continue
+            val srcCanonical = runCatching { src.canonicalPath }.getOrDefault(src.absolutePath)
+            val srcParentCanonical = runCatching { src.parentFile?.canonicalPath }.getOrNull()
+            val targetDirCanonical = runCatching { targetDir.canonicalPath }.getOrDefault(targetDir.absolutePath)
 
-            var dest = File(targetDir, src.name)
-            if (dest.exists()) {
-                val base = src.nameWithoutExtension
-                val ext = src.extension
-                dest = File(targetDir, "${base}_${System.currentTimeMillis() % 10_000}.$ext")
+            if (srcParentCanonical == targetDirCanonical) {
+                skippedDuplicates++
+                continue
             }
 
-            val ok = if (moveFiles) {
-                src.renameTo(dest) || runCatching {
-                    src.copyTo(dest, overwrite = false)
-                    src.delete()
-                }.getOrDefault(false)
+            val srcLen = src.length()
+            val targetFiles = targetDir.listFiles()?.filter { it.isFile && isMediaFile(it, mode) }.orEmpty()
+            val sameSizeInTarget = targetFiles.filter { it.length() == srcLen && srcLen > 0L }
+            val srcSig = if (sameSizeInTarget.isNotEmpty() || moveFiles) sigOf(src) else null
+
+            val exactInTarget = if (srcSig != null && sameSizeInTarget.isNotEmpty()) {
+                sameSizeInTarget.firstOrNull { candidate ->
+                    val cPath = runCatching { candidate.canonicalPath }.getOrDefault(candidate.absolutePath)
+                    cPath != srcCanonical && sigOf(candidate) == srcSig
+                }
             } else {
-                runCatching {
+                null
+            }
+
+            if (exactInTarget != null) {
+                if (moveFiles) {
+                    // Destino ya tiene copia byte-a-byte idéntica: consolidar eliminando el origen sobrante
+                    val deletedSrc = src.delete()
+                    if (deletedSrc) {
+                        deduplicated[src.absolutePath] = exactInTarget.absolutePath
+                        scannedPaths += src.absolutePath
+                        if (mode == MediaMode.AUDIO && srcParentCanonical != null &&
+                            srcParentCanonical.startsWith(vaultAudioRootCanonical)
+                        ) {
+                            src.parentFile?.let { touchedVaultAudioDirs += it }
+                        }
+                    } else {
+                        failedCount++
+                    }
+                } else {
+                    skippedDuplicates++
+                }
+                continue
+            }
+
+            // En modo Mover: evitar tener el mismo archivo físico duplicado en dos carpetas distintas de la Bóveda
+            if (moveFiles && srcSig != null && srcLen > 0L) {
+                val otherVaultMatches = vaultFilesFor(mode)[srcLen].orEmpty().firstOrNull { existing ->
+                    val existingCanonical = runCatching { existing.canonicalPath }.getOrDefault(existing.absolutePath)
+                    val existingParent = runCatching { existing.parentFile?.canonicalPath }.getOrNull()
+                    existing.isFile &&
+                        existingCanonical != srcCanonical &&
+                        existingParent != targetDirCanonical &&
+                        sigOf(existing) == srcSig
+                }
+                if (otherVaultMatches != null) {
+                    skippedOtherFolder++
+                    continue
+                }
+            }
+
+            val existingNamesLower = targetDir.listFiles()?.map { it.name.lowercase() }?.toSet().orEmpty()
+            val finalName = FolderDuplicatePolicy.nextUniqueFilename(existingNamesLower, src.name)
+            val dest = File(targetDir, finalName)
+
+            val ok = if (moveFiles) {
+                val renamed = src.renameTo(dest)
+                if (renamed) {
+                    true
+                } else {
+                    val copiedOk = runCatching {
+                        src.copyTo(dest, overwrite = false)
+                        dest.isFile && dest.length() == srcLen
+                    }.getOrDefault(false)
+                    if (copiedOk) {
+                        if (src.delete()) {
+                            true
+                        } else {
+                            // Jamás degradar silenciosamente un Mover en una Copia
+                            dest.delete()
+                            false
+                        }
+                    } else {
+                        dest.delete()
+                        false
+                    }
+                }
+            } else {
+                val copiedOk = runCatching {
                     src.copyTo(dest, overwrite = false)
-                    dest.isFile && dest.length() > 0L
+                    dest.isFile && dest.length() == srcLen
                 }.getOrDefault(false)
+                if (!copiedOk) dest.delete()
+                copiedOk
             }
 
             if (ok) {
-                imported++
-                importedPaths += dest.absolutePath
-                if (mode == MediaMode.AUDIO) {
-                    touchedAudioDirs += targetDir
-                    if (moveFiles) src.parentFile?.let { touchedAudioDirs += it }
+                transferred[src.absolutePath] = dest.absolutePath
+                scannedPaths += dest.absolutePath
+                if (moveFiles) scannedPaths += src.absolutePath
+                if (srcSig != null) signatureCache[dest.absolutePath] = srcSig
+                if (srcLen > 0L) {
+                    vaultFilesFor(mode).getOrPut(srcLen) { mutableListOf() }.add(dest)
                 }
-            } else if (!moveFiles) {
-                dest.delete()
+                if (mode == MediaMode.AUDIO) {
+                    touchedVaultAudioDirs += targetDir
+                    if (moveFiles && srcParentCanonical != null &&
+                        srcParentCanonical.startsWith(vaultAudioRootCanonical)
+                    ) {
+                        src.parentFile?.let { touchedVaultAudioDirs += it }
+                    }
+                }
+            } else {
+                failedCount++
             }
         }
 
-        touchedAudioDirs.forEach { rebuildM3u8(it) }
-        if (importedPaths.isNotEmpty()) scanFiles(importedPaths)
-        return imported
+        touchedVaultAudioDirs.forEach { rebuildM3u8(it) }
+        if (scannedPaths.isNotEmpty()) scanFiles(scannedPaths.distinct())
+        return LocalFileTransferSummary(
+            transferredPaths = transferred,
+            deduplicatedPaths = deduplicated,
+            skippedDuplicates = skippedDuplicates,
+            skippedAlreadyInOtherVaultFolder = skippedOtherFolder,
+            failedCount = failedCount
+        )
+    }
+
+    fun importLocalFiles(
+        sourcePaths: List<String>,
+        targetFolderName: String,
+        moveFiles: Boolean = true
+    ): Int = transferLocalFiles(sourcePaths, targetFolderName, moveFiles).totalHandledCount
+
+    /**
+     * Elimina una carpeta de la Bóveda (Audio y/o Video) de forma segura:
+     * - Protege siempre la carpeta `General`.
+     * - Si [moveContentsToGeneral] es `true`, desplaza primero sus archivos a `General` sin duplicarlos.
+     * - Si es `false`, borra los archivos contenidos y elimina los directorios físicos.
+     */
+    fun deleteVaultFolder(
+        folderName: String,
+        moveContentsToGeneral: Boolean
+    ): FolderDeleteResult {
+        val safeName = VaultPathPolicy.sanitizeFolderName(folderName) ?: return FolderDeleteResult()
+        if (safeName.equals(policy.singlesFolderName, ignoreCase = true)) {
+            return FolderDeleteResult(folderRemoved = false)
+        }
+        val dirs = listOf(
+            MediaMode.AUDIO to File(policy.mediaRoot(MediaMode.AUDIO), safeName),
+            MediaMode.VIDEO to File(policy.mediaRoot(MediaMode.VIDEO), safeName)
+        ).filter { (_, dir) -> dir.isDirectory }
+
+        if (dirs.isEmpty()) return FolderDeleteResult(folderRemoved = false)
+
+        val movedMap = linkedMapOf<String, String>()
+        val dedupMap = linkedMapOf<String, String>()
+        val deletedPaths = mutableListOf<String>()
+        val scanned = mutableListOf<String>()
+
+        for ((mode, dir) in dirs) {
+            val mediaFiles = dir.listFiles()?.filter { it.isFile && isMediaFile(it, mode) }.orEmpty()
+            if (moveContentsToGeneral && mediaFiles.isNotEmpty()) {
+                val transfer = transferLocalFiles(
+                    sourcePaths = mediaFiles.map { it.absolutePath },
+                    targetFolderName = policy.singlesFolderName,
+                    moveFiles = true
+                )
+                movedMap.putAll(transfer.transferredPaths)
+                dedupMap.putAll(transfer.deduplicatedPaths)
+            } else if (mediaFiles.isNotEmpty()) {
+                for (f in mediaFiles) {
+                    if (f.delete()) {
+                        deletedPaths += f.absolutePath
+                        scanned += f.absolutePath
+                    }
+                }
+            }
+            // Limpiar playlist.m3u8 auxiliar y eliminar el directorio si quedó vacío (o recursivo si se pidió borrar todo)
+            File(dir, "playlist.m3u8").takeIf { it.isFile }?.delete()
+            val remainingMedia = dir.listFiles()?.any { it.isFile && isMediaFile(it, mode) } ?: false
+            if (!remainingMedia) {
+                dir.deleteRecursively()
+            }
+        }
+
+        if (scanned.isNotEmpty()) scanFiles(scanned.distinct())
+        val stillExists = dirs.any { (_, dir) -> dir.exists() }
+        return FolderDeleteResult(
+            folderRemoved = !stillExists,
+            movedToGeneralPaths = movedMap,
+            deduplicatedToGeneralPaths = dedupMap,
+            deletedPaths = deletedPaths
+        )
+    }
+
+    /**
+     * Elimina una copia redundante verificando doblemente en disco que el archivo original ([keeperPath])
+     * exista, tenga distinto path canónico e idéntica firma SHA-256. Imposible borrar el último original.
+     */
+    fun deleteRedundantDuplicateFile(
+        redundantPath: String,
+        keeperPath: String
+    ): Boolean {
+        val keeper = File(keeperPath)
+        val redundant = File(redundantPath)
+        if (!keeper.isFile || !redundant.isFile) return false
+        val keeperCan = runCatching { keeper.canonicalPath }.getOrDefault(keeper.absolutePath)
+        val redundantCan = runCatching { redundant.canonicalPath }.getOrDefault(redundant.absolutePath)
+        if (keeperCan == redundantCan) return false
+        if (keeper.length() <= 0L || keeper.length() != redundant.length()) return false
+
+        val keeperSig = FolderDuplicatePolicy.computeFastContentSignature(keeper) ?: return false
+        val redundantSig = FolderDuplicatePolicy.computeFastContentSignature(redundant) ?: return false
+        if (keeperSig != redundantSig) return false
+
+        val parent = redundant.parentFile
+        val deleted = redundant.delete()
+        if (deleted) {
+            val vaultAudioRoot = runCatching { File(policy.mediaRoot(MediaMode.AUDIO)).canonicalPath }
+                .getOrDefault(policy.mediaRoot(MediaMode.AUDIO))
+            val parentCan = runCatching { parent?.canonicalPath }.getOrNull()
+            if (parent != null && parentCan != null && parentCan.startsWith(vaultAudioRoot)) {
+                rebuildM3u8(parent)
+            }
+            scanFiles(listOf(redundant.absolutePath))
+        }
+        return deleted
     }
 
     /**

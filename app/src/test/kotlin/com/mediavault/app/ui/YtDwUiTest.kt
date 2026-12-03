@@ -38,6 +38,9 @@ import com.mediavault.app.ui.screens.VaultScreen
 import com.mediavault.app.ui.theme.MediaVaultTheme
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.app.update.AppUpdateState
+import com.mediavault.core.library.DuplicateFileGroup
+import com.mediavault.core.library.FolderDuplicateReport
+import com.mediavault.core.library.FolderFileCandidate
 import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
@@ -445,11 +448,12 @@ class YtDwUiTest {
         composeRule.onNodeWithContentDescription("Más opciones").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Reproducir en YtDw").assertIsDisplayed()
-        composeRule.onNodeWithText("Abrir con otra app").assertIsDisplayed()
-        composeRule.onNodeWithText("Mover a otra carpeta").assertIsDisplayed()
-        composeRule.onNodeWithText("Compartir").assertIsDisplayed()
-        composeRule.onNodeWithText("Detalles del archivo").assertIsDisplayed()
-        composeRule.onNodeWithText("Eliminar").assertIsDisplayed()
+        composeRule.onNodeWithText("Abrir con otra app").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Mover a otra carpeta").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Copiar a otra carpeta").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Compartir").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Detalles del archivo").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Eliminar").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -1905,18 +1909,57 @@ class YtDwUiTest {
     }
 
     @Test
-    fun vaultScreenPermanentNoiseShieldNativeExplorerAndMappedMoveWork() {
-        var chosenMinSec = 30
+    fun vaultScreenFolderDeleteExplicitCopyAndDuplicateFilterCleanupWork() {
         var movedTargetFolder: String? = null
         var movedItemsCount = 0
+        var copiedTargetFolder: String? = null
+        var deletedFolderPair: Pair<String, Boolean>? = null
+        var cleanedDupFolder: String? = null
+
+        val original = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "randoms",
+            name = "Here Without You.mp3",
+            path = "/Download/YtDw/audio/randoms/Here Without You.mp3",
+            sizeBytes = 3_400_000L,
+            lastModified = 1_700_000_000_000L
+        )
+        val duplicateCopy = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "randoms",
+            name = "Here Without You_4821.mp3",
+            path = "/Download/YtDw/audio/randoms/Here Without You_4821.mp3",
+            sizeBytes = 3_400_000L,
+            lastModified = 1_700_000_100_000L
+        )
+        val uniqueTrack = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "randoms",
+            name = "Unica.mp3",
+            path = "/Download/YtDw/audio/randoms/Unica.mp3",
+            sizeBytes = 2_200_000L,
+            lastModified = 1_700_000_200_000L
+        )
         val mappedSong = VaultMediaItem(
             mode = MediaMode.AUDIO,
             folderName = "Download",
-            name = "Here Without You.mp3",
-            path = "/storage/emulated/0/Download/Here Without You.mp3",
-            sizeBytes = 3_400_000L,
+            name = "Externo.mp3",
+            path = "/storage/emulated/0/Download/Externo.mp3",
+            sizeBytes = 4_100_000L,
             lastModified = 1_700_000_000_000L,
             isMappedExternal = true
+        )
+        val randomsDupReport = FolderDuplicateReport(
+            groups = listOf(
+                DuplicateFileGroup(
+                    contentSignature = "3400000:abc",
+                    sizeBytes = 3_400_000L,
+                    keeper = FolderFileCandidate(original.path, original.name, "randoms", original.sizeBytes, original.lastModified),
+                    redundantCopies = listOf(
+                        FolderFileCandidate(duplicateCopy.path, duplicateCopy.name, "randoms", duplicateCopy.sizeBytes, duplicateCopy.lastModified)
+                    )
+                )
+            )
         )
 
         composeRule.setContent {
@@ -1924,66 +1967,136 @@ class YtDwUiTest {
                 VaultScreen(
                     libraryState = VaultLibraryUiState(
                         audioFolders = listOf(
-                            VaultFolderInfo(MediaMode.AUDIO, "randoms", "/audio/randoms", 0, 0L, false),
-                            VaultFolderInfo(MediaMode.AUDIO, "Download", "/storage/emulated/0/Download", 1, 3_400_000L, false, isMappedExternal = true)
+                            VaultFolderInfo(MediaMode.AUDIO, "randoms", "/audio/randoms", 3, 9_000_000L, false),
+                            VaultFolderInfo(MediaMode.AUDIO, "Download", "/storage/emulated/0/Download", 1, 4_100_000L, false, isMappedExternal = true)
                         ),
-                        items = listOf(mappedSong),
-                        hiddenByNoiseShieldCount = 7,
+                        items = listOf(original, duplicateCopy, uniqueTrack, mappedSong),
+                        duplicateReportByFolder = mapOf("randoms" to randomsDupReport),
+                        globalDuplicateReport = randomsDupReport,
                         freeStorageGb = 70.0
                     ),
-                    minMappedAudioDurationSec = 30,
-                    excludeNoisyFolders = true,
                     onCreateFolder = { _, _ -> },
+                    onDeleteFolder = { name, moveToGeneral -> deletedFolderPair = name to moveToGeneral },
                     onMoveItem = { _, _ -> },
                     onMoveItems = { batch, folder ->
                         movedItemsCount = batch.size
                         movedTargetFolder = folder
                     },
+                    onCopyItems = { _, folder -> copiedTargetFolder = folder },
                     onDeleteItem = {},
-                    onRebuildPlaylists = {},
-                    onSetMinMappedAudioDurationSec = { chosenMinSec = it }
+                    onCleanDuplicatesInFolder = { cleanedDupFolder = it },
+                    onRebuildPlaylists = {}
                 )
             }
         }
 
-        // 1. Filtro permanente anti-basura dentro de las opciones de Ordenar Bóveda
-        composeRule.onNodeWithContentDescription("Ordenar Bóveda").performClick()
+        // 1. Insignia de duplicados en carpeta + menú ⋮ para eliminar carpeta con opción segura
+        composeRule.onNodeWithText("1 dup.").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Opciones de carpeta randoms").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("7 audio(s) corto(s) filtrado(s) actualmente").performScrollTo().assertIsDisplayed()
-        composeRule.onNode(hasText("≥ 60s") and hasClickAction())
-            .performScrollTo()
+        composeRule.onNode(hasText("Eliminar carpeta") and hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
-        assertEquals(60, chosenMinSec)
-        composeRule.onNode(hasText("Más recientes") and hasClickAction())
-            .performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("Mover contenido a General y eliminar").performClick()
         composeRule.waitForIdle()
+        assertEquals("randoms" to true, deletedFolderPair)
 
-        // 2. Entrar a carpeta vacía 'randoms' -> botón + visible y CTA directo al explorador OLED apuntando a 'randoms'
+        // 2. Entrar a 'randoms' -> filtro nativo de duplicados + limpieza segura sin riesgo
         composeRule.onNodeWithText("randoms").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("Agregar o importar").assertIsDisplayed()
-        composeRule.onNodeWithText("Importar archivos a randoms").performClick()
+        composeRule.onNodeWithText("Ver duplicados").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Guardar importación en:").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Cerrar explorador").performClick()
+        composeRule.onNodeWithText("Original (protegido)").assertIsDisplayed()
+        composeRule.onNodeWithText("Copia duplicada").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Unica.mp3").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithText("Limpiar sin riesgo").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("Limpiar duplicados en randoms").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Limpiar sin riesgo")[1].performClick()
+        composeRule.waitForIdle()
+        assertEquals("randoms", cleanedDupFolder)
+
         composeRule.onNodeWithContentDescription("Volver").performClick()
         composeRule.waitForIdle()
 
-        // 3. Seleccionar canción de carpeta externa vinculada ('Download') y moverla/importarla a 'randoms'
+        // 3. En 'Download' (carpeta vinculada): probar Mover real y Copiar explícito separados
         composeRule.onNodeWithText("Download").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Here Without You.mp3").performTouchInput { longClick() }
+        composeRule.onNodeWithText("Externo.mp3").performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Mover").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("randoms").performClick()
         composeRule.waitForIdle()
-
         assertEquals(1, movedItemsCount)
         assertEquals("randoms", movedTargetFolder)
+
+        composeRule.onNodeWithText("Externo.mp3").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Copiar").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("General").performClick()
+        composeRule.waitForIdle()
+        assertEquals("General", copiedTargetFolder)
+    }
+
+    @Test
+    fun storageSubScreenPermanentNoiseShieldAndGlobalDuplicateCleanupWork() {
+        var chosenMinSec = 30
+        var cleanedGlobal = false
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                SettingsScreen(
+                    section = SettingsSection.STORAGE,
+                    config = DownloadConfig(),
+                    themeMode = ThemeMode.OLED_DARK,
+                    engineState = EngineState(phase = EnginePhase.READY, ytdlpVersion = "2026.11.23", ffmpegReady = true),
+                    appUpdateState = AppUpdateState(currentVersion = "0.3.1-rc.3"),
+                    githubRepo = "Cesahz/YtDw",
+                    includePrereleases = true,
+                    vaultRootPath = "/storage/emulated/0/Download/YtDw",
+                    freeStorageGb = 120.0,
+                    cacheSizeBytes = 2_000_000L,
+                    hasStoragePermission = true,
+                    minMappedAudioDurationSec = 30,
+                    excludeNoisyFolders = true,
+                    hiddenByNoiseShieldCount = 7,
+                    globalDuplicateCount = 4,
+                    globalDuplicateBytes = 16_000_000L,
+                    onSelectSection = {},
+                    onUpdateConfig = {},
+                    onThemeChange = {},
+                    onCheckAppUpdate = {},
+                    onDownloadAndInstallAppUpdate = {},
+                    onInstallDownloadedApk = {},
+                    onSaveGithubRepo = {},
+                    onTogglePrereleases = {},
+                    onUpdateYtDlp = {},
+                    onRepairSplitVideos = {},
+                    onSetMinMappedAudioDurationSec = { chosenMinSec = it },
+                    onCleanGlobalDuplicates = { cleanedGlobal = true },
+                    onRequestStoragePermission = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Filtro permanente de carpetas locales").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("7 audio(s) corto(s) filtrado(s) actualmente en tus carpetas vinculadas.")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNode(hasText("≥ 60s") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(60, chosenMinSec)
+
+        composeRule.onNodeWithText("Limpiar 4 duplicado(s) sin riesgo").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Limpiar ahora").performClick()
+        composeRule.waitForIdle()
+        assertTrue(cleanedGlobal)
     }
 
     @Test

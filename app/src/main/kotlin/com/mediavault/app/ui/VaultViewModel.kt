@@ -12,6 +12,7 @@ import com.mediavault.app.MediaVaultApp
 import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ConfigRepository
+import com.mediavault.app.data.LocalFileTransferSummary
 import com.mediavault.app.data.LocalMediaMetadataEntity
 import com.mediavault.app.data.MappedFolderEntity
 import com.mediavault.app.data.PlaylistEntryEntity
@@ -24,6 +25,9 @@ import com.mediavault.app.engine.EngineState
 import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.update.AppUpdateState
+import com.mediavault.core.library.FolderDuplicatePolicy
+import com.mediavault.core.library.FolderDuplicateReport
+import com.mediavault.core.library.FolderFileCandidate
 import com.mediavault.core.library.MappedFolderNoiseFilter
 import com.mediavault.core.library.PlaylistOrderHelper
 import com.mediavault.core.library.SessionSnapshot
@@ -105,6 +109,8 @@ data class VaultLibraryUiState(
     val mappedFolders: List<MappedFolderEntity> = emptyList(),
     val playlists: List<UserPlaylistUi> = emptyList(),
     val favoritePaths: Set<String> = emptySet(),
+    val duplicateReportByFolder: Map<String, FolderDuplicateReport> = emptyMap(),
+    val globalDuplicateReport: FolderDuplicateReport = FolderDuplicateReport(),
     val hiddenByNoiseShieldCount: Int = 0,
     val isIndexingMetadata: Boolean = false,
     val freeStorageGb: Double = 0.0,
@@ -1373,6 +1379,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 cached.durationMs <= 0L
         }
 
+        val duplicateCandidates = finalItems.map { item ->
+            FolderFileCandidate(
+                path = item.path,
+                name = item.name,
+                folderName = item.folderName,
+                sizeBytes = item.sizeBytes,
+                lastModified = item.lastModified,
+                isMappedExternal = item.isMappedExternal
+            )
+        }
+        val duplicateReportByFolder = duplicateCandidates
+            .groupBy { it.folderName }
+            .mapValues { (_, list) -> FolderDuplicatePolicy.findDuplicates(list) }
+            .filterValues { !it.isEmpty }
+        val globalDuplicateReport = FolderDuplicatePolicy.findDuplicates(duplicateCandidates)
+
         _libraryState.value = VaultLibraryUiState(
             audioFolders = audioFolders,
             videoFolders = videoFolders,
@@ -1380,6 +1402,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             mappedFolders = mappedFolderEntities,
             playlists = playlistUis,
             favoritePaths = favoritePaths,
+            duplicateReportByFolder = duplicateReportByFolder,
+            globalDuplicateReport = globalDuplicateReport,
             hiddenByNoiseShieldCount = hiddenByShield,
             isIndexingMetadata = needsIndexing,
             freeStorageGb = freeGb,
@@ -1661,22 +1685,71 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun importLocalFilesToFolder(
         sourcePaths: List<String>,
         targetFolder: String = "General",
-        moveFiles: Boolean = false
+        moveFiles: Boolean = true
     ) {
         if (sourcePaths.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val count = app.libraryRepo.importLocalFiles(sourcePaths, targetFolder, moveFiles)
-            if (count > 0) {
-                refreshLibraryInternal(skipIndexing = false)
-                _feedbackMessage.value = if (moveFiles) {
-                    "$count archivo(s) movido(s) a '$targetFolder'"
-                } else {
-                    "$count archivo(s) importado(s) en '$targetFolder'"
-                }
+            val summary = app.libraryRepo.transferLocalFiles(sourcePaths, targetFolder, moveFiles)
+            if (moveFiles) {
+                syncRoomAfterMove(summary, targetFolder)
+            }
+            refreshLibraryInternal(skipIndexing = false)
+            _feedbackMessage.value = formatTransferFeedback(summary, targetFolder, moveFiles)
+        }
+    }
+
+    private suspend fun syncRoomAfterMove(summary: LocalFileTransferSummary, targetFolder: String) {
+        val now = System.currentTimeMillis()
+        val mediaDao = app.database.downloadedMediaDao()
+        val metaDao = app.database.localMediaMetadataDao()
+        val playlistDao = app.database.userPlaylistDao()
+
+        for ((oldPath, newPath) in summary.transferredPaths) {
+            mediaDao.updateLocation(
+                oldPath = oldPath,
+                newFolder = targetFolder,
+                newPath = newPath,
+                updatedAt = now
+            )
+            metaDao.updateFilePath(oldPath, newPath)
+            playlistDao.updateFilePathInEntries(oldPath, newPath)
+            playlistDao.deletePathFromAllPlaylists(oldPath)
+        }
+        for ((oldPath, existingPath) in summary.deduplicatedPaths) {
+            mediaDao.deleteByPath(oldPath)
+            metaDao.deleteByPath(oldPath)
+            playlistDao.updateFilePathInEntries(oldPath, existingPath)
+            playlistDao.deletePathFromAllPlaylists(oldPath)
+        }
+    }
+
+    private fun formatTransferFeedback(
+        summary: LocalFileTransferSummary,
+        targetFolder: String,
+        moveFiles: Boolean
+    ): String {
+        val verb = if (moveFiles) "movido(s)" else "copiado(s)"
+        val parts = mutableListOf<String>()
+        if (summary.movedOrCopiedCount > 0) {
+            parts += "${summary.movedOrCopiedCount} archivo(s) $verb a '$targetFolder'"
+        }
+        if (summary.deduplicatedPaths.isNotEmpty()) {
+            parts += "${summary.deduplicatedPaths.size} ya existía(n) en '$targetFolder' (consolidado)"
+        }
+        if (summary.skippedAlreadyInOtherVaultFolder > 0) {
+            parts += "${summary.skippedAlreadyInOtherVaultFolder} omitido(s): ya existe(n) en otra carpeta (usa Copiar para duplicar)"
+        }
+        if (summary.skippedDuplicates > 0) {
+            parts += "${summary.skippedDuplicates} duplicado(s) omitido(s)"
+        }
+        if (parts.isEmpty()) {
+            return if (summary.failedCount > 0) {
+                "No se pudo completar el traslado a '$targetFolder'"
             } else {
-                _feedbackMessage.value = "No se pudo importar ningún archivo en '$targetFolder'"
+                "Sin cambios: los archivos ya estaban en '$targetFolder'"
             }
         }
+        return parts.joinToString(" • ")
     }
 
     // --- Editor rápido de metadatos (título limpio y artista sin romper el archivo) ---
@@ -1818,42 +1891,138 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun moveItems(items: List<VaultMediaItem>, targetFolder: String) {
         if (items.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            var movedCount = 0
-            val now = System.currentTimeMillis()
-            val externalPaths = mutableListOf<String>()
-            for (item in items) {
-                if (item.isMappedExternal) {
-                    externalPaths += item.path
-                    continue
-                }
-                val dest = app.libraryRepo.moveItemToFolderReturningFile(item.path, item.mode, targetFolder)
-                if (dest != null) {
-                    app.database.downloadedMediaDao().updateLocation(
-                        oldPath = item.path,
-                        newFolder = targetFolder,
-                        newPath = dest.absolutePath,
-                        updatedAt = now
-                    )
-                    app.database.localMediaMetadataDao().updateFilePath(item.path, dest.absolutePath)
-                    app.database.userPlaylistDao().updateFilePathInEntries(item.path, dest.absolutePath)
-                    movedCount++
-                }
-            }
-            if (externalPaths.isNotEmpty()) {
-                // Los archivos de carpetas externas vinculadas se copian a la carpeta destino de la Bóveda
-                // para organizarlos dentro de YtDw sin destruir el origen externo.
-                movedCount += app.libraryRepo.importLocalFiles(
-                    sourcePaths = externalPaths,
-                    targetFolderName = targetFolder,
-                    moveFiles = false
+            val summary = app.libraryRepo.transferLocalFiles(
+                sourcePaths = items.map { it.path },
+                targetFolderName = targetFolder,
+                moveFiles = true
+            )
+            syncRoomAfterMove(summary, targetFolder)
+            refreshLibraryInternal(skipIndexing = items.none { it.isMappedExternal })
+            _feedbackMessage.value = formatTransferFeedback(summary, targetFolder, moveFiles = true)
+        }
+    }
+
+    fun copyItem(item: VaultMediaItem, targetFolder: String) {
+        copyItems(listOf(item), targetFolder)
+    }
+
+    fun copyItems(items: List<VaultMediaItem>, targetFolder: String) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val summary = app.libraryRepo.transferLocalFiles(
+                sourcePaths = items.map { it.path },
+                targetFolderName = targetFolder,
+                moveFiles = false
+            )
+            refreshLibraryInternal(skipIndexing = false)
+            _feedbackMessage.value = formatTransferFeedback(summary, targetFolder, moveFiles = false)
+        }
+    }
+
+    fun deleteVaultFolder(folderName: String, moveContentsToGeneral: Boolean) {
+        val clean = folderName.trim()
+        if (clean.isEmpty() || clean.equals("General", ignoreCase = true)) {
+            _feedbackMessage.value = "La carpeta General es predeterminada y no se puede eliminar"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val existingItemsByPath = _libraryState.value.items
+                .filter { it.folderName == clean && !it.isMappedExternal }
+                .associateBy { it.path }
+
+            val result = app.libraryRepo.deleteVaultFolder(clean, moveContentsToGeneral)
+            if (moveContentsToGeneral) {
+                syncRoomAfterMove(
+                    LocalFileTransferSummary(
+                        transferredPaths = result.movedToGeneralPaths,
+                        deduplicatedPaths = result.deduplicatedToGeneralPaths
+                    ),
+                    targetFolder = app.vaultPolicy.singlesFolderName
                 )
+            } else {
+                val mediaDao = app.database.downloadedMediaDao()
+                val metaDao = app.database.localMediaMetadataDao()
+                val playlistDao = app.database.userPlaylistDao()
+                for (removedPath in result.deletedPaths) {
+                    mediaDao.deleteByPath(removedPath)
+                    metaDao.deleteByPath(removedPath)
+                    playlistDao.deletePathFromAllPlaylists(removedPath)
+                    existingItemsByPath[removedPath]?.let { oldItem ->
+                        oldItem.videoId?.takeIf { it.isNotBlank() }?.let { vid ->
+                            app.libraryRepo.removeVideoIdFromArchive(oldItem.mode, vid)
+                        }
+                    }
+                }
             }
-            refreshLibraryInternal(skipIndexing = externalPaths.isEmpty())
+
+            if (result.folderRemoved) {
+                if (clean in pinnedFolders.value) {
+                    app.configRepo.togglePinnedFolder(clean)
+                }
+                if (_vaultOpenFolder.value == clean) {
+                    _vaultOpenFolder.value = null
+                }
+            }
+            refreshLibraryInternal(skipIndexing = true)
             _feedbackMessage.value = when {
-                movedCount == 1 && items.size == 1 -> "Guardado en $targetFolder"
-                movedCount > 0 && externalPaths.isNotEmpty() -> "$movedCount archivo(s) importado(s) a $targetFolder"
-                movedCount > 0 -> "$movedCount archivo(s) movido(s) a $targetFolder"
-                else -> "No se pudo mover la selección"
+                result.folderRemoved && moveContentsToGeneral &&
+                    (result.movedToGeneralPaths.isNotEmpty() || result.deduplicatedToGeneralPaths.isNotEmpty()) ->
+                    "Carpeta '$clean' eliminada • contenido movido a General"
+                result.folderRemoved && result.deletedPaths.isNotEmpty() ->
+                    "Carpeta '$clean' y ${result.deletedPaths.size} archivo(s) eliminados"
+                result.folderRemoved ->
+                    "Carpeta '$clean' eliminada"
+                else ->
+                    "No se pudo eliminar la carpeta '$clean'"
+            }
+        }
+    }
+
+    fun cleanDuplicatesInFolder(folderName: String) {
+        val report = _libraryState.value.duplicateReportByFolder[folderName] ?: return
+        cleanDuplicateReport(report, scopeLabel = folderName)
+    }
+
+    fun cleanGlobalDuplicates() {
+        val report = _libraryState.value.globalDuplicateReport
+        cleanDuplicateReport(report, scopeLabel = "la Bóveda")
+    }
+
+    private fun cleanDuplicateReport(report: FolderDuplicateReport, scopeLabel: String) {
+        if (report.isEmpty) {
+            _feedbackMessage.value = "No hay duplicados por limpiar en $scopeLabel"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val mediaDao = app.database.downloadedMediaDao()
+            val metaDao = app.database.localMediaMetadataDao()
+            val playlistDao = app.database.userPlaylistDao()
+
+            var deletedCount = 0
+            var reclaimedBytes = 0L
+
+            for (group in report.groups) {
+                val keeperPath = group.keeper.path
+                for (copy in group.redundantCopies) {
+                    // Reapuntar playlists antes de borrar la copia redundante para no perder pistas
+                    playlistDao.updateFilePathInEntries(copy.path, keeperPath)
+                    playlistDao.deletePathFromAllPlaylists(copy.path)
+                    if (app.libraryRepo.deleteRedundantDuplicateFile(copy.path, keeperPath)) {
+                        mediaDao.deleteByPath(copy.path)
+                        metaDao.deleteByPath(copy.path)
+                        deletedCount++
+                        reclaimedBytes += copy.sizeBytes
+                    }
+                }
+            }
+
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = if (deletedCount > 0) {
+                val mb = reclaimedBytes / (1024.0 * 1024.0)
+                val sizeLabel = if (mb >= 1.0) "%.1f MB".format(mb) else "${reclaimedBytes / 1024L} KB"
+                "$deletedCount copia(s) duplicada(s) eliminada(s) ($sizeLabel liberados • originales intactos)"
+            } else {
+                "No se eliminó ningún archivo duplicado"
             }
         }
     }

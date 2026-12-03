@@ -144,7 +144,7 @@ internal fun LocalFolderExplorerDialog(
     }
     var includeVideo by remember { mutableStateOf(false) }
     var showFilterPanel by remember { mutableStateOf(false) }
-    var moveOnImport by remember { mutableStateOf(false) }
+    var moveOnImport by remember { mutableStateOf(true) }
     var targetFolder by remember(initialTargetFolder) {
         mutableStateOf(initialTargetFolder?.takeIf { it.isNotBlank() } ?: "General")
     }
@@ -678,7 +678,11 @@ internal fun LocalFolderExplorerDialog(
                     )
 
                     Text(
-                        text = "Vincular lee esta carpeta sin duplicar • Importar guarda en «$targetFolder»",
+                        text = if (moveOnImport) {
+                            "Vincular lee sin duplicar • Mover desplaza archivos hacia «$targetFolder»"
+                        } else {
+                            "Vincular lee sin duplicar • Copiar duplica explícitamente en «$targetFolder»"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -700,7 +704,7 @@ internal fun LocalFolderExplorerDialog(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 if (moveOnImport) "Mover ${selectedFilePaths.size} a $targetFolder"
-                                else "Importar ${selectedFilePaths.size} a $targetFolder"
+                                else "Copiar ${selectedFilePaths.size} a $targetFolder"
                             )
                         }
                     } else {
@@ -745,7 +749,11 @@ internal fun LocalFolderExplorerDialog(
                                 Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "Importar (${scanSnapshot.visibleFiles.size}) a $targetFolder",
+                                    text = if (moveOnImport) {
+                                        "Mover (${scanSnapshot.visibleFiles.size}) a $targetFolder"
+                                    } else {
+                                        "Copiar (${scanSnapshot.visibleFiles.size}) a $targetFolder"
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
