@@ -87,34 +87,9 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: VaultViewModel by viewModels()
 
-    private var pendingImportFolder: String = "General"
-    private var pendingMapIncludeVideo: Boolean = false
-
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* manejado silenciosamente */ }
-
-    private val importMediaLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (!uris.isNullOrEmpty()) {
-            viewModel.importLocalMediaUris(uris, pendingImportFolder)
-        }
-    }
-
-    private val pickExternalFolderLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            runCatching {
-                contentResolver.takePersistableUriPermission(
-                    treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            viewModel.linkDocumentTreeUri(treeUri, includeAudio = true, includeVideo = pendingMapIncludeVideo)
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,15 +126,7 @@ class MainActivity : ComponentActivity() {
                     themeMode = themeMode,
                     accentColorArgb = accentColorArgb,
                     backgroundStyle = backgroundStyle,
-                    onRequestStoragePermission = { openAllFilesPermissionSettings() },
-                    onRequestImportFiles = { targetFolder ->
-                        pendingImportFolder = targetFolder
-                        importMediaLauncher.launch(arrayOf("audio/*", "video/*"))
-                    },
-                    onRequestPickExternalFolder = { includeVideo ->
-                        pendingMapIncludeVideo = includeVideo
-                        pickExternalFolderLauncher.launch(null)
-                    }
+                    onRequestStoragePermission = { openAllFilesPermissionSettings() }
                 )
             }
         }
@@ -243,9 +210,7 @@ private fun YtDwRoot(
     themeMode: ThemeMode,
     accentColorArgb: Int,
     backgroundStyle: com.mediavault.app.data.BackgroundStyle,
-    onRequestStoragePermission: () -> Unit,
-    onRequestImportFiles: (String) -> Unit,
-    onRequestPickExternalFolder: (Boolean) -> Unit
+    onRequestStoragePermission: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -546,8 +511,7 @@ private fun YtDwRoot(
                                             onReorderPlaylistTrack = viewModel::reorderVirtualPlaylistTrack,
                                             onPlayVirtualPlaylist = viewModel::playVirtualPlaylist,
                                             onExportVirtualPlaylistM3u8 = viewModel::exportVirtualPlaylistM3u8,
-                                            onRequestImportFiles = onRequestImportFiles,
-                                            onRequestPickExternalFolder = onRequestPickExternalFolder,
+                                            onImportLocalFilesToFolder = viewModel::importLocalFilesToFolder,
                                             onLinkLocalFolder = { path, label, includeVideo ->
                                                 viewModel.linkLocalFolder(path, label, includeAudio = true, includeVideo = includeVideo)
                                             },

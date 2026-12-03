@@ -1,0 +1,896 @@
+package com.mediavault.app.ui.screens
+
+import android.media.MediaMetadataRetriever
+import android.os.Environment
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.mediavault.app.data.MappedFolderEntity
+import com.mediavault.app.data.VaultFolderInfo
+import com.mediavault.app.ui.components.ChipRow
+import com.mediavault.app.ui.components.EmptyState
+import com.mediavault.app.ui.components.LocalMediaThumbnail
+import com.mediavault.app.ui.components.ToggleRow
+import com.mediavault.app.ui.components.formatBytes
+import com.mediavault.app.ui.components.formatEta
+import com.mediavault.app.ui.theme.StatusError
+import com.mediavault.app.ui.theme.StatusSuccess
+import com.mediavault.core.library.MappedFolderNoiseFilter
+import com.mediavault.core.model.MediaMode
+import com.mediavault.core.storage.VaultPathPolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private val EXPLORER_AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "flac", "wav", "aac")
+private val EXPLORER_VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov")
+
+private data class ExplorerSubFolder(
+    val name: String,
+    val path: String,
+    val audioCount: Int,
+    val videoCount: Int,
+    val isAlreadyLinked: Boolean
+)
+
+private data class ExplorerMediaFile(
+    val name: String,
+    val path: String,
+    val mode: MediaMode,
+    val sizeBytes: Long,
+    val durationMs: Long
+)
+
+private data class ExplorerScanSnapshot(
+    val subFolders: List<ExplorerSubFolder> = emptyList(),
+    val visibleFiles: List<ExplorerMediaFile> = emptyList(),
+    val filteredOutShortCount: Int = 0
+)
+
+/**
+ * Explorador nativo OLED en pantalla completa integrado en YtDw (sin salir al selector del sistema):
+ * - Navega carpetas del teléfono con accesos rápidos (`Almacenamiento`, `Music`, `Download`, `Movies`, etc.).
+ * - Permite configurar el filtro anti-basura (duración mínima y exclusión de WhatsApp/notificaciones)
+ *   y actualiza los conteos y la vista previa de canciones/videos en tiempo real ANTES de vincular o importar.
+ * - Permite vincular la carpeta actual sin duplicar o importar (copiar/mover) los archivos seleccionados
+ *   directamente a la carpeta destino deseada (por ejemplo, la carpeta que el usuario tenía abierta).
+ */
+@Composable
+internal fun LocalFolderExplorerDialog(
+    initialTargetFolder: String?,
+    initialDirPath: String? = null,
+    vaultFolders: List<VaultFolderInfo>,
+    mappedFolders: List<MappedFolderEntity>,
+    minMappedAudioDurationSec: Int,
+    excludeNoisyFolders: Boolean,
+    onDismiss: () -> Unit,
+    onSetMinMappedAudioDurationSec: (Int) -> Unit,
+    onSetExcludeNoisyFolders: (Boolean) -> Unit,
+    onLinkFolder: (dirPath: String, displayName: String, includeVideo: Boolean) -> Unit,
+    onUnlinkFolder: (dirPath: String) -> Unit,
+    onCreateVaultFolder: (MediaMode, String) -> Unit,
+    onImportFilesToFolder: (sourcePaths: List<String>, targetFolder: String, moveFiles: Boolean) -> Unit
+) {
+    val storageRoot = remember {
+        runCatching { Environment.getExternalStorageDirectory()?.absolutePath }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: "/storage/emulated/0"
+    }
+    var currentDirPath by remember(initialDirPath) {
+        val startCandidate = initialDirPath?.takeIf { it.isNotBlank() && File(it).isDirectory }
+        mutableStateOf(startCandidate ?: storageRoot)
+    }
+    var includeVideo by remember { mutableStateOf(false) }
+    var showFilterPanel by remember { mutableStateOf(false) }
+    var moveOnImport by remember { mutableStateOf(false) }
+    var targetFolder by remember(initialTargetFolder) {
+        mutableStateOf(initialTargetFolder?.takeIf { it.isNotBlank() } ?: "General")
+    }
+    var showInlineCreateFolder by remember { mutableStateOf(false) }
+    var newVaultFolderName by remember { mutableStateOf("") }
+    var createdLocalFolders by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    var isScanning by remember { mutableStateOf(true) }
+    var scanSnapshot by remember { mutableStateOf(ExplorerScanSnapshot()) }
+    var selectedFilePaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val mappedPathsSet = remember(mappedFolders) { mappedFolders.map { it.dirPath }.toSet() }
+    val isCurrentLinked = currentDirPath in mappedPathsSet
+    val durationShieldOptions = listOf(0, 15, 30, 60, 120)
+
+    val quickShortcuts = remember(storageRoot) {
+        val rootFile = File(storageRoot)
+        listOf(
+            "Inicio" to storageRoot,
+            "Music" to File(rootFile, Environment.DIRECTORY_MUSIC).absolutePath,
+            "Download" to File(rootFile, Environment.DIRECTORY_DOWNLOADS).absolutePath,
+            "Movies" to File(rootFile, Environment.DIRECTORY_MOVIES).absolutePath,
+            "Podcasts" to File(rootFile, Environment.DIRECTORY_PODCASTS).absolutePath,
+            "Documents" to File(rootFile, Environment.DIRECTORY_DOCUMENTS).absolutePath
+        ).filter { (_, p) -> File(p).isDirectory }
+    }
+
+    val targetFolderChoices = remember(vaultFolders, createdLocalFolders, initialTargetFolder) {
+        (listOfNotNull(initialTargetFolder?.takeIf { it.isNotBlank() }) +
+            listOf("General") +
+            vaultFolders.filter { !it.isMappedExternal }.map { it.name } +
+            createdLocalFolders).distinct()
+    }
+
+    // Re-escaneo reactivo: se actualiza de inmediato al navegar O al cambiar el filtro de duración / ruido / video
+    LaunchedEffect(currentDirPath, minMappedAudioDurationSec, excludeNoisyFolders, includeVideo, mappedPathsSet) {
+        isScanning = true
+        selectedFilePaths = emptySet()
+        scanSnapshot = withContext(Dispatchers.IO) {
+            scanDirectoryWithFilters(
+                dir = File(currentDirPath),
+                includeVideo = includeVideo,
+                minAudioDurationSec = minMappedAudioDurationSec,
+                excludeNoisyFolders = excludeNoisyFolders,
+                mappedPathsSet = mappedPathsSet
+            )
+        }
+        isScanning = false
+    }
+
+    val canNavigateUp = remember(currentDirPath, storageRoot) {
+        currentDirPath != storageRoot && File(currentDirPath).parentFile?.absolutePath?.startsWith(storageRoot) == true
+    }
+    val readableRelativePath = remember(currentDirPath, storageRoot) {
+        if (currentDirPath == storageRoot) "Almacenamiento interno"
+        else currentDirPath.removePrefix(storageRoot).ifBlank { "/" }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Cabecera OLED nativa con navegación y botón de filtros en vivo
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        if (canNavigateUp) {
+                            File(currentDirPath).parentFile?.absolutePath?.let { currentDirPath = it }
+                        } else {
+                            onDismiss()
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (canNavigateUp) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Close,
+                        contentDescription = if (canNavigateUp) "Subir nivel" else "Cerrar explorador",
+                        tint = Color.White
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (currentDirPath == storageRoot) "Explorar dispositivo" else File(currentDirPath).name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = readableRelativePath,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    modifier = Modifier.clickable { showFilterPanel = !showFilterPanel },
+                    shape = CircleShape,
+                    color = if (showFilterPanel || minMappedAudioDurationSec > 0) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (showFilterPanel || minMappedAudioDurationSec > 0) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Filtros del explorador",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (minMappedAudioDurationSec > 0) "≥ ${minMappedAudioDurationSec}s" else "Filtros",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+                if (canNavigateUp) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cerrar explorador",
+                            tint = Color.White.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+            }
+
+            // Accesos rápidos a carpetas frecuentes del teléfono
+            if (quickShortcuts.isNotEmpty()) {
+                ChipRow<Pair<String, String>?>(
+                    items = quickShortcuts,
+                    selected = quickShortcuts.firstOrNull { it.second == currentDirPath },
+                    labelOf = { it?.first.orEmpty() },
+                    onSelect = { chosen -> if (chosen != null) currentDirPath = chosen.second },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // Panel desplegable de filtros permanentes antes de vincular o importar
+            AnimatedVisibility(visible = showFilterPanel) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = "Filtro permanente antes de importar o vincular",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = "Duración mínima de audio (oculta audios de WhatsApp y memes cortos)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ChipRow(
+                            items = durationShieldOptions,
+                            selected = durationShieldOptions.minByOrNull { kotlin.math.abs(it - minMappedAudioDurationSec) } ?: 30,
+                            labelOf = { if (it == 0) "Sin filtro" else "≥ ${it}s" },
+                            onSelect = onSetMinMappedAudioDurationSec
+                        )
+                        ToggleRow(
+                            title = "Omitir carpetas ruidosas",
+                            subtitle = "Ignora WhatsApp Audio, Notifications, Ringtones y Recordings",
+                            checked = excludeNoisyFolders,
+                            onCheckedChange = onSetExcludeNoisyFolders
+                        )
+                        ToggleRow(
+                            title = "Incluir también videos",
+                            subtitle = "Muestra y permite importar o vincular archivos MP4/MKV/WEBM",
+                            checked = includeVideo,
+                            onCheckedChange = { includeVideo = it }
+                        )
+                    }
+                }
+            }
+
+            // Resumen en vivo del contenido visible + selección rápida
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val summary = buildString {
+                    append("${scanSnapshot.subFolders.size} carpeta(s) • ${scanSnapshot.visibleFiles.size} archivo(s)")
+                    if (scanSnapshot.filteredOutShortCount > 0) {
+                        append(" (${scanSnapshot.filteredOutShortCount} cortos ocultos)")
+                    }
+                }
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (scanSnapshot.visibleFiles.isNotEmpty()) {
+                    val allChecked = selectedFilePaths.size == scanSnapshot.visibleFiles.size
+                    TextButton(
+                        onClick = {
+                            selectedFilePaths = if (allChecked) {
+                                emptySet()
+                            } else {
+                                scanSnapshot.visibleFiles.map { it.path }.toSet()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (allChecked) "Ninguno" else "Seleccionar todo")
+                    }
+                }
+            }
+
+            // Lista principal con vista previa real de subcarpetas y archivos filtrados
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (isScanning) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                } else if (scanSnapshot.subFolders.isEmpty() && scanSnapshot.visibleFiles.isEmpty()) {
+                    EmptyState(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = "Carpeta sin contenido visible",
+                        text = if (scanSnapshot.filteredOutShortCount > 0) {
+                            "Se ocultaron ${scanSnapshot.filteredOutShortCount} audio(s) corto(s) según tu filtro (≥ ${minMappedAudioDurationSec}s)."
+                        } else {
+                            "No se detectaron canciones ni subcarpetas aquí. Puedes activar 'Incluir videos' en Filtros."
+                        }
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(scanSnapshot.subFolders, key = { "dir_${it.path}" }) { folder ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { currentDirPath = folder.path },
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (folder.isAlreadyLinked) StatusSuccess.copy(alpha = 0.55f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = folder.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (folder.isAlreadyLinked) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = StatusSuccess.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = "Vinculada",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = StatusSuccess,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val countLabel = buildString {
+                                            if (folder.audioCount > 0) append("${folder.audioCount} audio(s)")
+                                            if (folder.videoCount > 0) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append("${folder.videoCount} video(s)")
+                                            }
+                                            if (isEmpty()) append("Toca para explorar")
+                                        }
+                                        Text(
+                                            text = countLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        items(scanSnapshot.visibleFiles, key = { "file_${it.path}" }) { file ->
+                            val checked = file.path in selectedFilePaths
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedFilePaths = if (checked) {
+                                            selectedFilePaths - file.path
+                                        } else {
+                                            selectedFilePaths + file.path
+                                        }
+                                    },
+                                shape = MaterialTheme.shapes.medium,
+                                color = if (checked) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    LocalMediaThumbnail(
+                                        filePath = file.path,
+                                        mode = file.mode,
+                                        coverPath = null,
+                                        modifier = Modifier
+                                            .size(
+                                                width = if (file.mode == MediaMode.VIDEO) 58.dp else 42.dp,
+                                                height = 42.dp
+                                            )
+                                            .clip(RoundedCornerShape(8.dp)),
+                                        iconSizeDp = 18
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = file.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val meta = buildString {
+                                            append(if (file.mode == MediaMode.VIDEO) "Video" else "Audio")
+                                            if (file.durationMs > 0L) {
+                                                append(" • ")
+                                                append(formatEta(file.durationMs / 1000L))
+                                            }
+                                            append(" • ")
+                                            append(formatBytes(file.sizeBytes))
+                                        }
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (file.mode == MediaMode.VIDEO) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Panel inferior fijo: carpeta destino + acciones directas (Vincular / Importar a carpeta elegida)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Guardar importación en:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { moveOnImport = !moveOnImport }) {
+                                Text(if (moveOnImport) "Modo: Mover" else "Modo: Copiar")
+                            }
+                            TextButton(onClick = { showInlineCreateFolder = !showInlineCreateFolder }) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("Nueva")
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showInlineCreateFolder) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = newVaultFolderName,
+                                onValueChange = { newVaultFolderName = it },
+                                singleLine = true,
+                                placeholder = { Text("Nombre de nueva carpeta...") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    val clean = newVaultFolderName.trim()
+                                    if (clean.isNotEmpty()) {
+                                        onCreateVaultFolder(MediaMode.AUDIO, clean)
+                                        createdLocalFolders = (createdLocalFolders + clean).distinct()
+                                        targetFolder = clean
+                                        newVaultFolderName = ""
+                                        showInlineCreateFolder = false
+                                    }
+                                },
+                                enabled = newVaultFolderName.trim().isNotEmpty()
+                            ) {
+                                Text("Crear")
+                            }
+                        }
+                    }
+
+                    ChipRow(
+                        items = targetFolderChoices,
+                        selected = targetFolder,
+                        labelOf = { it },
+                        onSelect = { targetFolder = it }
+                    )
+
+                    Text(
+                        text = "Vincular lee esta carpeta sin duplicar • Importar guarda en «$targetFolder»",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+                    if (selectedFilePaths.isNotEmpty()) {
+                        Button(
+                            onClick = {
+                                onImportFilesToFolder(selectedFilePaths.toList(), targetFolder, moveOnImport)
+                                onDismiss()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                        ) {
+                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (moveOnImport) "Mover ${selectedFilePaths.size} a $targetFolder"
+                                else "Importar ${selectedFilePaths.size} a $targetFolder"
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (currentDirPath != storageRoot) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isCurrentLinked) {
+                                            onUnlinkFolder(currentDirPath)
+                                        } else {
+                                            onLinkFolder(currentDirPath, File(currentDirPath).name, includeVideo)
+                                            onDismiss()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isCurrentLinked) Icons.Rounded.LinkOff else Icons.Rounded.Link,
+                                        contentDescription = null,
+                                        tint = if (isCurrentLinked) StatusError else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (isCurrentLinked) "Desvincular" else "Vincular", maxLines = 1)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    val paths = scanSnapshot.visibleFiles.map { it.path }
+                                    if (paths.isNotEmpty()) {
+                                        onImportFilesToFolder(paths, targetFolder, moveOnImport)
+                                        onDismiss()
+                                    }
+                                },
+                                enabled = scanSnapshot.visibleFiles.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                            ) {
+                                Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Importar (${scanSnapshot.visibleFiles.size}) a $targetFolder",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun scanDirectoryWithFilters(
+    dir: File,
+    includeVideo: Boolean,
+    minAudioDurationSec: Int,
+    excludeNoisyFolders: Boolean,
+    mappedPathsSet: Set<String>
+): ExplorerScanSnapshot {
+    if (!dir.isDirectory) return ExplorerScanSnapshot()
+    val children = dir.listFiles().orEmpty()
+    val subFolders = mutableListOf<ExplorerSubFolder>()
+    val visibleFiles = mutableListOf<ExplorerMediaFile>()
+    var filteredShort = 0
+    val subFolderProbeBudget = intArrayOf(120)
+    var filePreviewProbeBudget = 80
+
+    for (child in children) {
+        if (child.name.startsWith(".")) continue
+        if (child.isDirectory) {
+            // Saltar la propia raíz de Bóveda YtDw para no re-importarse a sí misma
+            if (child.name.equals(VaultPathPolicy.DEFAULT_ROOT_FOLDER_NAME, ignoreCase = true) &&
+                child.parentFile?.name.equals(Environment.DIRECTORY_DOWNLOADS, ignoreCase = true)
+            ) {
+                continue
+            }
+            if (MappedFolderNoiseFilter.isNoisyDirectory(child.name, excludeNoisyFolders)) continue
+            val (aCount, vCount) = countFolderMediaShallow(
+                dir = child,
+                includeVideo = includeVideo,
+                minAudioDurationSec = minAudioDurationSec,
+                excludeNoisyFolders = excludeNoisyFolders,
+                probeBudget = subFolderProbeBudget
+            )
+            subFolders += ExplorerSubFolder(
+                name = child.name,
+                path = child.absolutePath,
+                audioCount = aCount,
+                videoCount = vCount,
+                isAlreadyLinked = child.absolutePath in mappedPathsSet
+            )
+        } else if (child.isFile) {
+            val ext = child.extension.lowercase()
+            val mode = when {
+                ext in EXPLORER_AUDIO_EXTS -> MediaMode.AUDIO
+                includeVideo && ext in EXPLORER_VIDEO_EXTS -> MediaMode.VIDEO
+                else -> null
+            } ?: continue
+            val shouldProbe = (minAudioDurationSec > 0 && mode == MediaMode.AUDIO) || filePreviewProbeBudget > 0
+            val durationMs = if (shouldProbe) {
+                if (filePreviewProbeBudget > 0) filePreviewProbeBudget--
+                probeQuickDurationMs(child)
+            } else {
+                0L
+            }
+            val passes = MappedFolderNoiseFilter.passesDurationShield(
+                durationMs = durationMs,
+                minDurationSeconds = minAudioDurationSec,
+                isMappedExternal = true,
+                isAudio = mode == MediaMode.AUDIO
+            )
+            if (!passes) {
+                filteredShort++
+                continue
+            }
+            visibleFiles += ExplorerMediaFile(
+                name = child.name,
+                path = child.absolutePath,
+                mode = mode,
+                sizeBytes = child.length(),
+                durationMs = durationMs
+            )
+        }
+    }
+
+    return ExplorerScanSnapshot(
+        subFolders = subFolders.sortedWith(
+            compareByDescending<ExplorerSubFolder> { it.audioCount + it.videoCount > 0 }
+                .thenBy { it.name.lowercase() }
+        ),
+        visibleFiles = visibleFiles.sortedBy { it.name.lowercase() },
+        filteredOutShortCount = filteredShort
+    )
+}
+
+private fun countFolderMediaShallow(
+    dir: File,
+    includeVideo: Boolean,
+    minAudioDurationSec: Int,
+    excludeNoisyFolders: Boolean,
+    probeBudget: IntArray
+): Pair<Int, Int> {
+    var audio = 0
+    var video = 0
+    fun walk(current: File, depth: Int) {
+        if (depth > 2) return
+        if (depth > 0 && MappedFolderNoiseFilter.isNoisyDirectory(current.name, excludeNoisyFolders)) return
+        if (depth > 0 && File(current, ".nomedia").isFile) return
+        current.listFiles().orEmpty().forEach { f ->
+            if (f.isDirectory) {
+                walk(f, depth + 1)
+            } else if (f.isFile && !f.name.startsWith(".")) {
+                val ext = f.extension.lowercase()
+                if (ext in EXPLORER_AUDIO_EXTS) {
+                    if (minAudioDurationSec > 0 && probeBudget[0] > 0) {
+                        probeBudget[0]--
+                        val dur = probeQuickDurationMs(f)
+                        val ok = MappedFolderNoiseFilter.passesDurationShield(
+                            durationMs = dur,
+                            minDurationSeconds = minAudioDurationSec,
+                            isMappedExternal = true,
+                            isAudio = true
+                        )
+                        if (ok) audio++
+                    } else {
+                        audio++
+                    }
+                } else if (includeVideo && ext in EXPLORER_VIDEO_EXTS) {
+                    video++
+                }
+            }
+        }
+    }
+    walk(dir, 0)
+    return audio to video
+}
+
+private fun probeQuickDurationMs(file: File): Long {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(file.absolutePath)
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+    } catch (_: Throwable) {
+        0L
+    } finally {
+        runCatching { retriever.release() }
+    }
+}

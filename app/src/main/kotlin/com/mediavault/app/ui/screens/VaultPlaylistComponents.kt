@@ -24,33 +24,23 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,12 +48,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,15 +75,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.mediavault.app.data.MappedFolderEntity
-import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.ui.UserPlaylistUi
-import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.LocalMediaThumbnail
+import com.mediavault.app.ui.components.SheetActionRow
 import com.mediavault.app.ui.components.SubScreenHeader
-import com.mediavault.app.ui.components.ToggleRow
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.core.model.MediaMode
@@ -201,6 +186,7 @@ internal fun VirtualPlaylistCard(
 
 private class PlaylistDragDropState(
     val listState: LazyListState,
+    private val headerCount: Int,
     private val itemCountProvider: () -> Int,
     private val onMoveProvider: () -> (Int, Int) -> Unit,
     private val edgeThresholdPx: Float,
@@ -208,40 +194,49 @@ private class PlaylistDragDropState(
 ) {
     var draggedIndex by mutableStateOf<Int?>(null)
         private set
+    var draggedKey by mutableStateOf<Any?>(null)
+        private set
     var draggedOffsetY by mutableFloatStateOf(0f)
         private set
     var autoScrollSpeed by mutableFloatStateOf(0f)
         private set
 
-    fun startDrag(index: Int) {
+    fun startDrag(index: Int, key: Any) {
         draggedIndex = index
+        draggedKey = key
         draggedOffsetY = 0f
         autoScrollSpeed = 0f
     }
 
     fun onDragBy(deltaY: Float) {
         val activeIdx = draggedIndex ?: return
+        val activeKey = draggedKey ?: return
         draggedOffsetY += deltaY
-        evaluateSwapAndEdgeScroll(activeIdx)
+        evaluateSwapAndEdgeScroll(activeIdx, activeKey)
     }
 
     fun onAutoScrollTick(consumedPx: Float) {
         val activeIdx = draggedIndex ?: return
+        val activeKey = draggedKey ?: return
         if (consumedPx != 0f) {
             draggedOffsetY += consumedPx
-            evaluateSwapAndEdgeScroll(activeIdx)
+            evaluateSwapAndEdgeScroll(activeIdx, activeKey)
         }
     }
 
     fun endDrag() {
         draggedIndex = null
+        draggedKey = null
         draggedOffsetY = 0f
         autoScrollSpeed = 0f
     }
 
-    private fun evaluateSwapAndEdgeScroll(activeIdx: Int) {
+    private fun evaluateSwapAndEdgeScroll(activeIdx: Int, activeKey: Any) {
         val layoutInfo = listState.layoutInfo
-        val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx } ?: return
+        val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey } ?: return
+        // Si Compose todavía está aplicando el swap del frame anterior, esperamos a que el layout coincida
+        if (draggedInfo.index - headerCount != activeIdx) return
+
         val draggedCenter = draggedInfo.offset + draggedOffsetY + draggedInfo.size / 2f
         val viewportStart = layoutInfo.viewportStartOffset.toFloat()
         val viewportEnd = layoutInfo.viewportEndOffset.toFloat()
@@ -260,16 +255,23 @@ private class PlaylistDragDropState(
 
         val count = itemCountProvider()
         val targetInfo = layoutInfo.visibleItemsInfo.firstOrNull { other ->
-            other.index in 0 until count &&
-                other.index != activeIdx &&
+            val trackIdx = other.index - headerCount
+            trackIdx in 0 until count &&
+                trackIdx != activeIdx &&
                 draggedCenter >= other.offset &&
                 draggedCenter <= (other.offset + other.size)
         }
         if (targetInfo != null) {
-            val targetIdx = targetInfo.index
+            val targetIdx = targetInfo.index - headerCount
+            val firstVisIdx = listState.firstVisibleItemIndex
+            val firstVisOffset = listState.firstVisibleItemScrollOffset
             onMoveProvider().invoke(activeIdx, targetIdx)
             draggedOffsetY += (draggedInfo.offset - targetInfo.offset)
             draggedIndex = targetIdx
+            // Evita el salto de ancla de LazyColumn al intercambiar el primer elemento visible
+            if (firstVisIdx == activeIdx + headerCount || firstVisIdx == targetIdx + headerCount) {
+                listState.requestScrollToItem(firstVisIdx, firstVisOffset)
+            }
         }
     }
 }
@@ -278,6 +280,7 @@ private class PlaylistDragDropState(
 private fun rememberPlaylistDragDropState(
     listState: LazyListState,
     itemCount: Int,
+    headerCount: Int = 1,
     onMove: (Int, Int) -> Unit
 ): PlaylistDragDropState {
     val density = LocalDensity.current
@@ -286,9 +289,10 @@ private fun rememberPlaylistDragDropState(
     val latestCount by rememberUpdatedState(itemCount)
     val latestMove by rememberUpdatedState(onMove)
 
-    val state = remember(listState) {
+    val state = remember(listState, headerCount) {
         PlaylistDragDropState(
             listState = listState,
+            headerCount = headerCount,
             itemCountProvider = { latestCount },
             onMoveProvider = { latestMove },
             edgeThresholdPx = edgeThresholdPx,
@@ -310,9 +314,9 @@ private fun rememberPlaylistDragDropState(
 }
 
 /**
- * Vista detallada de una playlist virtual con reproducción en secuencia exacta,
- * arrastre persistente con auto-scroll (soporta 120+ canciones), botones rápidos subir/bajar,
- * adición de pistas y exportación `.m3u8`.
+ * Vista detallada de una playlist virtual con reproducción directa, arrastre persistente con
+ * auto-scroll y ancla superior (corrige el desplazamiento del elemento 0), botón visible
+ * `+ Añadir` y hoja de opciones con descripciones claras (incluyendo exportación `.m3u8`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -331,6 +335,7 @@ internal fun VirtualPlaylistDetailView(
     onExportM3u8: () -> Unit
 ) {
     var showAddTracksSheet by remember(playlist.id) { mutableStateOf(false) }
+    var showOptionsSheet by remember(playlist.id) { mutableStateOf(false) }
     var showRenameRow by remember(playlist.id) { mutableStateOf(false) }
     var renameText by remember(playlist.id, playlist.name) { mutableStateOf(playlist.name) }
     var confirmDelete by remember(playlist.id) { mutableStateOf(false) }
@@ -339,6 +344,7 @@ internal fun VirtualPlaylistDetailView(
     val dragState = rememberPlaylistDragDropState(
         listState = listState,
         itemCount = resolvedItems.size,
+        headerCount = 1,
         onMove = onReorder
     )
 
@@ -353,30 +359,12 @@ internal fun VirtualPlaylistDetailView(
                 onBack = onBack,
                 modifier = Modifier.weight(1f)
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showAddTracksSheet = true }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        contentDescription = "Añadir canciones a playlist",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-                if (!playlist.isFavorites) {
-                    IconButton(onClick = { showRenameRow = !showRenameRow }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Renombrar playlist",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { confirmDelete = !confirmDelete }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Eliminar playlist",
-                            tint = StatusError
-                        )
-                    }
-                }
+            IconButton(onClick = { showOptionsSheet = true }) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Opciones de playlist",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
 
@@ -451,19 +439,22 @@ internal fun VirtualPlaylistDetailView(
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Reproducir en orden")
+                Text("Reproducir")
             }
             FilledTonalButton(
                 onClick = onShufflePlay,
-                enabled = resolvedItems.isNotEmpty()
+                enabled = resolvedItems.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Icon(Icons.Rounded.Shuffle, contentDescription = "Aleatorio", modifier = Modifier.size(18.dp))
             }
             FilledTonalButton(
-                onClick = onExportM3u8,
-                enabled = resolvedItems.isNotEmpty()
+                onClick = { showAddTracksSheet = true },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Icon(Icons.Rounded.SaveAlt, contentDescription = "Exportar .m3u8", modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Add, contentDescription = "Añadir canciones a playlist", modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Añadir")
             }
         }
 
@@ -481,7 +472,7 @@ internal fun VirtualPlaylistDetailView(
             )
             if (resolvedItems.size > 1) {
                 Text(
-                    text = "Arrastra ☰ para ordenar",
+                    text = "Arrastra o usa ↑↓",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -491,11 +482,22 @@ internal fun VirtualPlaylistDetailView(
         Spacer(Modifier.height(8.dp))
 
         if (resolvedItems.isEmpty()) {
-            EmptyState(
-                icon = if (playlist.isFavorites) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic,
-                title = "Playlist vacía",
-                text = "Toca el botón + arriba para añadir canciones de tu Bóveda o marca pistas con ♥."
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                EmptyState(
+                    icon = if (playlist.isFavorites) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic,
+                    title = "Playlist vacía",
+                    text = "Agrega canciones de tu Bóveda o carpetas vinculadas con el botón Añadir."
+                )
+                FilledTonalButton(onClick = { showAddTracksSheet = true }) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Añadir canciones")
+                }
+            }
         } else {
             LazyColumn(
                 state = listState,
@@ -503,9 +505,13 @@ internal fun VirtualPlaylistDetailView(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
+                // Ancla fija superior: impide que LazyColumn re-ancle el viewport al arrastrar el índice 0
+                item(key = "playlist_top_anchor") {
+                    Spacer(Modifier.height(1.dp))
+                }
                 itemsIndexed(resolvedItems, key = { _, item -> item.path }) { index, item ->
                     val currentIndex by rememberUpdatedState(index)
-                    val isDragged = dragState.draggedIndex == index
+                    val isDragged = dragState.draggedKey == item.path
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -544,7 +550,7 @@ internal fun VirtualPlaylistDetailView(
                                     .size(34.dp)
                                     .pointerInput(item.path) {
                                         detectVerticalDragGestures(
-                                            onDragStart = { dragState.startDrag(currentIndex) },
+                                            onDragStart = { dragState.startDrag(currentIndex, item.path) },
                                             onDragEnd = { dragState.endDrag() },
                                             onDragCancel = { dragState.endDrag() },
                                             onVerticalDrag = { change, dragAmount ->
@@ -638,6 +644,76 @@ internal fun VirtualPlaylistDetailView(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showOptionsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showOptionsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                SheetActionRow(
+                    title = "Añadir canciones",
+                    subtitle = "Incluir pistas de tu Bóveda o carpetas vinculadas",
+                    icon = Icons.Rounded.Add,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        showOptionsSheet = false
+                        showAddTracksSheet = true
+                    }
+                )
+                if (!playlist.isFavorites) {
+                    SheetActionRow(
+                        title = "Renombrar playlist",
+                        subtitle = "Cambiar el nombre sin modificar tus archivos",
+                        icon = Icons.Rounded.Edit,
+                        onClick = {
+                            showOptionsSheet = false
+                            showRenameRow = true
+                        }
+                    )
+                }
+                if (resolvedItems.isNotEmpty()) {
+                    SheetActionRow(
+                        title = "Exportar lista compatible (.m3u8)",
+                        subtitle = "Guarda un archivo .m3u8 para abrir este mismo orden en otros reproductores",
+                        icon = Icons.Rounded.SaveAlt,
+                        onClick = {
+                            showOptionsSheet = false
+                            onExportM3u8()
+                        }
+                    )
+                }
+                if (!playlist.isFavorites) {
+                    SheetActionRow(
+                        title = "Eliminar playlist",
+                        subtitle = "Elimina solo la lista; tus archivos en disco siguen intactos",
+                        icon = Icons.Rounded.Delete,
+                        tint = StatusError,
+                        onClick = {
+                            showOptionsSheet = false
+                            confirmDelete = true
+                        }
+                    )
                 }
             }
         }
@@ -749,285 +825,6 @@ internal fun VirtualPlaylistDetailView(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Añadir ${pickedPaths.size} pista(s)")
-                }
-            }
-        }
-    }
-}
-
-/**
- * Hoja modal unificada para importar archivos locales a la Bóveda, vincular/mapear carpetas del
- * teléfono sin duplicar archivos y configurar el escudo anti-basura (duración mínima y WhatsApp).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun ImportAndMappedFoldersSheet(
-    audioFolders: List<VaultFolderInfo>,
-    mappedFolders: List<MappedFolderEntity>,
-    suggestedLocalFolders: List<Pair<String, String>>,
-    minMappedAudioDurationSec: Int,
-    excludeNoisyFolders: Boolean,
-    hiddenByNoiseShieldCount: Int,
-    onDismiss: () -> Unit,
-    onRequestImportFiles: (targetFolder: String) -> Unit,
-    onRequestPickExternalFolder: (includeVideo: Boolean) -> Unit,
-    onLinkLocalFolder: (path: String, label: String, includeVideo: Boolean) -> Unit,
-    onUnlinkLocalFolder: (dirPath: String) -> Unit,
-    onSetMinMappedAudioDurationSec: (Int) -> Unit,
-    onSetExcludeNoisyFolders: (Boolean) -> Unit
-) {
-    var importTargetFolder by remember { mutableStateOf("General") }
-    var includeVideoInMapped by remember { mutableStateOf(false) }
-    val folderChoices = remember(audioFolders) {
-        (listOf("General") + audioFolders.map { it.name }.filter { !it.equals("General", ignoreCase = true) }).distinct()
-    }
-    val mappedPathsSet = remember(mappedFolders) { mappedFolders.map { it.dirPath }.toSet() }
-    val durationShieldOptions = listOf(0, 15, 30, 60, 120)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = "Importar y carpetas locales",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            // Sección 1: Vincular carpetas existentes del teléfono (0 bytes duplicados)
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Vincular carpetas del teléfono",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Lee tu música directamente sin copiar ni mover archivos",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    ToggleRow(
-                        title = "Incluir videos al vincular",
-                        subtitle = "Por defecto mapea solo canciones y audios",
-                        checked = includeVideoInMapped,
-                        onCheckedChange = { includeVideoInMapped = it }
-                    )
-
-                    val unlinkedSuggestions = suggestedLocalFolders.filter { (_, path) -> path !in mappedPathsSet }
-                    if (unlinkedSuggestions.isNotEmpty()) {
-                        Text(
-                            text = "Carpetas detectadas en el dispositivo",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        ChipRow<Pair<String, String>?>(
-                            items = unlinkedSuggestions,
-                            selected = null,
-                            labelOf = { it?.first?.let { name -> "+ $name" }.orEmpty() },
-                            onSelect = { chosen ->
-                                if (chosen != null) {
-                                    onLinkLocalFolder(chosen.second, chosen.first, includeVideoInMapped)
-                                }
-                            }
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onRequestPickExternalFolder(includeVideoInMapped)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Elegir cualquier carpeta del teléfono")
-                    }
-
-                    if (mappedFolders.isNotEmpty()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-                        Text(
-                            text = "Carpetas vinculadas (${mappedFolders.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        for (mapped in mappedFolders) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Folder,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = mapped.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = mapped.dirPath,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = { onUnlinkLocalFolder(mapped.dirPath) }) {
-                                    Icon(
-                                        Icons.Rounded.LinkOff,
-                                        contentDescription = "Desvincular carpeta",
-                                        tint = StatusError
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Sección 2: Escudo anti-basura (audios cortos de WhatsApp / memes / tonos)
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Escudo anti-basura (WhatsApp / memes)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (hiddenByNoiseShieldCount > 0) {
-                                    "$hiddenByNoiseShieldCount audio(s) corto(s) filtrado(s) actualmente"
-                                } else {
-                                    "Oculta notas de voz, memes cortos y tonos en carpetas vinculadas"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "Duración mínima en carpetas vinculadas",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    ChipRow(
-                        items = durationShieldOptions,
-                        selected = durationShieldOptions.minByOrNull { kotlin.math.abs(it - minMappedAudioDurationSec) } ?: 30,
-                        labelOf = { if (it == 0) "Sin filtro" else "≥ ${it}s" },
-                        onSelect = onSetMinMappedAudioDurationSec
-                    )
-
-                    ToggleRow(
-                        title = "Omitir carpetas ruidosas",
-                        subtitle = "Ignora WhatsApp Audio, Notifications, Ringtones y Recordings",
-                        checked = excludeNoisyFolders,
-                        onCheckedChange = onSetExcludeNoisyFolders
-                    )
-                }
-            }
-
-            // Sección 3: Importar archivos individuales copiándolos dentro de Download/YtDw/
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Importar archivos a la Bóveda",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    ChipRow(
-                        items = folderChoices,
-                        selected = importTargetFolder,
-                        labelOf = { it },
-                        onSelect = { importTargetFolder = it }
-                    )
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onRequestImportFiles(importTargetFolder)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) {
-                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Importar audios o videos")
-                    }
                 }
             }
         }

@@ -164,6 +164,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private val requestedCoverBackfills = Collections.synchronizedSet(HashSet<String>())
     private var metadataIndexJob: Job? = null
+    private var playlistOrderSaveJob: Job? = null
     @Volatile
     private var sessionRestored = false
 
@@ -1557,7 +1558,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 if (pl.id == playlistId) pl.copy(trackPaths = reordered) else pl
             }
         )
-        viewModelScope.launch(Dispatchers.IO) {
+        // Escritura serializada y con debounce corto para evitar colisiones SQLite al arrastrar rápido
+        playlistOrderSaveJob?.cancel()
+        playlistOrderSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(180L)
             app.database.userPlaylistDao().replaceOrder(playlistId, reordered, System.currentTimeMillis())
         }
     }
@@ -1650,6 +1654,27 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackMessage.value = "$count archivo(s) importado(s) en '$targetFolder'"
             } else {
                 _feedbackMessage.value = "No se pudo importar ningún archivo"
+            }
+        }
+    }
+
+    fun importLocalFilesToFolder(
+        sourcePaths: List<String>,
+        targetFolder: String = "General",
+        moveFiles: Boolean = false
+    ) {
+        if (sourcePaths.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = app.libraryRepo.importLocalFiles(sourcePaths, targetFolder, moveFiles)
+            if (count > 0) {
+                refreshLibraryInternal(skipIndexing = false)
+                _feedbackMessage.value = if (moveFiles) {
+                    "$count archivo(s) movido(s) a '$targetFolder'"
+                } else {
+                    "$count archivo(s) importado(s) en '$targetFolder'"
+                }
+            } else {
+                _feedbackMessage.value = "No se pudo importar ningún archivo en '$targetFolder'"
             }
         }
     }
@@ -1795,7 +1820,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             var movedCount = 0
             val now = System.currentTimeMillis()
+            val externalPaths = mutableListOf<String>()
             for (item in items) {
+                if (item.isMappedExternal) {
+                    externalPaths += item.path
+                    continue
+                }
                 val dest = app.libraryRepo.moveItemToFolderReturningFile(item.path, item.mode, targetFolder)
                 if (dest != null) {
                     app.database.downloadedMediaDao().updateLocation(
@@ -1809,9 +1839,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     movedCount++
                 }
             }
-            refreshLibraryInternal()
+            if (externalPaths.isNotEmpty()) {
+                // Los archivos de carpetas externas vinculadas se copian a la carpeta destino de la Bóveda
+                // para organizarlos dentro de YtDw sin destruir el origen externo.
+                movedCount += app.libraryRepo.importLocalFiles(
+                    sourcePaths = externalPaths,
+                    targetFolderName = targetFolder,
+                    moveFiles = false
+                )
+            }
+            refreshLibraryInternal(skipIndexing = externalPaths.isEmpty())
             _feedbackMessage.value = when {
-                movedCount == 1 && items.size == 1 -> "Movido a $targetFolder"
+                movedCount == 1 && items.size == 1 -> "Guardado en $targetFolder"
+                movedCount > 0 && externalPaths.isNotEmpty() -> "$movedCount archivo(s) importado(s) a $targetFolder"
                 movedCount > 0 -> "$movedCount archivo(s) movido(s) a $targetFolder"
                 else -> "No se pudo mover la selección"
             }

@@ -580,6 +580,69 @@ class VaultLibraryRepository(
     }
 
     /**
+     * Importa archivos locales físicos (copiando o moviendo) directamente hacia una carpeta destino
+     * de la Bóveda (`Download/YtDw/<audio|video>/<targetFolderName>/`), sin pasar por SAF externo.
+     */
+    fun importLocalFiles(
+        sourcePaths: List<String>,
+        targetFolderName: String,
+        moveFiles: Boolean = false
+    ): Int {
+        if (sourcePaths.isEmpty()) return 0
+        ensureBaseDirectories()
+        var imported = 0
+        val importedPaths = mutableListOf<String>()
+        val touchedAudioDirs = mutableSetOf<File>()
+
+        for (rawPath in sourcePaths.distinct()) {
+            val src = File(rawPath)
+            if (!src.isFile) continue
+            val mode = when {
+                isMediaFile(src, MediaMode.VIDEO) -> MediaMode.VIDEO
+                isMediaFile(src, MediaMode.AUDIO) -> MediaMode.AUDIO
+                else -> continue
+            }
+            val targetDir = createFolder(mode, targetFolderName)
+                ?: File(policy.mediaRoot(mode), policy.singlesFolderName).apply { mkdirs() }
+            if (src.parentFile?.absolutePath == targetDir.absolutePath) continue
+
+            var dest = File(targetDir, src.name)
+            if (dest.exists()) {
+                val base = src.nameWithoutExtension
+                val ext = src.extension
+                dest = File(targetDir, "${base}_${System.currentTimeMillis() % 10_000}.$ext")
+            }
+
+            val ok = if (moveFiles) {
+                src.renameTo(dest) || runCatching {
+                    src.copyTo(dest, overwrite = false)
+                    src.delete()
+                }.getOrDefault(false)
+            } else {
+                runCatching {
+                    src.copyTo(dest, overwrite = false)
+                    dest.isFile && dest.length() > 0L
+                }.getOrDefault(false)
+            }
+
+            if (ok) {
+                imported++
+                importedPaths += dest.absolutePath
+                if (mode == MediaMode.AUDIO) {
+                    touchedAudioDirs += targetDir
+                    if (moveFiles) src.parentFile?.let { touchedAudioDirs += it }
+                }
+            } else if (!moveFiles) {
+                dest.delete()
+            }
+        }
+
+        touchedAudioDirs.forEach { rebuildM3u8(it) }
+        if (importedPaths.isNotEmpty()) scanFiles(importedPaths)
+        return imported
+    }
+
+    /**
      * Exporta una playlist virtual ordenada a un archivo `.m3u8` estándar en `Download/YtDw/audio/`.
      */
     fun exportVirtualPlaylistM3u8(playlistName: String, orderedPaths: List<String>): File? {

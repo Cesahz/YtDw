@@ -1766,6 +1766,9 @@ class YtDwUiTest {
                         audioFolders = listOf(
                             VaultFolderInfo(MediaMode.AUDIO, "General", "/audio/General", 2, 48_000_000L, true)
                         ),
+                        videoFolders = listOf(
+                            VaultFolderInfo(MediaMode.VIDEO, "ClipsHD", "/video/ClipsHD", 1, 15_000_000L, false)
+                        ),
                         items = listOf(shortSong, longMix),
                         freeStorageGb = 80.0
                     ),
@@ -1781,19 +1784,36 @@ class YtDwUiTest {
             }
         }
 
-        // Cambiar a pestaña directa Canciones y probar filtro de duración > 20 min vs < 5 min
+        // Verificar énfasis claro entre carpetas de Audio y Video y ausencia de segunda barra saturada
+        composeRule.onNodeWithText("Audio").assertIsDisplayed()
+        composeRule.onNodeWithText("Video").assertIsDisplayed()
+        composeRule.onNodeWithText("2 canción(es)", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1 video(s)", substring = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("> 20 min").fetchSemanticsNodes().size)
+
+        // Cambiar a pestaña Canciones y aplicar filtro de duración desde la hoja limpia de Filtros y Orden
         composeRule.onNodeWithText("Canciones").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Tema Corto.m4a").assertIsDisplayed()
         composeRule.onNodeWithText("Session Mix 1h.m4a").assertIsDisplayed()
 
-        composeRule.onNodeWithText("> 20 min").performClick()
+        composeRule.onNodeWithContentDescription("Ordenar Bóveda").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Session Mix 1h.m4a").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithText("Tema Corto.m4a").fetchSemanticsNodes().size)
+        composeRule.onNode(hasText("> 20 min") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("< 5 min") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        // Cerrar hoja seleccionando el orden activo
+        composeRule.onNode(hasText("Más recientes") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("< 5 min").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Filtro: < 5 min").assertIsDisplayed()
         composeRule.onNodeWithText("Tema Corto.m4a").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Session Mix 1h.m4a").fetchSemanticsNodes().size)
 
@@ -1817,6 +1837,7 @@ class YtDwUiTest {
     fun vaultScreenVirtualPlaylistsSupportReorderingAndOrderedPlayback() {
         var reorderedPair: Pair<Int, Int>? = null
         var playedPlaylistName: String? = null
+        var exportedPlaylistName: String? = null
         val t1 = VaultMediaItem(
             mode = MediaMode.AUDIO,
             folderName = "General",
@@ -1851,7 +1872,8 @@ class YtDwUiTest {
                     onDeleteItem = {},
                     onRebuildPlaylists = {},
                     onReorderPlaylistTrack = { _, from, to -> reorderedPair = from to to },
-                    onPlayVirtualPlaylist = { pl, _, _ -> playedPlaylistName = pl.name }
+                    onPlayVirtualPlaylist = { pl, _, _ -> playedPlaylistName = pl.name },
+                    onExportVirtualPlaylistM3u8 = { pl -> exportedPlaylistName = pl.name }
                 )
             }
         }
@@ -1864,54 +1886,104 @@ class YtDwUiTest {
 
         composeRule.onNodeWithText("Primera.m4a").assertIsDisplayed()
         composeRule.onNodeWithText("Segunda.m4a").assertIsDisplayed()
+        composeRule.onNodeWithText("Añadir").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Subir en la playlist").performClick()
         assertEquals(1 to 0, reorderedPair)
 
-        composeRule.onNodeWithText("Reproducir en orden").performClick()
+        composeRule.onNodeWithText("Reproducir").performClick()
         assertEquals("Gym", playedPlaylistName)
+
+        // Verificar menú ⋮ de playlist con descripción explicativa para exportar .m3u8
+        composeRule.onNodeWithContentDescription("Opciones de playlist").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Exportar lista compatible (.m3u8)").assertIsDisplayed()
+        composeRule.onNodeWithText("Guarda un archivo .m3u8 para abrir este mismo orden en otros reproductores").assertIsDisplayed()
+        composeRule.onNode(hasText("Exportar lista compatible (.m3u8)") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("Gym", exportedPlaylistName)
     }
 
     @Test
-    fun vaultScreenImportAndMappedFoldersSheetControlsNoiseShield() {
+    fun vaultScreenPermanentNoiseShieldNativeExplorerAndMappedMoveWork() {
         var chosenMinSec = 30
-        var linkedFolderLabel: String? = null
+        var movedTargetFolder: String? = null
+        var movedItemsCount = 0
+        val mappedSong = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "Download",
+            name = "Here Without You.mp3",
+            path = "/storage/emulated/0/Download/Here Without You.mp3",
+            sizeBytes = 3_400_000L,
+            lastModified = 1_700_000_000_000L,
+            isMappedExternal = true
+        )
 
         composeRule.setContent {
             MediaVaultTheme {
                 VaultScreen(
                     libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(
+                            VaultFolderInfo(MediaMode.AUDIO, "randoms", "/audio/randoms", 0, 0L, false),
+                            VaultFolderInfo(MediaMode.AUDIO, "Download", "/storage/emulated/0/Download", 1, 3_400_000L, false, isMappedExternal = true)
+                        ),
+                        items = listOf(mappedSong),
                         hiddenByNoiseShieldCount = 7,
                         freeStorageGb = 70.0
                     ),
-                    suggestedLocalFolders = listOf("Music" to "/storage/emulated/0/Music"),
                     minMappedAudioDurationSec = 30,
                     excludeNoisyFolders = true,
                     onCreateFolder = { _, _ -> },
                     onMoveItem = { _, _ -> },
+                    onMoveItems = { batch, folder ->
+                        movedItemsCount = batch.size
+                        movedTargetFolder = folder
+                    },
                     onDeleteItem = {},
                     onRebuildPlaylists = {},
-                    onLinkLocalFolder = { _, label, _ -> linkedFolderLabel = label },
                     onSetMinMappedAudioDurationSec = { chosenMinSec = it }
                 )
             }
         }
 
-        composeRule.onNodeWithContentDescription("Importar y vincular carpetas").performClick()
+        // 1. Filtro permanente anti-basura dentro de las opciones de Ordenar Bóveda
+        composeRule.onNodeWithContentDescription("Ordenar Bóveda").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Importar y carpetas locales").assertIsDisplayed()
         composeRule.onNodeWithText("7 audio(s) corto(s) filtrado(s) actualmente").performScrollTo().assertIsDisplayed()
-
         composeRule.onNode(hasText("≥ 60s") and hasClickAction())
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(60, chosenMinSec)
-
-        composeRule.onNode(hasText("+ Music") and hasClickAction())
+        composeRule.onNode(hasText("Más recientes") and hasClickAction())
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
-        assertEquals("Music", linkedFolderLabel)
+
+        // 2. Entrar a carpeta vacía 'randoms' -> botón + visible y CTA directo al explorador OLED apuntando a 'randoms'
+        composeRule.onNodeWithText("randoms").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Agregar o importar").assertIsDisplayed()
+        composeRule.onNodeWithText("Importar archivos a randoms").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Guardar importación en:").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Cerrar explorador").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Volver").performClick()
+        composeRule.waitForIdle()
+
+        // 3. Seleccionar canción de carpeta externa vinculada ('Download') y moverla/importarla a 'randoms'
+        composeRule.onNodeWithText("Download").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Here Without You.mp3").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mover").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("randoms").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, movedItemsCount)
+        assertEquals("randoms", movedTargetFolder)
     }
 
     @Test
