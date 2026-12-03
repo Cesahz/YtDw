@@ -816,6 +816,8 @@ fun VaultScreen(
             allowModeSwitch = false,
             showKeepOriginalToggle = true,
             localFilePathForDurationProbe = target.path,
+            coverPath = target.coverPath,
+            isSourceVideo = target.mode == MediaMode.VIDEO,
             onDismiss = { itemToTrim = null },
             onConfirmClip = { _, range, keepOriginal ->
                 itemToTrim = null

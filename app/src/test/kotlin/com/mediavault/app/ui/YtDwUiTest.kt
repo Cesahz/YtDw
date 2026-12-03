@@ -1500,4 +1500,134 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Nombre de la nueva carpeta").assertIsDisplayed()
         composeRule.onNodeWithText("Crear").assertIsDisplayed()
     }
+
+    @Test
+    fun offlineAudioPlayerMenuExposesActionsDetailsMoveAndClipStudio() {
+        var movedToFolder: String? = null
+        var trimmedTrackId: String? = null
+        val localTrack = PlayableTrack(
+            id = "local_song_1",
+            title = "Tema Acústico Local",
+            subtitle = "General • 3:20",
+            sourceUri = "/storage/emulated/0/Download/YtDw/audio/General/Tema Acústico Local.m4a",
+            isLocal = true,
+            isVideo = false,
+            folderName = "General"
+        )
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(localTrack)),
+            currentTrack = localTrack,
+            isPlaying = false,
+            durationMs = 200_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    reduceAnimations = true,
+                    audioFolders = listOf(
+                        VaultFolderInfo(MediaMode.AUDIO, "General", "/audio/General", 1, 3_000_000L, true),
+                        VaultFolderInfo(MediaMode.AUDIO, "Favoritas", "/audio/Favoritas", 0, 0L, false)
+                    ),
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {},
+                    onTrimLocalTrack = { track, _, _ -> trimmedTrackId = track.id },
+                    onMoveLocalTrack = { _, target -> movedToFolder = target }
+                )
+            }
+        }
+
+        // Abrir menú ⋮ en reproductor offline
+        composeRule.onNodeWithContentDescription("Más opciones de pista").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Recortar clip").assertIsDisplayed()
+        composeRule.onNodeWithText("Compartir archivo").assertIsDisplayed()
+        composeRule.onNodeWithText("Mover a otra carpeta").assertIsDisplayed()
+        composeRule.onNodeWithText("Detalles del archivo").assertIsDisplayed()
+
+        // Desplegar detalles inline (sin AlertDialog apilado)
+        composeRule.onNode(hasText("Detalles del archivo") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Carpeta: General").performScrollTo().assertIsDisplayed()
+
+        // Desplegar selector de carpeta y mover a Favoritas
+        composeRule.onNode(hasText("Mover a otra carpeta") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Favoritas") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("Favoritas", movedToFolder)
+
+        // Reabrir menú ⋮ y lanzar Clip Studio en pantalla completa para pista local
+        composeRule.onNodeWithContentDescription("Más opciones de pista").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Recortar clip") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Crear clip en Bóveda") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("local_song_1", trimmedTrackId)
+    }
+
+    @Test
+    fun offlineVerticalVideoPlayerDisplaysOfflineOptionsAndClipAction() {
+        val shortTrack = PlayableTrack(
+            id = "local_short_1",
+            title = "Clip TikTok Vertical",
+            subtitle = "General • 0:45",
+            sourceUri = "/storage/emulated/0/Download/YtDw/video/General/Clip TikTok Vertical.mp4",
+            isLocal = true,
+            isVideo = true,
+            folderName = "General"
+        )
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(shortTrack)),
+            currentTrack = shortTrack,
+            isPlaying = false,
+            durationMs = 45_000L,
+            videoWidth = 1080,
+            videoHeight = 1920,
+            isExpanded = true
+        )
+
+        assertTrue(state.isVerticalVideo)
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    reduceAnimations = true,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Más opciones de pista").assertIsDisplayed()
+        composeRule.onNodeWithText("Recortar clip").assertIsDisplayed()
+    }
 }

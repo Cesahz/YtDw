@@ -137,6 +137,16 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.setPlayerUiVisible(true)
+    }
+
+    override fun onStop() {
+        viewModel.setPlayerUiVisible(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshStoragePermission()
@@ -232,12 +242,16 @@ private fun YtDwRoot(
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val activeExoPlayer by viewModel.activeExoPlayer.collectAsStateWithLifecycle()
 
-    // Rotación a horizontal y barras inmersivas para pantalla completa de video
-    LaunchedEffect(playerState.isFullscreenVideo) {
+    // Orientación adaptativa (vertical inmersivo para Shorts/TikTok, horizontal para panorámicos)
+    LaunchedEffect(playerState.isFullscreenVideo, playerState.isVerticalVideo) {
         val act = activity ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
         if (playerState.isFullscreenVideo) {
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            act.requestedOrientation = if (playerState.isVerticalVideo) {
+                ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -277,7 +291,8 @@ private fun YtDwRoot(
         selectedTabIndex = selectedTab.ordinal,
         isActivityActive = activeTasks.isNotEmpty() || playerState.isPlaying,
         completionPulseCount = completedPulseCount,
-        reduceAnimations = reduceAnimations
+        reduceAnimations = reduceAnimations,
+        paused = playerState.isExpanded
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
@@ -296,6 +311,7 @@ private fun YtDwRoot(
                             )
                             MiniPlayerBar(
                                 playerState = playerState,
+                                positionMsFlow = viewModel.playbackPositionMs,
                                 onExpand = { viewModel.setPlayerExpanded(true) },
                                 onTogglePlayPause = viewModel::togglePlayPause,
                                 onNext = viewModel::playerNext,
@@ -369,6 +385,7 @@ private fun YtDwRoot(
                                 )
                                 MiniPlayerBar(
                                     playerState = playerState,
+                                    positionMsFlow = viewModel.playbackPositionMs,
                                     onExpand = { viewModel.setPlayerExpanded(true) },
                                     onTogglePlayPause = viewModel::togglePlayPause,
                                     onNext = viewModel::playerNext,
@@ -541,6 +558,7 @@ private fun YtDwRoot(
             // Reproductor nativo expandido (estilo YouTube para video + modo música para audio/Bóveda)
             PlayerOverlay(
                 playerState = playerState,
+                positionMsFlow = viewModel.playbackPositionMs,
                 exoPlayer = activeExoPlayer,
                 reduceAnimations = reduceAnimations,
                 downloadConfig = config,
@@ -564,6 +582,8 @@ private fun YtDwRoot(
                 onPlayRelatedVideo = viewModel::playSearchResult,
                 onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig,
                 onDownloadOnlineClip = viewModel::downloadOnlineClip,
+                onTrimLocalTrack = viewModel::trimPlayingLocalTrack,
+                onMoveLocalTrack = viewModel::movePlayingLocalTrack,
                 onCreateFolder = viewModel::createFolder,
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onExtendSleepTimerMinutes = viewModel::extendSleepTimerMinutes,

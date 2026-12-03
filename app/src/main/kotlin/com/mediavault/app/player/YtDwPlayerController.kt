@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -70,6 +71,8 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val isExpanded: Boolean = false,
     val isFullscreenVideo: Boolean = false,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val sleepTimer: SleepTimerState = SleepTimerState(),
     val playbackSpeed: Float = 1.0f,
     val equalizerPreset: AudioEqualizerPreset = AudioEqualizerPreset.NORMAL,
@@ -77,6 +80,7 @@ data class PlayerUiState(
     val errorMessage: String? = null
 ) {
     val hasActiveTrack: Boolean get() = currentTrack != null
+    val isVerticalVideo: Boolean get() = videoWidth > 0 && videoHeight > videoWidth
 }
 
 /**
@@ -103,11 +107,40 @@ class YtDwPlayerController(
     private var localPlaybackJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var fadeInJob: Job? = null
+    private var crossfadeWakeJob: Job? = null
+    private var uiVisible: Boolean = true
     private var crossfadeTriggeredTrackId: String? = null
     private var autoRefreshAttemptedKey: String? = null
     private var lastArtworkBytes: ByteArray? = null
 
     fun activeAudioSessionId(): Int = exoPlayer?.audioSessionId ?: 0
+
+    private val _playbackPositionMs = MutableStateFlow(0L)
+    val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
+
+    /**
+     * Notifica al controlador si la interfaz está visible (`onStart`/`onStop`).
+     * En segundo plano / pantalla apagada se detiene el polling de posición para llevar
+     * el consumo de CPU en Kotlin prácticamente a 0 %.
+     */
+    fun setUiVisible(visible: Boolean) {
+        if (uiVisible == visible) return
+        uiVisible = visible
+        if (visible) {
+            crossfadeWakeJob?.cancel()
+            crossfadeWakeJob = null
+            val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playbackPositionMs.value
+            val dur = exoPlayer?.duration?.takeIf { it > 0L } ?: _uiState.value.durationMs
+            _playbackPositionMs.value = pos
+            _uiState.value = _uiState.value.copy(positionMs = pos, durationMs = dur)
+            if (exoPlayer?.isPlaying == true) {
+                startProgressTicker()
+            }
+        } else {
+            stopProgressTicker()
+            scheduleBackgroundCrossfadeIfNeeded()
+        }
+    }
 
     fun hasNextTrack(): Boolean {
         val state = _uiState.value
@@ -122,9 +155,26 @@ class YtDwPlayerController(
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private val playerListener = object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                _uiState.value = _uiState.value.copy(
+                    videoWidth = videoSize.width,
+                    videoHeight = videoSize.height
+                )
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
-            if (isPlaying) startProgressTicker() else stopProgressTicker()
+            val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playbackPositionMs.value
+            _playbackPositionMs.value = pos
+            _uiState.value = _uiState.value.copy(isPlaying = isPlaying, positionMs = pos)
+            if (isPlaying) {
+                if (uiVisible) startProgressTicker() else scheduleBackgroundCrossfadeIfNeeded()
+            } else {
+                stopProgressTicker()
+                crossfadeWakeJob?.cancel()
+                crossfadeWakeJob = null
+            }
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -235,6 +285,7 @@ class YtDwPlayerController(
         val shouldExpand = expandPlayer ?: track.isVideo
 
         mainScope.launch {
+            _playbackPositionMs.value = 0L
             _uiState.value = _uiState.value.copy(
                 queueState = queue,
                 currentTrack = track,
@@ -246,6 +297,8 @@ class YtDwPlayerController(
                 isBuffering = true,
                 positionMs = 0L,
                 durationMs = 0L,
+                videoWidth = 0,
+                videoHeight = 0,
                 isExpanded = shouldExpand,
                 isFullscreenVideo = false,
                 errorMessage = null
@@ -295,6 +348,7 @@ class YtDwPlayerController(
             exoPlayer?.pause()
             stopProgressTicker()
             val preferredHeight = _uiState.value.selectedVideoHeight
+            _playbackPositionMs.value = 0L
             _uiState.value = _uiState.value.copy(
                 queueState = queue,
                 currentTrack = placeholderTrack,
@@ -305,6 +359,8 @@ class YtDwPlayerController(
                 isResolvingStream = true,
                 positionMs = 0L,
                 durationMs = 0L,
+                videoWidth = 0,
+                videoHeight = 0,
                 isExpanded = true,
                 isFullscreenVideo = false,
                 errorMessage = null
@@ -495,6 +551,7 @@ class YtDwPlayerController(
             val player = exoPlayer ?: return@launch
             val safePos = positionMs.coerceAtLeast(0L)
             player.seekTo(safePos)
+            _playbackPositionMs.value = safePos
             _uiState.value = _uiState.value.copy(positionMs = safePos)
         }
     }
@@ -505,6 +562,7 @@ class YtDwPlayerController(
             val dur = player.duration.takeIf { it > 0L } ?: _uiState.value.durationMs
             val target = (player.currentPosition + deltaMs).coerceIn(0L, dur.coerceAtLeast(0L))
             player.seekTo(target)
+            _playbackPositionMs.value = target
             _uiState.value = _uiState.value.copy(positionMs = target)
         }
     }
@@ -746,8 +804,11 @@ class YtDwPlayerController(
         sleepTimerJob = null
         fadeInJob?.cancel()
         fadeInJob = null
+        crossfadeWakeJob?.cancel()
+        crossfadeWakeJob = null
         crossfadeTriggeredTrackId = null
         stopProgressTicker()
+        _playbackPositionMs.value = 0L
         lastArtworkBytes = null
         mainScope.launch {
             enhancerController.release()
@@ -968,6 +1029,28 @@ class YtDwPlayerController(
         }
     }
 
+    private fun scheduleBackgroundCrossfadeIfNeeded() {
+        crossfadeWakeJob?.cancel()
+        crossfadeWakeJob = null
+        val state = _uiState.value
+        val cfSec = state.crossfadeSeconds
+        val track = state.currentTrack
+        val player = exoPlayer ?: return
+        if (cfSec <= 0 || track == null || !track.isLocal || track.isVideo || !state.queueState.hasNext) return
+        if (state.queueState.repeatMode == RepeatMode.ONE) return
+        val dur = player.duration.takeIf { it > 0L } ?: state.durationMs
+        if (dur <= (cfSec + 4) * 1_000L) return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val wakeInMs = (dur - pos - cfSec * 1_000L - 300L).coerceAtLeast(0L)
+        crossfadeWakeJob = mainScope.launch {
+            if (wakeInMs > 0L) delay(wakeInMs)
+            // Solo activa el bucle breve de los últimos segundos de la canción para el crossfade
+            if (!uiVisible && exoPlayer?.isPlaying == true) {
+                startProgressTicker()
+            }
+        }
+    }
+
     private fun startProgressTicker() {
         if (progressJob?.isActive == true) return
         progressJob = mainScope.launch {
@@ -976,7 +1059,11 @@ class YtDwPlayerController(
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val dur = player.duration.takeIf { it > 0L } ?: _uiState.value.durationMs
                 val state = _uiState.value
-                _uiState.value = state.copy(positionMs = pos, durationMs = dur)
+                // Solo emitir al flujo aislado de posición para evitar recomponer YtDwRoot cada 500 ms
+                _playbackPositionMs.value = pos
+                if (dur != state.durationMs) {
+                    _uiState.value = state.copy(durationMs = dur)
+                }
 
                 // Transición suave (crossfade) entre pistas locales de audio cuando está configurada
                 val cfSec = state.crossfadeSeconds
@@ -1001,11 +1088,14 @@ class YtDwPlayerController(
                             val nextQueue = state.queueState.next(fromAutoComplete = true)
                             val nextTrack = nextQueue.currentTrack
                             if (nextQueue.orderPosition != state.queueState.orderPosition && nextTrack != null) {
+                                _playbackPositionMs.value = 0L
                                 _uiState.value = state.copy(
                                     queueState = nextQueue,
                                     currentTrack = nextTrack,
                                     positionMs = 0L,
                                     durationMs = 0L,
+                                    videoWidth = 0,
+                                    videoHeight = 0,
                                     errorMessage = null
                                 )
                                 startLocalPlayback(nextTrack, softFadeIn = true)
@@ -1013,7 +1103,7 @@ class YtDwPlayerController(
                         }
                     }
                 }
-                delay(if (cfSec > 0) 250L else 500L)
+                delay(if (cfSec > 0 && dur > 0L && (dur - pos) <= (cfSec + 2) * 1_000L) 250L else 500L)
             }
         }
     }

@@ -128,6 +128,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val playerState: StateFlow<PlayerUiState> = app.playerController.uiState
 
+    val playbackPositionMs: StateFlow<Long> = app.playerController.playbackPositionMs
+
     val activeExoPlayer: StateFlow<ExoPlayer?> = app.playerController.activeExoPlayer
 
     private val _selectedTab = MutableStateFlow(VaultTab.HOME)
@@ -659,6 +661,41 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun trimPlayingLocalTrack(track: PlayableTrack, clipRange: ClipRange, keepOriginal: Boolean) {
+        if (!track.isLocal) return
+        val file = File(track.sourceUri)
+        val item = VaultMediaItem(
+            mode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO,
+            folderName = track.folderName ?: app.vaultPolicy.singlesFolderName,
+            name = file.name.ifBlank { track.title },
+            path = track.sourceUri,
+            sizeBytes = if (file.isFile) file.length() else 0L,
+            lastModified = if (file.isFile) file.lastModified() else 0L,
+            videoId = track.videoId,
+            coverPath = track.thumbnailUrl
+        )
+        if (!keepOriginal) {
+            app.playerController.stopAndClose()
+        }
+        trimLocalVaultItem(item, clipRange, keepOriginal)
+    }
+
+    fun movePlayingLocalTrack(track: PlayableTrack, targetFolder: String) {
+        if (!track.isLocal) return
+        val file = File(track.sourceUri)
+        val item = VaultMediaItem(
+            mode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO,
+            folderName = track.folderName ?: app.vaultPolicy.singlesFolderName,
+            name = file.name.ifBlank { track.title },
+            path = track.sourceUri,
+            sizeBytes = if (file.isFile) file.length() else 0L,
+            lastModified = if (file.isFile) file.lastModified() else 0L,
+            videoId = track.videoId,
+            coverPath = track.thumbnailUrl
+        )
+        moveItem(item, targetFolder)
+    }
+
     fun exportDiagnosticReportFile(): File =
         app.diagnosticLogger.buildExportFile(engineState.value.ytdlpVersion)
 
@@ -902,6 +939,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun selectPlayerQuality(height: Int) = app.playerController.selectVideoQuality(height)
     fun retryOnlinePlayer() = app.playerController.retryCurrentOnlineTrack()
     fun closePlayer() = app.playerController.stopAndClose()
+    fun setPlayerUiVisible(visible: Boolean) = app.playerController.setUiVisible(visible)
 
     /**
      * Al tocar una descarga completada en la Cola, localiza el archivo descargado en Bóveda

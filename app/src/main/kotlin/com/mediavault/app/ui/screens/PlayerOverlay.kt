@@ -3,17 +3,13 @@ package com.mediavault.app.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -27,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
@@ -55,7 +52,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
@@ -71,8 +70,10 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -81,6 +82,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -111,6 +113,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -128,15 +132,19 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -150,9 +158,10 @@ import com.mediavault.app.ui.components.ClipTrimmerBottomSheet
 import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.components.RemoteThumbnail
+import com.mediavault.app.ui.components.SheetActionRow
+import com.mediavault.app.ui.components.formatBytes
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.components.rememberIsAppForegroundOrWindowVisible
-import com.mediavault.app.ui.theme.CrimsonPrimary
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.core.model.AudioBitrate
 import com.mediavault.core.model.AudioFormat
@@ -164,6 +173,9 @@ import com.mediavault.core.player.PlayableTrack
 import com.mediavault.core.player.RepeatMode
 import com.mediavault.core.search.SearchResult
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -175,6 +187,7 @@ import kotlin.math.sin
 @Composable
 fun MiniPlayerBar(
     playerState: PlayerUiState,
+    positionMsFlow: StateFlow<Long>? = null,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -200,8 +213,13 @@ fun MiniPlayerBar(
         modifier = modifier
     ) {
         if (track != null) {
+            val livePositionMs = if (positionMsFlow != null) {
+                positionMsFlow.collectAsStateWithLifecycle().value
+            } else {
+                playerState.positionMs
+            }
             val progress = if (playerState.durationMs > 0L) {
-                (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+                (livePositionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
             } else 0f
             val canSkipNext = playerState.queueState.hasNext || (!track.isLocal && playerState.relatedVideos.isNotEmpty())
             val latestCanNext by rememberUpdatedState(canSkipNext)
@@ -359,6 +377,7 @@ fun MiniPlayerBar(
 @Composable
 fun PlayerOverlay(
     playerState: PlayerUiState,
+    positionMsFlow: StateFlow<Long>? = null,
     exoPlayer: ExoPlayer?,
     reduceAnimations: Boolean = false,
     downloadConfig: DownloadConfig = DownloadConfig(),
@@ -382,6 +401,8 @@ fun PlayerOverlay(
     onPlayRelatedVideo: (SearchResult) -> Unit = {},
     onDownloadOnlineWithConfig: (PlayableTrack, DownloadConfig) -> Unit = { _, _ -> },
     onDownloadOnlineClip: (PlayableTrack, MediaMode, ClipRange) -> Unit = { _, _, _ -> },
+    onTrimLocalTrack: (PlayableTrack, ClipRange, Boolean) -> Unit = { _, _, _ -> },
+    onMoveLocalTrack: (PlayableTrack, String) -> Unit = { _, _ -> },
     onCreateFolder: (MediaMode, String) -> Unit = { _, _ -> },
     onSetSleepTimerMinutes: (Int) -> Unit = {},
     onExtendSleepTimerMinutes: (Int) -> Unit = {},
@@ -394,9 +415,15 @@ fun PlayerOverlay(
 ) {
     val track = playerState.currentTrack
     val visible = track != null && playerState.isExpanded
+    val livePositionMs = if (visible && positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        playerState.positionMs
+    }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showClipTrimmerSheet by remember { mutableStateOf(false) }
+    var showOfflineOptionsSheet by remember { mutableStateOf(false) }
     var previewLoopRange by remember(track?.id) { mutableStateOf<Pair<Long, Long>?>(null) }
     var showAudioQueueSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
@@ -409,10 +436,10 @@ fun PlayerOverlay(
         }
     }
 
-    LaunchedEffect(playerState.positionMs, previewLoopRange, showClipTrimmerSheet) {
+    LaunchedEffect(livePositionMs, previewLoopRange, showClipTrimmerSheet) {
         val range = previewLoopRange ?: return@LaunchedEffect
         if (!showClipTrimmerSheet) return@LaunchedEffect
-        if (playerState.positionMs >= range.second) {
+        if (livePositionMs >= range.second) {
             onSeekTo(range.first)
         }
     }
@@ -421,6 +448,7 @@ fun PlayerOverlay(
         BackHandler {
             when {
                 showClipTrimmerSheet -> showClipTrimmerSheet = false
+                showOfflineOptionsSheet -> showOfflineOptionsSheet = false
                 showAudioToolsSheet -> showAudioToolsSheet = false
                 showVideoSpeedSheet -> showVideoSpeedSheet = false
                 showSleepTimerSheet -> showSleepTimerSheet = false
@@ -442,7 +470,9 @@ fun PlayerOverlay(
             if (playerState.isFullscreenVideo && track.isVideo && exoPlayer != null) {
                 FullscreenVideoStage(
                     playerState = playerState,
+                    positionMs = livePositionMs,
                     exoPlayer = exoPlayer,
+                    attachVideoSurface = !showClipTrimmerSheet,
                     onTogglePlayPause = onTogglePlayPause,
                     onSeekTo = onSeekTo,
                     onSeekBy = onSeekBy,
@@ -453,7 +483,10 @@ fun PlayerOverlay(
                 YouTubeStyleVideoStage(
                     track = track,
                     playerState = playerState,
+                    positionMs = livePositionMs,
                     exoPlayer = exoPlayer,
+                    attachVideoSurface = !showClipTrimmerSheet,
+                    backgroundPaused = showClipTrimmerSheet,
                     reduceAnimations = reduceAnimations,
                     onCollapse = onCollapse,
                     onClose = onClose,
@@ -469,6 +502,7 @@ fun PlayerOverlay(
                     onOpenQualitySheet = { showQualitySheet = true },
                     onOpenDownloadSheet = { showDownloadSheet = true },
                     onOpenClipTrimmer = { showClipTrimmerSheet = true },
+                    onOpenOfflineOptions = { showOfflineOptionsSheet = true },
                     onOpenSleepTimerSheet = { showSleepTimerSheet = true },
                     onOpenSpeedSheet = { showVideoSpeedSheet = true },
                     onRetryStream = onRetryStream,
@@ -478,6 +512,8 @@ fun PlayerOverlay(
                 AudioMusicPlayerStage(
                     track = track,
                     playerState = playerState,
+                    positionMs = livePositionMs,
+                    backgroundPaused = showClipTrimmerSheet,
                     reduceAnimations = reduceAnimations,
                     onCollapse = onCollapse,
                     onClose = onClose,
@@ -491,6 +527,7 @@ fun PlayerOverlay(
                     onOpenQueueSheet = { showAudioQueueSheet = true },
                     onOpenSleepTimerSheet = { showSleepTimerSheet = true },
                     onOpenAudioToolsSheet = { showAudioToolsSheet = true },
+                    onOpenOfflineOptions = { showOfflineOptionsSheet = true },
                     onSwitchToVideo = { onSwitchOnlineMode(false) },
                     onOpenDownloadSheet = { showDownloadSheet = true },
                     onOpenClipTrimmer = { showClipTrimmerSheet = true },
@@ -658,18 +695,24 @@ fun PlayerOverlay(
         )
     }
 
-    // Recortador visual nativo de clips en línea con timeline, playhead en vivo y vista previa en bucle
-    if (showClipTrimmerSheet && track != null && !track.isLocal) {
+    // Estudio de clips en pantalla completa (online y local) sin ventanas encima del video
+    if (showClipTrimmerSheet && track != null) {
         val durationSec = (playerState.durationMs / 1000L).coerceAtLeast(30L)
         ClipTrimmerBottomSheet(
             sourceTitle = track.title,
             initialDurationSeconds = durationSec,
             initialMode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO,
-            allowModeSwitch = true,
-            showKeepOriginalToggle = false,
-            currentPositionMs = playerState.positionMs,
+            allowModeSwitch = !track.isLocal,
+            showKeepOriginalToggle = track.isLocal,
+            localFilePathForDurationProbe = if (track.isLocal) track.sourceUri else null,
+            coverPath = track.thumbnailUrl,
+            externalExoPlayer = exoPlayer,
+            isSourceVideo = track.isVideo,
+            currentPositionMs = livePositionMs,
+            isPlayingExternal = playerState.isPlaying,
             isPreviewLooping = previewLoopRange != null,
             onSeekPreviewTo = onSeekTo,
+            onTogglePlayPauseExternal = onTogglePlayPause,
             onTogglePreviewLoop = { startSec, endSec ->
                 if (previewLoopRange != null) {
                     previewLoopRange = null
@@ -687,10 +730,35 @@ fun PlayerOverlay(
                 previewLoopRange = null
                 showClipTrimmerSheet = false
             },
-            onConfirmClip = { mode, range, _ ->
+            onConfirmClip = { mode, range, keepOriginal ->
                 previewLoopRange = null
                 showClipTrimmerSheet = false
-                onDownloadOnlineClip(track, mode, range)
+                if (track.isLocal) {
+                    onTrimLocalTrack(track, range, keepOriginal)
+                } else {
+                    onDownloadOnlineClip(track, mode, range)
+                }
+            }
+        )
+    }
+
+    // Hoja de opciones de pista offline (Recortar, Compartir, Mover a carpeta, Detalles)
+    if (showOfflineOptionsSheet && track != null && track.isLocal) {
+        OfflineTrackOptionsSheet(
+            track = track,
+            durationMs = playerState.durationMs,
+            folders = if (track.isVideo) videoFolders else audioFolders,
+            onDismiss = { showOfflineOptionsSheet = false },
+            onOpenClipTrimmer = {
+                showOfflineOptionsSheet = false
+                showClipTrimmerSheet = true
+            },
+            onMoveToFolder = { targetFolder ->
+                showOfflineOptionsSheet = false
+                onMoveLocalTrack(track, targetFolder)
+            },
+            onCreateFolder = { folderName ->
+                onCreateFolder(if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO, folderName)
             }
         )
     }
@@ -749,7 +817,10 @@ fun PlayerOverlay(
 private fun YouTubeStyleVideoStage(
     track: PlayableTrack,
     playerState: PlayerUiState,
+    positionMs: Long,
     exoPlayer: ExoPlayer?,
+    attachVideoSurface: Boolean,
+    backgroundPaused: Boolean,
     reduceAnimations: Boolean,
     onCollapse: () -> Unit,
     onClose: () -> Unit,
@@ -765,6 +836,7 @@ private fun YouTubeStyleVideoStage(
     onOpenQualitySheet: () -> Unit,
     onOpenDownloadSheet: () -> Unit,
     onOpenClipTrimmer: () -> Unit,
+    onOpenOfflineOptions: () -> Unit,
     onOpenSleepTimerSheet: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
     onRetryStream: () -> Unit,
@@ -773,6 +845,10 @@ private fun YouTubeStyleVideoStage(
     var controlsVisible by remember(track.id) { mutableStateOf(true) }
     var dragging by remember(track.id) { mutableStateOf(false) }
     var dragPos by remember(track.id) { mutableFloatStateOf(0f) }
+    var videoBoxSize by remember { mutableStateOf(IntSize.Zero) }
+    var seekOverlayDirection by remember(track.id) { mutableIntStateOf(0) }
+    var seekOverlaySeconds by remember(track.id) { mutableIntStateOf(0) }
+    var seekOverlayPulse by remember(track.id) { mutableIntStateOf(0) }
 
     LaunchedEffect(controlsVisible, playerState.isPlaying, dragging) {
         if (controlsVisible && playerState.isPlaying && !dragging) {
@@ -781,8 +857,17 @@ private fun YouTubeStyleVideoStage(
         }
     }
 
+    LaunchedEffect(seekOverlayPulse) {
+        if (seekOverlayPulse > 0) {
+            delay(750L)
+            seekOverlayDirection = 0
+            seekOverlaySeconds = 0
+        }
+    }
+
     val duration = playerState.durationMs.coerceAtLeast(1L)
-    val sliderPos = if (dragging) dragPos else playerState.positionMs.toFloat().coerceIn(0f, duration.toFloat())
+    val sliderPos = if (dragging) dragPos else positionMs.toFloat().coerceIn(0f, duration.toFloat())
+    val stageAspect = if (playerState.isVerticalVideo) 1.1f else (16f / 9f)
 
     Column(
         modifier = Modifier
@@ -791,25 +876,54 @@ private fun YouTubeStyleVideoStage(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Lienzo 16:9 de borde a borde estilo YouTube con controles táctiles encima
+        // Lienzo adaptable (16:9 horizontal o vertical ampliado para Shorts/TikTok) con doble toque lateral -10s/+10s
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .aspectRatio(stageAspect)
                 .background(Color.Black)
-                .clickable { controlsVisible = !controlsVisible }
+                .onSizeChanged { videoBoxSize = it }
+                .pointerInput(track.id, playerState.isResolvingStream) {
+                    detectTapGestures(
+                        onTap = { controlsVisible = !controlsVisible },
+                        onDoubleTap = { offset ->
+                            if (playerState.isResolvingStream) return@detectTapGestures
+                            val width = videoBoxSize.width.toFloat().coerceAtLeast(1f)
+                            val zone = offset.x / width
+                            when {
+                                zone < 0.38f -> {
+                                    onSeekBy(-10_000L)
+                                    seekOverlaySeconds = if (seekOverlayDirection == -1) seekOverlaySeconds + 10 else 10
+                                    seekOverlayDirection = -1
+                                    seekOverlayPulse += 1
+                                }
+                                zone > 0.62f -> {
+                                    onSeekBy(10_000L)
+                                    seekOverlaySeconds = if (seekOverlayDirection == 1) seekOverlaySeconds + 10 else 10
+                                    seekOverlayDirection = 1
+                                    seekOverlayPulse += 1
+                                }
+                                else -> onTogglePlayPause()
+                            }
+                        }
+                    )
+                }
         ) {
             if (!playerState.isResolvingStream && exoPlayer != null) {
+                val surfacePlayer = if (attachVideoSurface) exoPlayer else null
                 AndroidView(
                     factory = { ctx ->
                         PlayerView(ctx).apply {
                             useController = false
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            player = exoPlayer
+                            player = surfacePlayer
                         }
                     },
                     update = { view ->
-                        if (view.player !== exoPlayer) view.player = exoPlayer
+                        if (view.player !== surfacePlayer) view.player = surfacePlayer
+                    },
+                    onRelease = { view ->
+                        view.player = null
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -820,6 +934,12 @@ private fun YouTubeStyleVideoStage(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+
+            DoubleTapSeekOverlay(
+                direction = seekOverlayDirection,
+                accumulatedSeconds = seekOverlaySeconds,
+                modifier = Modifier.fillMaxSize()
+            )
 
             // Capa de controles táctiles sobre el video
             val showOverlay = controlsVisible || playerState.isResolvingStream || playerState.isBuffering || !playerState.isPlaying
@@ -834,7 +954,7 @@ private fun YouTubeStyleVideoStage(
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.44f))
                 ) {
-                    // Barra superior sobre video: Minimizar / Calidad / Cerrar
+                    // Barra superior sobre video: Minimizar / Calidad o Menú Offline / Cerrar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -866,6 +986,15 @@ private fun YouTubeStyleVideoStage(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = Color.White,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            if (track.isLocal) {
+                                IconButton(onClick = onOpenOfflineOptions) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "Más opciones de pista",
+                                        tint = Color.White
                                     )
                                 }
                             }
@@ -908,7 +1037,7 @@ private fun YouTubeStyleVideoStage(
                                 if (playerState.isResolvingStream || playerState.isBuffering) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(26.dp),
-                                        color = CrimsonPrimary,
+                                        color = MaterialTheme.colorScheme.primary,
                                         strokeWidth = 3.dp
                                     )
                                 } else {
@@ -965,7 +1094,7 @@ private fun YouTubeStyleVideoStage(
             }
         }
 
-        // Barra de progreso carmesí pegada al borde inferior del video (estilo YouTube)
+        // Barra de progreso con color de acento pegada al borde inferior del video (estilo YouTube)
         Slider(
             value = sliderPos,
             onValueChange = {
@@ -983,13 +1112,13 @@ private fun YouTubeStyleVideoStage(
                 .height(26.dp)
                 .padding(horizontal = 8.dp),
             colors = SliderDefaults.colors(
-                thumbColor = CrimsonPrimary,
-                activeTrackColor = CrimsonPrimary,
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
                 inactiveTrackColor = Color.White.copy(alpha = 0.22f)
             )
         )
 
-        // Zona inferior desplazable con fondo OLED vivo (cintas carmesí y partículas sutiles)
+        // Zona inferior desplazable con fondo OLED vivo
         val videoListState = rememberLazyListState()
         val videoQueueSize = if (track.isLocal) playerState.queueState.orderedTracks.size else 0
         val videoDragState = rememberQueueDragDropState(
@@ -1003,6 +1132,7 @@ private fun YouTubeStyleVideoStage(
             isActivityActive = playerState.isPlaying,
             completionPulseCount = 0,
             reduceAnimations = reduceAnimations,
+            paused = backgroundPaused,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -1193,6 +1323,11 @@ private fun YouTubeStyleVideoStage(
                             onClick = onCycleRepeat
                         )
                         SubtlePlayerActionPill(
+                            label = "Recortar clip",
+                            icon = Icons.Rounded.ContentCut,
+                            onClick = onOpenClipTrimmer
+                        )
+                        SubtlePlayerActionPill(
                             label = sleepTimerCompactLabel(playerState.sleepTimer),
                             icon = Icons.Rounded.Bedtime,
                             iconTint = if (playerState.sleepTimer.isActive) {
@@ -1211,6 +1346,11 @@ private fun YouTubeStyleVideoStage(
                                 MaterialTheme.colorScheme.onSurface
                             },
                             onClick = onOpenSpeedSheet
+                        )
+                        SubtlePlayerActionPill(
+                            label = "Opciones",
+                            icon = Icons.Rounded.MoreVert,
+                            onClick = onOpenOfflineOptions
                         )
                     }
                     Spacer(Modifier.height(10.dp))
@@ -1260,6 +1400,8 @@ private fun YouTubeStyleVideoStage(
 private fun AudioMusicPlayerStage(
     track: PlayableTrack,
     playerState: PlayerUiState,
+    positionMs: Long,
+    backgroundPaused: Boolean,
     reduceAnimations: Boolean,
     onCollapse: () -> Unit,
     onClose: () -> Unit,
@@ -1273,6 +1415,7 @@ private fun AudioMusicPlayerStage(
     onOpenQueueSheet: () -> Unit,
     onOpenSleepTimerSheet: () -> Unit,
     onOpenAudioToolsSheet: () -> Unit,
+    onOpenOfflineOptions: () -> Unit,
     onSwitchToVideo: () -> Unit,
     onOpenDownloadSheet: () -> Unit,
     onOpenClipTrimmer: () -> Unit,
@@ -1302,7 +1445,7 @@ private fun AudioMusicPlayerStage(
     )
 
     val duration = playerState.durationMs.coerceAtLeast(1L)
-    val sliderPos = if (dragging) dragPos else playerState.positionMs.toFloat().coerceIn(0f, duration.toFloat())
+    val sliderPos = if (dragging) dragPos else positionMs.toFloat().coerceIn(0f, duration.toFloat())
     val hasPlaylistControls = track.isLocal && playerState.queueState.tracks.size > 1
     val canSwipeNext = playerState.queueState.hasNext || (!track.isLocal && playerState.relatedVideos.isNotEmpty())
     val latestCanNext by rememberUpdatedState(canSwipeNext)
@@ -1319,6 +1462,7 @@ private fun AudioMusicPlayerStage(
         isActivityActive = playerState.isPlaying,
         completionPulseCount = 0,
         reduceAnimations = reduceAnimations,
+        paused = backgroundPaused,
         overrideAccent = coverAccent,
         modifier = Modifier
             .fillMaxSize()
@@ -1427,6 +1571,15 @@ private fun AudioMusicPlayerStage(
                                 )
                             }
                         }
+                        if (track.isLocal) {
+                            IconButton(onClick = onOpenOfflineOptions) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Más opciones de pista",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         IconButton(onClick = onClose) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -1477,6 +1630,7 @@ private fun AudioMusicPlayerStage(
                         RhythmicAudioAura(
                             isPlaying = playerState.isPlaying,
                             reduceAnimations = reduceAnimations,
+                            paused = backgroundPaused,
                             overrideAccent = coverAccent,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1848,7 +2002,9 @@ private fun AudioMusicPlayerStage(
 @Composable
 private fun FullscreenVideoStage(
     playerState: PlayerUiState,
+    positionMs: Long,
     exoPlayer: ExoPlayer,
+    attachVideoSurface: Boolean,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSeekBy: (Long) -> Unit,
@@ -1858,6 +2014,10 @@ private fun FullscreenVideoStage(
     var showControls by remember { mutableStateOf(true) }
     var dragging by remember { mutableStateOf(false) }
     var dragPos by remember { mutableFloatStateOf(0f) }
+    var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    var seekOverlayDirection by remember { mutableIntStateOf(0) }
+    var seekOverlaySeconds by remember { mutableIntStateOf(0) }
+    var seekOverlayPulse by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(showControls, playerState.isPlaying, dragging) {
         if (showControls && playerState.isPlaying && !dragging) {
@@ -1866,23 +2026,65 @@ private fun FullscreenVideoStage(
         }
     }
 
+    LaunchedEffect(seekOverlayPulse) {
+        if (seekOverlayPulse > 0) {
+            delay(750L)
+            seekOverlayDirection = 0
+            seekOverlaySeconds = 0
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable { showControls = !showControls }
+            .onSizeChanged { stageSize = it }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { showControls = !showControls },
+                    onDoubleTap = { offset ->
+                        val width = stageSize.width.toFloat().coerceAtLeast(1f)
+                        val zone = offset.x / width
+                        when {
+                            zone < 0.38f -> {
+                                onSeekBy(-10_000L)
+                                seekOverlaySeconds = if (seekOverlayDirection == -1) seekOverlaySeconds + 10 else 10
+                                seekOverlayDirection = -1
+                                seekOverlayPulse += 1
+                            }
+                            zone > 0.62f -> {
+                                onSeekBy(10_000L)
+                                seekOverlaySeconds = if (seekOverlayDirection == 1) seekOverlaySeconds + 10 else 10
+                                seekOverlayDirection = 1
+                                seekOverlayPulse += 1
+                            }
+                            else -> onTogglePlayPause()
+                        }
+                    }
+                )
+            }
     ) {
+        val surfacePlayer = if (attachVideoSurface) exoPlayer else null
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    player = exoPlayer
+                    player = surfacePlayer
                 }
             },
             update = { view ->
-                if (view.player !== exoPlayer) view.player = exoPlayer
+                if (view.player !== surfacePlayer) view.player = surfacePlayer
             },
+            onRelease = { view ->
+                view.player = null
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        DoubleTapSeekOverlay(
+            direction = seekOverlayDirection,
+            accumulatedSeconds = seekOverlaySeconds,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1896,6 +2098,8 @@ private fun FullscreenVideoStage(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.45f))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(horizontal = 24.dp, vertical = 16.dp)
             ) {
                 Row(
@@ -1965,7 +2169,7 @@ private fun FullscreenVideoStage(
                             if (playerState.isBuffering) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(28.dp),
-                                    color = CrimsonPrimary,
+                                    color = MaterialTheme.colorScheme.primary,
                                     strokeWidth = 3.dp
                                 )
                             } else {
@@ -1989,7 +2193,7 @@ private fun FullscreenVideoStage(
                 }
 
                 val duration = playerState.durationMs.coerceAtLeast(1L)
-                val currentValue = if (dragging) dragPos else playerState.positionMs.toFloat().coerceIn(0f, duration.toFloat())
+                val currentValue = if (dragging) dragPos else positionMs.toFloat().coerceIn(0f, duration.toFloat())
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2007,8 +2211,8 @@ private fun FullscreenVideoStage(
                         },
                         valueRange = 0f..duration.toFloat(),
                         colors = SliderDefaults.colors(
-                            thumbColor = CrimsonPrimary,
-                            activeTrackColor = CrimsonPrimary,
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
                             inactiveTrackColor = Color.White.copy(alpha = 0.25f)
                         )
                     )
@@ -2027,6 +2231,51 @@ private fun FullscreenVideoStage(
                             color = Color.White.copy(alpha = 0.8f)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DoubleTapSeekOverlay(
+    direction: Int,
+    accumulatedSeconds: Int,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = direction != 0 && accumulatedSeconds > 0,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(220)),
+        modifier = modifier
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val isBack = direction < 0
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Black.copy(alpha = 0.62f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier
+                    .align(if (isBack) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isBack) Icons.Rounded.Replay10 else Icons.Rounded.Forward10,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = if (isBack) "-${accumulatedSeconds} s" else "+${accumulatedSeconds} s",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                 }
             }
         }
@@ -2101,7 +2350,7 @@ private fun RelatedVideoRow(
                     Text(
                         text = item.durationLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = if (item.isLive) CrimsonPrimary else Color.White,
+                        color = if (item.isLive) MaterialTheme.colorScheme.primary else Color.White,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
@@ -2326,12 +2575,14 @@ private fun PlayerDownloadOptionsSheet(
 
 /**
  * Aura rítmica adaptable + anillo pulsante y motas orbitales alrededor de la carátula en reproducción.
- * Se detiene por completo al pausar o si "Reducir animaciones" está activo.
+ * Usa un reloj ligero en fase de dibujo (~30 FPS) para cero recomposiciones y bajo consumo energético,
+ * y se detiene por completo al pausar, al abrir un diálogo modal o si "Reducir animaciones" está activo.
  */
 @Composable
 private fun RhythmicAudioAura(
     isPlaying: Boolean,
     reduceAnimations: Boolean,
+    paused: Boolean = false,
     overrideAccent: Color? = null,
     modifier: Modifier = Modifier
 ) {
@@ -2352,35 +2603,20 @@ private fun RhythmicAudioAura(
         label = "auraSecondary"
     )
     val isUiVisible = rememberIsAppForegroundOrWindowVisible()
-    val animate = isPlaying && !reduceAnimations && isUiVisible
+    val animate = isPlaying && !reduceAnimations && !paused && isUiVisible
 
-    val beatPhase: Float
-    val orbitPhase: Float
-    if (animate) {
-        val infinite = rememberInfiniteTransition(label = "audioRhythmAura")
-        val beat by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_350, easing = LinearEasing),
-                repeatMode = AnimRepeatMode.Restart
-            ),
-            label = "beatPhase"
-        )
-        val orbit by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 8_000, easing = LinearEasing),
-                repeatMode = AnimRepeatMode.Restart
-            ),
-            label = "orbitPhase"
-        )
-        beatPhase = beat
-        orbitPhase = orbit
-    } else {
-        beatPhase = 0f
-        orbitPhase = 0f
+    // Reloj de dibujo leído exclusivamente dentro de Canvas (evita 120 FPS y recomposiciones por frame)
+    val auraClockMs = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(animate) {
+        if (!animate) return@LaunchedEffect
+        var lastTick = System.nanoTime()
+        while (isActive) {
+            delay(33L)
+            val now = System.nanoTime()
+            val dtMs = ((now - lastTick) / 1_000_000L).coerceIn(1L, 120L)
+            lastTick = now
+            auraClockMs.longValue = (auraClockMs.longValue + dtMs) % 108_000L
+        }
     }
 
     Canvas(modifier = modifier) {
@@ -2388,6 +2624,14 @@ private fun RhythmicAudioAura(
         val cy = size.height / 2f
         val maxR = size.minDimension / 2f
         if (maxR <= 0f) return@Canvas
+
+        val tMs = if (animate) auraClockMs.longValue else 0L
+        val beatPhase = if (animate) {
+            ((tMs % 1_350L) / 1_350f) * (2.0 * PI).toFloat()
+        } else 0f
+        val orbitPhase = if (animate) {
+            ((tMs % 8_000L) / 8_000f) * (2.0 * PI).toFloat()
+        } else 0f
 
         // Pulso multi-armónico orgánico simulando vibración rítmica musical
         val pulse = if (animate) {
@@ -2418,9 +2662,9 @@ private fun RhythmicAudioAura(
                 style = Stroke(width = (1.4f + 1.2f * pulse).dp.toPx())
             )
 
-            // 10 motas luminosas en órbita fluida alrededor de la carátula
-            for (i in 0 until 10) {
-                val angle = orbitPhase + (i * (2.0 * PI / 10.0)).toFloat()
+            // 8 motas luminosas en órbita fluida alrededor de la carátula
+            for (i in 0 until 8) {
+                val angle = orbitPhase + (i * (2.0 * PI / 8.0)).toFloat()
                 val dist = maxR * (0.84f + 0.10f * sin(beatPhase + i * 0.8f))
                 val px = cx + cos(angle) * dist
                 val py = cy + sin(angle) * dist
@@ -3153,5 +3397,230 @@ private fun openSystemAudioEqualizer(context: Context, audioSessionId: Int) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OfflineTrackOptionsSheet(
+    track: PlayableTrack,
+    durationMs: Long,
+    folders: List<VaultFolderInfo>,
+    onDismiss: () -> Unit,
+    onOpenClipTrimmer: () -> Unit,
+    onMoveToFolder: (String) -> Unit,
+    onCreateFolder: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var showMovePicker by remember(track.id) { mutableStateOf(false) }
+    var showCreateFolder by remember(track.id) { mutableStateOf(false) }
+    var newFolderName by remember(track.id) { mutableStateOf("") }
+    var createdFolders by remember(track.id) { mutableStateOf<List<String>>(emptyList()) }
+    var showDetails by remember(track.id) { mutableStateOf(false) }
+    val file = remember(track.sourceUri) { File(track.sourceUri) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.folderName?.takeIf { it.isNotBlank() }?.let { "Carpeta actual: $it" } ?: "Bóveda local",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+            )
+
+            SheetActionRow(
+                title = "Recortar clip",
+                subtitle = "Abrir editor visual sin tapar la vista previa",
+                icon = Icons.Rounded.ContentCut,
+                onClick = onOpenClipTrimmer
+            )
+
+            SheetActionRow(
+                title = "Compartir archivo",
+                subtitle = "Enviar pista a otras aplicaciones",
+                icon = Icons.Rounded.Share,
+                onClick = {
+                    onDismiss()
+                    shareLocalPlayerTrack(context, track)
+                }
+            )
+
+            SheetActionRow(
+                title = "Mover a otra carpeta",
+                subtitle = track.folderName?.takeIf { it.isNotBlank() }?.let { "Actual: $it" } ?: "Elegir carpeta destino",
+                icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                onClick = { showMovePicker = !showMovePicker }
+            )
+
+            AnimatedVisibility(visible = showMovePicker) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Selecciona carpeta destino",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(onClick = { showCreateFolder = !showCreateFolder }) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(if (showCreateFolder) "Cerrar" else "Nueva")
+                            }
+                        }
+                        AnimatedVisibility(visible = showCreateFolder) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = newFolderName,
+                                    onValueChange = { newFolderName = it },
+                                    singleLine = true,
+                                    placeholder = { Text("Nombre de la nueva carpeta") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        val trimmed = newFolderName.trim()
+                                        if (trimmed.isNotEmpty()) {
+                                            onCreateFolder(trimmed)
+                                            createdFolders = (createdFolders + trimmed).distinct()
+                                            newFolderName = ""
+                                            showCreateFolder = false
+                                            onMoveToFolder(trimmed)
+                                        }
+                                    },
+                                    enabled = newFolderName.trim().isNotEmpty()
+                                ) {
+                                    Text("Mover")
+                                }
+                            }
+                        }
+                        val allFolders = remember(folders, createdFolders) {
+                            (folders.map { it.name } + createdFolders)
+                                .distinct()
+                                .filter { it.isNotBlank() && it != track.folderName }
+                        }
+                        if (allFolders.isEmpty()) {
+                            Text(
+                                text = "Crea una nueva carpeta para mover este archivo.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            ChipRow(
+                                items = allFolders,
+                                selected = "",
+                                labelOf = { it },
+                                onSelect = { target -> onMoveToFolder(target) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            SheetActionRow(
+                title = "Detalles del archivo",
+                subtitle = "Tamaño, duración y ubicación en Bóveda",
+                icon = Icons.Rounded.Info,
+                onClick = { showDetails = !showDetails }
+            )
+
+            AnimatedVisibility(visible = showDetails) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Archivo: ${file.name.ifBlank { track.title }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Carpeta: ${track.folderName?.ifBlank { "Raíz" } ?: "Raíz"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Tamaño: ${if (file.isFile) formatBytes(file.length()) else "No disponible"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Duración: ${if (durationMs > 0L) formatEta(durationMs / 1000L) else "No disponible"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Ubicación: ${track.sourceUri}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun shareLocalPlayerTrack(context: Context, track: PlayableTrack) {
+    runCatching {
+        val file = File(track.sourceUri)
+        if (!file.isFile) return
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val ext = file.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: if (track.isVideo) "video/*" else "audio/*"
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Compartir archivo"))
     }
 }

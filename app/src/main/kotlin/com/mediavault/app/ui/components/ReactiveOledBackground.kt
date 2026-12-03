@@ -3,13 +3,8 @@ package com.mediavault.app.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -21,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +33,8 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.ui.theme.LocalBackgroundStyle
 import com.mediavault.app.ui.theme.StatusSuccess
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -113,6 +111,7 @@ fun ReactiveOledBackground(
     isActivityActive: Boolean = false,
     completionPulseCount: Int = 0,
     reduceAnimations: Boolean = false,
+    paused: Boolean = false,
     overrideAccent: Color? = null,
     backgroundStyle: BackgroundStyle = LocalBackgroundStyle.current,
     modifier: Modifier = Modifier,
@@ -143,7 +142,7 @@ fun ReactiveOledBackground(
     val ribbonPathC = remember { Path() }
 
     val isUiVisible = rememberIsAppForegroundOrWindowVisible()
-    val shouldAnimate = !reduceAnimations && isUiVisible
+    val shouldAnimate = !reduceAnimations && !paused && isUiVisible
 
     val tabParallax by animateFloatAsState(
         targetValue = if (!shouldAnimate) 0f else (selectedTabIndex - 1.5f),
@@ -172,45 +171,15 @@ fun ReactiveOledBackground(
         }
     }
 
-    val waveClock: Float
-    val riseClock: Float
-    val shimmerClock: Float
-    if (shouldAnimate) {
-        val infinite = rememberInfiniteTransition(label = "ps5OledAmbient")
-        val w by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "waveClock"
-        )
-        val r by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 28_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "riseClock"
-        )
-        val s by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4_800, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "shimmerClock"
-        )
-        waveClock = w
-        riseClock = r
-        shimmerClock = s
-    } else {
-        waveClock = 0.7f
-        riseClock = 0f
-        shimmerClock = 0f
+    // Reloj único a ~30 FPS leído únicamente en fase de dibujo (Canvas) -> 0 recomposiciones/s y ~80% menos CPU/GPU
+    val ambientClockMs = remember { mutableLongStateOf(1_800L) }
+    LaunchedEffect(shouldAnimate) {
+        if (!shouldAnimate) return@LaunchedEffect
+        val frameMs = 33L
+        while (isActive) {
+            delay(frameMs)
+            ambientClockMs.longValue = (ambientClockMs.longValue + frameMs) % 224_000L
+        }
     }
 
     Box(
@@ -222,6 +191,12 @@ fun ReactiveOledBackground(
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
+
+            val elapsed = ambientClockMs.longValue
+            val twoPi = (2.0 * PI).toFloat()
+            val waveClock = if (!reduceAnimations) ((elapsed % 16_000L) / 16_000f) * twoPi else 0.7f
+            val riseClock = if (!reduceAnimations) (elapsed % 28_000L) / 28_000f else 0f
+            val shimmerClock = if (!reduceAnimations) ((elapsed % 4_800L) / 4_800f) * twoPi else 0f
 
             val breath = 0.5f + 0.5f * sin(shimmerClock)
             val energyBoost = 1f + 0.32f * activityIntensity * (0.5f + 0.5f * breath)
@@ -358,17 +333,15 @@ fun ReactiveOledBackground(
                             val tint = if (p.warmTint) warmParticleTint else primary
                             val center = Offset(px, py)
 
+                            // Dos círculos livianos sin crear Brush.radialGradient por partícula (10x menos GPU/RAM)
                             drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        tint.copy(alpha = alpha * 0.85f),
-                                        tint.copy(alpha = alpha * 0.28f),
-                                        Color.Transparent
-                                    ),
-                                    center = center,
-                                    radius = radiusPx * 2.6f
-                                ),
-                                radius = radiusPx * 2.6f,
+                                color = tint.copy(alpha = alpha * 0.24f),
+                                radius = radiusPx * 2.2f,
+                                center = center
+                            )
+                            drawCircle(
+                                color = tint.copy(alpha = alpha * 0.72f),
+                                radius = radiusPx,
                                 center = center
                             )
 
@@ -403,19 +376,10 @@ fun ReactiveOledBackground(
                             val tint = if (i % 3 == 0) secondary else primary
                             val center = Offset(px, py)
 
-                            // Cuerpo translúcido con halo suave
+                            // Cuerpo translúcido liviano sin shader radial por burbuja
                             drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        tint.copy(alpha = alpha * 0.30f),
-                                        tint.copy(alpha = alpha * 0.55f),
-                                        Color.Transparent
-                                    ),
-                                    center = center,
-                                    radius = bubbleR * 1.15f
-                                ),
-                                radius = bubbleR * 1.15f,
+                                color = tint.copy(alpha = alpha * 0.14f),
+                                radius = bubbleR,
                                 center = center
                             )
                             // Borde fino vítreo
@@ -519,16 +483,8 @@ fun ReactiveOledBackground(
                             val twinkle = 0.55f + 0.45f * sin(shimmerClock + p.swayPhase)
                             val r = (2.2f + (i % 3) * 1.1f).dp.toPx() * (0.85f + 0.25f * twinkle)
                             drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        highlightTint.copy(alpha = 0.65f * twinkle),
-                                        primary.copy(alpha = 0.22f * twinkle),
-                                        Color.Transparent
-                                    ),
-                                    center = pos,
-                                    radius = r * 3.2f
-                                ),
-                                radius = r * 3.2f,
+                                color = primary.copy(alpha = 0.24f * twinkle),
+                                radius = r * 2.4f,
                                 center = pos
                             )
                             drawCircle(

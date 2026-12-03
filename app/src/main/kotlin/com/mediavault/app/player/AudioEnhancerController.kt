@@ -42,8 +42,13 @@ class AudioEnhancerController {
         if (boundSessionId <= 0) return
 
         if (preset == AudioEqualizerPreset.NORMAL) {
+            // Liberar instancias DSP nativas para que Android use la ruta de audio de bajo consumo
             runCatching { equalizer?.enabled = false }
             runCatching { bassBoost?.enabled = false }
+            runCatching { equalizer?.release() }
+            runCatching { bassBoost?.release() }
+            equalizer = null
+            bassBoost = null
             return
         }
 
