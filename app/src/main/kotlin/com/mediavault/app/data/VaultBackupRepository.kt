@@ -2,6 +2,7 @@ package com.mediavault.app.data
 
 import android.content.Context
 import android.net.Uri
+import com.mediavault.core.backup.BackupListeningEvent
 import com.mediavault.core.backup.BackupLyricEntry
 import com.mediavault.core.backup.BackupMappedFolder
 import com.mediavault.core.backup.BackupPlaylist
@@ -20,14 +21,16 @@ data class BackupExportSummary(
     val playlistCount: Int,
     val metadataCount: Int,
     val lyricsCount: Int,
-    val mappedFolderCount: Int
+    val mappedFolderCount: Int,
+    val listeningEventsCount: Int = 0
 )
 
 data class BackupRestoreSummary(
     val playlistsRestored: Int,
     val metadataRestored: Int,
     val lyricsRestored: Int,
-    val mappedFoldersRestored: Int
+    val mappedFoldersRestored: Int,
+    val listeningEventsRestored: Int = 0
 )
 
 /**
@@ -54,7 +57,8 @@ class VaultBackupRepository(
                     playlistCount = payload.playlists.size,
                     metadataCount = payload.trackMetadata.size,
                     lyricsCount = payload.lyrics.size,
-                    mappedFolderCount = payload.mappedFolders.size
+                    mappedFolderCount = payload.mappedFolders.size,
+                    listeningEventsCount = payload.listeningEvents.size
                 )
             }
         }
@@ -73,7 +77,7 @@ class VaultBackupRepository(
             }
         }
 
-    private suspend fun buildCurrentPayload(appVersion: String): VaultBackupPayload {
+    suspend fun buildCurrentPayload(appVersion: String): VaultBackupPayload {
         val playlistDao = database.userPlaylistDao()
         val playlists = playlistDao.getPlaylistsOnce().map { pl ->
             val entries = playlistDao.getEntriesForPlaylistOnce(pl.id).sortedBy { it.position }
@@ -81,7 +85,9 @@ class VaultBackupRepository(
                 name = pl.name,
                 isFavorites = pl.isFavorites,
                 sortMode = pl.sortMode,
-                trackPaths = entries.map { it.filePath }
+                trackPaths = entries.map { it.filePath },
+                sourceUrl = pl.sourceUrl,
+                lastSyncedAtMillis = pl.lastSyncedAtMillis
             )
         }
 
@@ -114,6 +120,19 @@ class VaultBackupRepository(
             )
         }
 
+        val listeningEvents = database.listeningEventDao().getAllOnce().map { ev ->
+            BackupListeningEvent(
+                trackKey = ev.trackKey,
+                title = ev.title,
+                artist = ev.artist,
+                album = ev.album,
+                durationMs = ev.durationMs,
+                listenedMs = ev.listenedMs,
+                isVideo = ev.isVideo,
+                playedAtMillis = ev.playedAtMillis
+            )
+        }
+
         val cfg = configRepo.configFlow.first()
         val theme = configRepo.themeModeFlow.first()
         val accent = configRepo.accentColorArgbFlow.first()
@@ -131,6 +150,7 @@ class VaultBackupRepository(
             trackMetadata = trackMeta,
             lyrics = lyrics,
             mappedFolders = mapped,
+            listeningEvents = listeningEvents,
             preferences = BackupPreferences(
                 themeMode = theme.name,
                 accentColorArgb = accent,
@@ -145,7 +165,7 @@ class VaultBackupRepository(
         )
     }
 
-    private suspend fun restorePayload(payload: VaultBackupPayload): BackupRestoreSummary {
+    suspend fun restorePayload(payload: VaultBackupPayload): BackupRestoreSummary {
         val now = System.currentTimeMillis()
         val playlistDao = database.userPlaylistDao()
         val metaDao = database.localMediaMetadataDao()
@@ -248,10 +268,15 @@ class VaultBackupRepository(
                             name = pl.name,
                             isFavorites = false,
                             sortMode = pl.sortMode,
+                            sourceUrl = pl.sourceUrl,
+                            lastSyncedAtMillis = pl.lastSyncedAtMillis,
                             createdAtMillis = now,
                             updatedAtMillis = now
                         )
                     )
+            }
+            if (!pl.isFavorites && !pl.sourceUrl.isNullOrBlank()) {
+                playlistDao.updateSyncSource(targetId, pl.sourceUrl, pl.lastSyncedAtMillis.takeIf { it > 0L } ?: now)
             }
             if (pl.trackPaths.isNotEmpty()) {
                 val existingEntries = playlistDao.getEntriesForPlaylistOnce(targetId).map { it.filePath }
@@ -261,11 +286,39 @@ class VaultBackupRepository(
             playlistsRestored++
         }
 
+        // 6. Historial de escuchas de por vida (unión aditiva sin duplicar eventos existentes)
+        var eventsRestored = 0
+        if (payload.listeningEvents.isNotEmpty()) {
+            val eventDao = database.listeningEventDao()
+            val existingFingerprints = eventDao.getAllOnce()
+                .map { "${it.trackKey}|${it.playedAtMillis}" }
+                .toHashSet()
+            val toInsert = payload.listeningEvents
+                .filter { "${it.trackKey}|${it.playedAtMillis}" !in existingFingerprints }
+                .map { ev ->
+                    ListeningEventEntity(
+                        trackKey = ev.trackKey,
+                        title = ev.title,
+                        artist = ev.artist,
+                        album = ev.album,
+                        durationMs = ev.durationMs,
+                        listenedMs = ev.listenedMs,
+                        isVideo = ev.isVideo,
+                        playedAtMillis = ev.playedAtMillis
+                    )
+                }
+            if (toInsert.isNotEmpty()) {
+                eventDao.insertAll(toInsert)
+                eventsRestored = toInsert.size
+            }
+        }
+
         return BackupRestoreSummary(
             playlistsRestored = playlistsRestored,
             metadataRestored = metaRestored,
             lyricsRestored = lyricsRestored,
-            mappedFoldersRestored = mappedRestored
+            mappedFoldersRestored = mappedRestored,
+            listeningEventsRestored = eventsRestored
         )
     }
 }

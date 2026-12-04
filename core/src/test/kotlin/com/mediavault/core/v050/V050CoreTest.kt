@@ -94,4 +94,71 @@ class V050CoreTest {
         assertFalse(normal.isEphemeral)
         assertTrue(ephemeral.isEphemeral)
     }
+
+    @Test
+    fun backupCodecV2PreservesListeningEventsAndCloudSyncMergerUnionsNonDestructively() {
+        val local = com.mediavault.core.backup.VaultBackupPayload(
+            exportedAtMillis = 2_000L,
+            appVersion = "0.5.0",
+            playlists = listOf(
+                com.mediavault.core.backup.BackupPlaylist(
+                    name = "Rock",
+                    isFavorites = false,
+                    sortMode = "CUSTOM",
+                    trackPaths = listOf("/vault/audio/Rock/a.m4a"),
+                    sourceUrl = "https://open.spotify.com/playlist/abc",
+                    lastSyncedAtMillis = 2_000L
+                )
+            ),
+            lyrics = listOf(
+                com.mediavault.core.backup.BackupLyricEntry("k1", "/a.m4a", "plain", "", "MANUAL")
+            ),
+            listeningEvents = listOf(
+                com.mediavault.core.backup.BackupListeningEvent("lp::numb", "Numb", "Linkin Park", null, 185_000L, 185_000L, false, 1_000L),
+                com.mediavault.core.backup.BackupListeningEvent("lp::numb", "Numb", "Linkin Park", null, 185_000L, 185_000L, false, 2_000L)
+            ),
+            preferences = com.mediavault.core.backup.BackupPreferences(pinnedFolders = listOf("Rock"))
+        )
+
+        val remote = com.mediavault.core.backup.VaultBackupPayload(
+            exportedAtMillis = 1_500L,
+            appVersion = "0.5.0",
+            playlists = listOf(
+                com.mediavault.core.backup.BackupPlaylist(
+                    name = "Rock",
+                    isFavorites = false,
+                    sortMode = "CUSTOM",
+                    trackPaths = listOf("/vault/audio/Rock/b.m4a")
+                ),
+                com.mediavault.core.backup.BackupPlaylist(
+                    name = "Gym",
+                    isFavorites = false,
+                    sortMode = "CUSTOM",
+                    trackPaths = listOf("/vault/audio/Gym/c.m4a")
+                )
+            ),
+            lyrics = listOf(
+                com.mediavault.core.backup.BackupLyricEntry("k1", "/a.m4a", "plain", "[00:01.00] synced", "LOCAL_LRC")
+            ),
+            listeningEvents = listOf(
+                com.mediavault.core.backup.BackupListeningEvent("lp::numb", "Numb", "Linkin Park", null, 185_000L, 185_000L, false, 1_000L),
+                com.mediavault.core.backup.BackupListeningEvent("gnr::rain", "November Rain", "Guns N' Roses", null, 537_000L, 420_000L, false, 1_500L)
+            ),
+            preferences = com.mediavault.core.backup.BackupPreferences(pinnedFolders = listOf("Gym"))
+        )
+
+        val encoded = com.mediavault.core.backup.VaultBackupCodec.encode(local)
+        val decoded = com.mediavault.core.backup.VaultBackupCodec.decode(encoded)
+        assertEquals(local, decoded)
+
+        val merged = com.mediavault.core.backup.CloudSyncMerger.merge(local, remote)
+        assertEquals(2, merged.playlists.size)
+        assertEquals(listOf("/vault/audio/Rock/a.m4a", "/vault/audio/Rock/b.m4a"), merged.playlists.first { it.name == "Rock" }.trackPaths)
+        assertEquals("https://open.spotify.com/playlist/abc", merged.playlists.first { it.name == "Rock" }.sourceUrl)
+        // Prefers synced LRC over plain lyrics
+        assertEquals("[00:01.00] synced", merged.lyrics.first().syncedLrc)
+        // Deduplicates shared event at 1_000L while preserving unique events from both phones
+        assertEquals(3, merged.listeningEvents.size)
+        assertEquals(listOf("Rock", "Gym"), merged.preferences.pinnedFolders)
+    }
 }

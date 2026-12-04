@@ -9,7 +9,20 @@ data class BackupPlaylist(
     val name: String,
     val isFavorites: Boolean,
     val sortMode: String,
-    val trackPaths: List<String>
+    val trackPaths: List<String>,
+    val sourceUrl: String? = null,
+    val lastSyncedAtMillis: Long = 0L
+)
+
+data class BackupListeningEvent(
+    val trackKey: String,
+    val title: String,
+    val artist: String = "",
+    val album: String? = null,
+    val durationMs: Long = 0L,
+    val listenedMs: Long = 0L,
+    val isVideo: Boolean = false,
+    val playedAtMillis: Long = 0L
 )
 
 data class BackupTrackMetadata(
@@ -50,15 +63,16 @@ data class BackupPreferences(
 data class VaultBackupPayload(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val exportedAtMillis: Long = 0L,
-    val appVersion: String = "0.4.0",
+    val appVersion: String = "0.5.0",
     val playlists: List<BackupPlaylist> = emptyList(),
     val trackMetadata: List<BackupTrackMetadata> = emptyList(),
     val lyrics: List<BackupLyricEntry> = emptyList(),
     val mappedFolders: List<BackupMappedFolder> = emptyList(),
+    val listeningEvents: List<BackupListeningEvent> = emptyList(),
     val preferences: BackupPreferences = BackupPreferences()
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION: Int = 1
+        const val CURRENT_SCHEMA_VERSION: Int = 2
     }
 }
 
@@ -93,6 +107,8 @@ object VaultBackupCodec {
             sb.append("    {\"name\": ").append(q(pl.name))
             sb.append(", \"isFavorites\": ").append(pl.isFavorites)
             sb.append(", \"sortMode\": ").append(q(pl.sortMode))
+            sb.append(", \"sourceUrl\": ").append(qOrNull(pl.sourceUrl))
+            sb.append(", \"lastSyncedAtMillis\": ").append(pl.lastSyncedAtMillis)
             sb.append(", \"trackPaths\": [")
             pl.trackPaths.forEachIndexed { tIdx, path ->
                 if (tIdx > 0) sb.append(", ")
@@ -140,6 +156,22 @@ object VaultBackupCodec {
             if (idx < payload.mappedFolders.lastIndex) sb.append(',')
             sb.append('\n')
         }
+        sb.append("  ],\n")
+
+        sb.append("  \"listeningEvents\": [\n")
+        payload.listeningEvents.forEachIndexed { idx, ev ->
+            sb.append("    {\"trackKey\": ").append(q(ev.trackKey))
+            sb.append(", \"title\": ").append(q(ev.title))
+            sb.append(", \"artist\": ").append(q(ev.artist))
+            sb.append(", \"album\": ").append(qOrNull(ev.album))
+            sb.append(", \"durationMs\": ").append(ev.durationMs)
+            sb.append(", \"listenedMs\": ").append(ev.listenedMs)
+            sb.append(", \"isVideo\": ").append(ev.isVideo)
+            sb.append(", \"playedAtMillis\": ").append(ev.playedAtMillis)
+            sb.append("}")
+            if (idx < payload.listeningEvents.lastIndex) sb.append(',')
+            sb.append('\n')
+        }
         sb.append("  ]\n")
         sb.append("}\n")
         return sb.toString()
@@ -171,7 +203,9 @@ object VaultBackupCodec {
                 name = name,
                 isFavorites = m["isFavorites"] as? Boolean ?: false,
                 sortMode = m["sortMode"] as? String ?: "CUSTOM",
-                trackPaths = (m["trackPaths"] as? List<Any?>)?.mapNotNull { it as? String }.orEmpty()
+                trackPaths = (m["trackPaths"] as? List<Any?>)?.mapNotNull { it as? String }.orEmpty(),
+                sourceUrl = m["sourceUrl"] as? String,
+                lastSyncedAtMillis = (m["lastSyncedAtMillis"] as? Number)?.toLong() ?: 0L
             )
         }
 
@@ -211,6 +245,22 @@ object VaultBackupCodec {
             )
         }
 
+        val listeningEvents = (root["listeningEvents"] as? List<Any?>).orEmpty().mapNotNull { entry ->
+            val m = entry as? Map<String, Any?> ?: return@mapNotNull null
+            val trackKey = m["trackKey"] as? String ?: return@mapNotNull null
+            val title = m["title"] as? String ?: return@mapNotNull null
+            BackupListeningEvent(
+                trackKey = trackKey,
+                title = title,
+                artist = m["artist"] as? String ?: "",
+                album = m["album"] as? String,
+                durationMs = (m["durationMs"] as? Number)?.toLong() ?: 0L,
+                listenedMs = (m["listenedMs"] as? Number)?.toLong() ?: 0L,
+                isVideo = m["isVideo"] as? Boolean ?: false,
+                playedAtMillis = (m["playedAtMillis"] as? Number)?.toLong() ?: 0L
+            )
+        }
+
         VaultBackupPayload(
             schemaVersion = schemaVersion,
             exportedAtMillis = (root["exportedAtMillis"] as? Number)?.toLong() ?: 0L,
@@ -219,6 +269,7 @@ object VaultBackupCodec {
             trackMetadata = trackMeta,
             lyrics = lyrics,
             mappedFolders = mappedFolders,
+            listeningEvents = listeningEvents,
             preferences = preferences
         )
     }.getOrNull()

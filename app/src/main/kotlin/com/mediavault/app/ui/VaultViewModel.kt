@@ -1,6 +1,8 @@
 package com.mediavault.app.ui
 
 import android.app.Application
+import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,6 +19,7 @@ import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.DetectedLocalAudioFolder
+import com.mediavault.app.data.DriveAuthOutcome
 import com.mediavault.app.data.ListeningEventEntity
 import com.mediavault.app.data.LocalFileTransferSummary
 import com.mediavault.app.data.LocalMediaMetadataEntity
@@ -265,6 +268,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val excludeNoisyFolders: StateFlow<Boolean> = app.configRepo.excludeNoisyFoldersFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val cloudSyncEnabled: StateFlow<Boolean> = app.configRepo.cloudSyncEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val lastCloudSyncMillis: StateFlow<Long> = app.configRepo.lastCloudSyncMillisFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
+    private val _isSyncingCloud = MutableStateFlow(false)
+    val isSyncingCloud: StateFlow<Boolean> = _isSyncingCloud.asStateFlow()
+
+    private val _pendingDriveConsentIntent = MutableStateFlow<IntentSender?>(null)
+    val pendingDriveConsentIntent: StateFlow<IntentSender?> = _pendingDriveConsentIntent.asStateFlow()
 
     private val requestedCoverBackfills = Collections.synchronizedSet(HashSet<String>())
     private val libraryRefreshMutex = Mutex()
@@ -3762,6 +3777,72 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { if (dest.exists()) dest.delete() }
                 _feedbackMessage.value = "No se pudo guardar el archivo en la Bóveda"
             }
+        }
+    }
+
+    // --- Sincronización opcional en Google Drive appDataFolder (v0.5.0 Bloque B) ---
+
+    fun startGoogleDriveSync() {
+        if (_isSyncingCloud.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isSyncingCloud.value = true
+            when (val auth = app.driveSyncManager.authorizeDriveAppData()) {
+                is DriveAuthOutcome.Authorized -> {
+                    performGoogleDriveSyncWithToken(auth.accessToken)
+                }
+                is DriveAuthOutcome.NeedsConsent -> {
+                    _isSyncingCloud.value = false
+                    _pendingDriveConsentIntent.value = auth.intentSender
+                }
+                is DriveAuthOutcome.Failed -> {
+                    _isSyncingCloud.value = false
+                    _feedbackMessage.value = auth.message
+                }
+            }
+        }
+    }
+
+    fun onGoogleDriveConsentResult(data: Intent?) {
+        _pendingDriveConsentIntent.value = null
+        if (data == null) {
+            _feedbackMessage.value = "Autorización de Google Drive cancelada"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _isSyncingCloud.value = true
+            app.driveSyncManager.extractTokenFromConsentResult(data)
+                .onSuccess { token ->
+                    performGoogleDriveSyncWithToken(token)
+                }
+                .onFailure { err ->
+                    _isSyncingCloud.value = false
+                    _feedbackMessage.value = err.message ?: "No se pudo completar el acceso a Google Drive"
+                }
+        }
+    }
+
+    private suspend fun performGoogleDriveSyncWithToken(accessToken: String) {
+        try {
+            app.driveSyncManager.syncWithToken(accessToken, BuildConfig.VERSION_NAME)
+                .onSuccess { summary ->
+                    refreshLibraryInternal(skipIndexing = true)
+                    refreshListeningStats()
+                    val actionWord = if (summary.wasFirstUpload) "Respaldo inicial subido" else "Sincronizado con Drive"
+                    _feedbackMessage.value =
+                        "$actionWord: ${summary.playlistCount} playlist(s), ${summary.listeningEventsCount} escuchas y ${summary.lyricsCount} letra(s)"
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.message ?: "Error al sincronizar con Google Drive"
+                }
+        } finally {
+            _isSyncingCloud.value = false
+        }
+    }
+
+    fun disconnectGoogleDriveSync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.driveSyncManager.disconnectLocalCloudState()
+            _feedbackMessage.value = "Cuenta de Google Drive desvinculada de este dispositivo"
         }
     }
 

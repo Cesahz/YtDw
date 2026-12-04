@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -142,6 +143,11 @@ fun SettingsScreen(
     onDeleteSemanticPath: (String) -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    cloudSyncEnabled: Boolean = false,
+    lastCloudSyncMillis: Long = 0L,
+    isSyncingCloud: Boolean = false,
+    onSyncGoogleDrive: () -> Unit = {},
+    onDisconnectGoogleDrive: () -> Unit = {},
     isScanningMissingCovers: Boolean = false,
     coverScanProgress: Pair<Int, Int> = 0 to 0,
     onScanMissingHdCovers: () -> Unit = {},
@@ -257,6 +263,11 @@ fun SettingsScreen(
                     onDeleteSemanticPath = onDeleteSemanticPath,
                     onExportBackup = onExportBackup,
                     onImportBackup = onImportBackup,
+                    cloudSyncEnabled = cloudSyncEnabled,
+                    lastCloudSyncMillis = lastCloudSyncMillis,
+                    isSyncingCloud = isSyncingCloud,
+                    onSyncGoogleDrive = onSyncGoogleDrive,
+                    onDisconnectGoogleDrive = onDisconnectGoogleDrive,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onRepairSplitVideos = onRepairSplitVideos,
                     onClearCache = onClearCache,
@@ -665,17 +676,6 @@ private fun AddonsSubScreen(
             Text(if (isScanningMissingCovers) "Buscando portadas HD..." else "Buscar portadas faltantes en Bóveda")
         }
     }
-
-    SectionCard(
-        title = "En desarrollo para v0.5.0",
-        icon = Icons.Rounded.AutoAwesome
-    ) {
-        Text(
-            text = "• Estadísticas de escucha de por vida (top canciones, artistas y horas totales por mes o año).\n• Respaldo silencioso opcional en Google Drive (appDataFolder oculto y privado, sin carpetas visibles).",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
 }
 
 @Composable
@@ -697,6 +697,11 @@ private fun StorageSubScreen(
     onDeleteSemanticPath: (String) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    cloudSyncEnabled: Boolean,
+    lastCloudSyncMillis: Long,
+    isSyncingCloud: Boolean,
+    onSyncGoogleDrive: () -> Unit,
+    onDisconnectGoogleDrive: () -> Unit,
     onBack: () -> Unit,
     onRepairSplitVideos: () -> Unit,
     onClearCache: () -> Unit,
@@ -922,7 +927,7 @@ private fun StorageSubScreen(
         icon = Icons.Rounded.Storage
     ) {
         Text(
-            text = "Exporta o restaura tus playlists virtuales, orden manual, favoritas, metadatos editados, letras cacheadas, carpetas vinculadas y apariencia en un solo archivo ligero.",
+            text = "Exporta o restaura tus playlists virtuales, orden manual, favoritas, estadísticas de escucha, metadatos, letras cacheadas, carpetas vinculadas y apariencia en un solo archivo ligero.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -942,6 +947,66 @@ private fun StorageSubScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 Text("Restaurar")
+            }
+        }
+    }
+
+    SectionCard(
+        title = "Nube privada (Google Drive)",
+        icon = Icons.Rounded.CloudDone
+    ) {
+        val syncStatusText = remember(cloudSyncEnabled, lastCloudSyncMillis) {
+            when {
+                !cloudSyncEnabled && lastCloudSyncMillis <= 0L -> "Sin vincular (100 % opcional)"
+                lastCloudSyncMillis > 0L -> {
+                    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    "Conectado • Última sincronización: ${fmt.format(java.util.Date(lastCloudSyncMillis))}"
+                }
+                else -> "Conectado"
+            }
+        }
+        Text(
+            text = syncStatusText,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (cloudSyncEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Usa la carpeta oculta appDataFolder de tu Google Drive (invisible en Mi unidad, sin servidores externos). Fusiona playlists, estadísticas de por vida, metadatos y letras sin borrar nada. Totalmente aislada de YouTube.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isSyncingCloud) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onSyncGoogleDrive,
+                enabled = !isSyncingCloud,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text(
+                    when {
+                        isSyncingCloud -> "Sincronizando..."
+                        cloudSyncEnabled -> "Sincronizar ahora"
+                        else -> "Conectar y sincronizar"
+                    }
+                )
+            }
+            if (cloudSyncEnabled) {
+                OutlinedButton(
+                    onClick = onDisconnectGoogleDrive,
+                    enabled = !isSyncingCloud
+                ) {
+                    Text("Desconectar")
+                }
             }
         }
     }

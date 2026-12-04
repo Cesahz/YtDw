@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mediavault.app.BuildConfig
@@ -93,6 +94,8 @@ class ConfigRepository(private val context: Context) {
         val EXCLUDE_NOISY_FOLDERS = booleanPreferencesKey("exclude_noisy_folders")
         val USE_ORIGINAL_COVER_ASPECT = booleanPreferencesKey("use_original_cover_aspect")
         val SESSION_SNAPSHOT = stringPreferencesKey("session_snapshot")
+        val CLOUD_SYNC_ENABLED = booleanPreferencesKey("cloud_sync_enabled")
+        val LAST_CLOUD_SYNC_MILLIS = longPreferencesKey("last_cloud_sync_millis")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -198,6 +201,14 @@ class ConfigRepository(private val context: Context) {
 
     val sessionSnapshotFlow: Flow<SessionSnapshot?> = context.configDataStore.data.map { prefs ->
         SessionSnapshot.decode(prefs[Keys.SESSION_SNAPSHOT])
+    }
+
+    val cloudSyncEnabledFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.CLOUD_SYNC_ENABLED] ?: false
+    }
+
+    val lastCloudSyncMillisFlow: Flow<Long> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.LAST_CLOUD_SYNC_MILLIS] ?: 0L
     }
 
     suspend fun save(config: DownloadConfig) {
@@ -347,6 +358,13 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveSessionSnapshot(snapshot: SessionSnapshot) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.SESSION_SNAPSHOT] = snapshot.encode()
+        }
+    }
+
+    suspend fun saveCloudSyncState(enabled: Boolean, lastSyncMillis: Long) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.CLOUD_SYNC_ENABLED] = enabled
+            prefs[Keys.LAST_CLOUD_SYNC_MILLIS] = lastSyncMillis
         }
     }
 

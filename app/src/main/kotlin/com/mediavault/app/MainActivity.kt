@@ -14,6 +14,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
@@ -306,6 +307,10 @@ private fun YtDwRoot(
     val coverScanProgress by viewModel.coverScanProgress.collectAsStateWithLifecycle()
     val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
     val statsWindow by viewModel.statsWindow.collectAsStateWithLifecycle()
+    val cloudSyncEnabled by viewModel.cloudSyncEnabled.collectAsStateWithLifecycle()
+    val lastCloudSyncMillis by viewModel.lastCloudSyncMillis.collectAsStateWithLifecycle()
+    val isSyncingCloud by viewModel.isSyncingCloud.collectAsStateWithLifecycle()
+    val pendingDriveConsent by viewModel.pendingDriveConsentIntent.collectAsStateWithLifecycle()
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -321,6 +326,21 @@ private fun YtDwRoot(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importPlaylistFromCsvUri(uri)
+    }
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val data = if (result.resultCode == Activity.RESULT_OK) result.data else null
+        viewModel.onGoogleDriveConsentResult(data)
+    }
+
+    LaunchedEffect(pendingDriveConsent) {
+        val sender = pendingDriveConsent ?: return@LaunchedEffect
+        runCatching {
+            driveConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }.onFailure {
+            viewModel.onGoogleDriveConsentResult(null)
+        }
     }
 
     // Orientación adaptativa (vertical inmersivo para Shorts/TikTok, horizontal para panorámicos)
@@ -653,6 +673,11 @@ private fun YtDwRoot(
                                             onImportBackup = {
                                                 importBackupLauncher.launch(arrayOf("*/*"))
                                             },
+                                            cloudSyncEnabled = cloudSyncEnabled,
+                                            lastCloudSyncMillis = lastCloudSyncMillis,
+                                            isSyncingCloud = isSyncingCloud,
+                                            onSyncGoogleDrive = viewModel::startGoogleDriveSync,
+                                            onDisconnectGoogleDrive = viewModel::disconnectGoogleDriveSync,
                                             isScanningMissingCovers = isScanningMissingCovers,
                                             coverScanProgress = coverScanProgress,
                                             onScanMissingHdCovers = viewModel::scanMissingHdCovers,

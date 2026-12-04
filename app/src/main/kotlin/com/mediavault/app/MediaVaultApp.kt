@@ -6,6 +6,7 @@ import android.os.Environment
 import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.DownloadRecordEntity
+import com.mediavault.app.data.GoogleDriveSyncManager
 import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.data.LocalMetadataIndexer
 import com.mediavault.app.data.LyricsRepository
@@ -78,6 +79,8 @@ class MediaVaultApp : Application() {
         private set
     lateinit var backupRepo: VaultBackupRepository
         private set
+    lateinit var driveSyncManager: GoogleDriveSyncManager
+        private set
     lateinit var engineBridge: AndroidEngineBridge
         private set
     lateinit var searchRepo: YouTubeSearchRepository
@@ -114,6 +117,7 @@ class MediaVaultApp : Application() {
         lyricsRepo = LyricsRepository(database.lyricsCacheDao())
         spotifyImportRepo = SpotifyPlaylistRepository()
         backupRepo = VaultBackupRepository(this, database, configRepo)
+        driveSyncManager = GoogleDriveSyncManager(this, backupRepo, configRepo, diagnosticLogger)
         engineBridge = AndroidEngineBridge(
             context = this,
             policy = vaultPolicy,
