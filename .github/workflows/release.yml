@@ -80,12 +80,16 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
         run: |
           for attempt in 1 2 3; do
-            gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon && break
+            EXTRA_FLAGS=""
+            if [ "$attempt" -gt 1 ]; then
+              EXTRA_FLAGS="--refresh-dependencies"
+            fi
+            gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon $EXTRA_FLAGS && break
             if [ "$attempt" -eq 3 ]; then
               exit 1
             fi
-            echo "Gradle attempt $attempt failed; retrying in 15s..."
-            sleep 15
+            echo "Gradle attempt $attempt failed; retrying in 20s with --refresh-dependencies..."
+            sleep 20
           done
 
       - name: Prepare release artifacts, delta patch and automated notes
