@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,6 +95,41 @@ class LocalCoverArtStore(
             if (bytes.size <= 1_024) return@withContext null
             writeCoverBytes(key, bytes)
         }
+
+    /**
+     * Guarda una portada personalizada elegida por el usuario desde galería/archivos
+     * en `.meta/covers/custom_<key>.jpg` para que persista aunque borre la imagen original.
+     */
+    suspend fun saveCustomCoverFromUri(trackPath: String, imageUri: Uri): File? =
+        withContext(Dispatchers.IO) {
+            val rawBytes = runCatching {
+                context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
+            }.getOrNull() ?: return@withContext null
+            if (rawBytes.size < 256) return@withContext null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+            val key = "custom_${trackPath.hashCode().toUInt().toString(16)}"
+            writeCoverBytes(key, rawBytes)
+        }
+
+    /**
+     * Indica rápidamente si un archivo de audio local trae portada embebida (ID3/MP4/FLAC).
+     */
+    fun hasEmbeddedArtwork(localFilePath: String): Boolean {
+        val file = File(localFilePath)
+        if (!file.isFile) return false
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val pic = retriever.embeddedPicture
+            pic != null && pic.size > 512
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
 
     private fun writeCoverBytes(key: String, bytes: ByteArray): File? {
         val filename = "${sanitizeKey(key)}.jpg"

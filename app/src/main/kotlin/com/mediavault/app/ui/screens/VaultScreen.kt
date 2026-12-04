@@ -2,8 +2,11 @@ package com.mediavault.app.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MoreVert
@@ -77,7 +81,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -98,6 +104,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.mediavault.app.data.DetectedLocalAudioFolder
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.ui.MetadataCleanProposal
@@ -203,6 +210,9 @@ fun VaultScreen(
     onSetMinMappedAudioDurationSec: (Int) -> Unit = {},
     onSetExcludeNoisyFolders: (Boolean) -> Unit = {},
     onUpdateTrackMetadata: (VaultMediaItem, String, String) -> Unit = { _, _, _ -> },
+    onUpdateTrackCover: (VaultMediaItem, Uri) -> Unit = { _, _ -> },
+    onRestoreOriginalCover: (VaultMediaItem) -> Unit = {},
+    onDiscoverAudioFolders: suspend (includeVideo: Boolean, minAudioDurationSec: Int, excludeNoisyFolders: Boolean) -> List<DetectedLocalAudioFolder> = { _, _, _ -> emptyList() },
     onPreviewMetadataCleanup: () -> List<MetadataCleanProposal> = { emptyList() },
     onApplyMetadataCleanup: (List<MetadataCleanProposal>) -> Unit = {}
 ) {
@@ -240,6 +250,16 @@ fun VaultScreen(
     var renameFolderDraft by remember { mutableStateOf("") }
     var metadataCleanupPreview by remember { mutableStateOf<List<MetadataCleanProposal>?>(null) }
     var showUnidentifiedSheet by remember { mutableStateOf(false) }
+    var pendingCoverEditTarget by remember { mutableStateOf<VaultMediaItem?>(null) }
+    val coverImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        val item = pendingCoverEditTarget
+        pendingCoverEditTarget = null
+        if (uri != null && item != null) {
+            onUpdateTrackCover(item, uri)
+        }
+    }
     var showAddMenuSheet by remember { mutableStateOf(false) }
     var showLocalExplorer by remember { mutableStateOf(false) }
     var explorerTargetFolder by remember { mutableStateOf<String?>(null) }
@@ -1427,7 +1447,8 @@ fun VaultScreen(
             onLinkFolder = onLinkLocalFolder,
             onUnlinkFolder = onUnlinkLocalFolder,
             onCreateVaultFolder = onCreateFolder,
-            onImportFilesToFolder = onImportLocalFilesToFolder
+            onImportFilesToFolder = onImportLocalFilesToFolder,
+            onDiscoverAudioFolders = onDiscoverAudioFolders
         )
     }
 
@@ -1849,6 +1870,31 @@ fun VaultScreen(
                                 label = { Text("Artista") },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingCoverEditTarget = target
+                                        coverImagePicker.launch("image/*")
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Cambiar portada", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedItemForSheet = null
+                                        onRestoreOriginalCover(target)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Portada original", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                             FilledTonalButton(
                                 onClick = {
                                     selectedItemForSheet = null

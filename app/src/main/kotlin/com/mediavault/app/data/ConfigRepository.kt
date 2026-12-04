@@ -89,6 +89,7 @@ class ConfigRepository(private val context: Context) {
         val BACKGROUND_STYLE = stringPreferencesKey("background_style")
         val MIN_MAPPED_AUDIO_DURATION_SEC = intPreferencesKey("min_mapped_audio_duration_sec")
         val EXCLUDE_NOISY_FOLDERS = booleanPreferencesKey("exclude_noisy_folders")
+        val USE_ORIGINAL_COVER_ASPECT = booleanPreferencesKey("use_original_cover_aspect")
         val SESSION_SNAPSHOT = stringPreferencesKey("session_snapshot")
     }
 
@@ -183,6 +184,10 @@ class ConfigRepository(private val context: Context) {
 
     val excludeNoisyFoldersFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
         prefs[Keys.EXCLUDE_NOISY_FOLDERS] ?: true
+    }
+
+    val useOriginalCoverAspectFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
+        prefs[Keys.USE_ORIGINAL_COVER_ASPECT] ?: false
     }
 
     val sessionSnapshotFlow: Flow<SessionSnapshot?> = context.configDataStore.data.map { prefs ->
@@ -322,6 +327,12 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveExcludeNoisyFolders(exclude: Boolean) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.EXCLUDE_NOISY_FOLDERS] = exclude
+        }
+    }
+
+    suspend fun saveUseOriginalCoverAspect(enabled: Boolean) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.USE_ORIGINAL_COVER_ASPECT] = enabled
         }
     }
 

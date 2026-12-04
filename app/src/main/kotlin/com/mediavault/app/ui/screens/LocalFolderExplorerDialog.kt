@@ -35,7 +35,9 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mediavault.app.data.DetectedLocalAudioFolder
 import com.mediavault.app.data.MappedFolderEntity
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.ui.components.ChipRow
@@ -84,7 +87,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private val EXPLORER_AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "flac", "wav", "aac")
+private val EXPLORER_AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "flac", "wav", "aac", "wma", "m4b", "amr")
 private val EXPLORER_VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov")
 
 private data class ExplorerSubFolder(
@@ -131,7 +134,8 @@ internal fun LocalFolderExplorerDialog(
     onLinkFolder: (dirPath: String, displayName: String, includeVideo: Boolean) -> Unit,
     onUnlinkFolder: (dirPath: String) -> Unit,
     onCreateVaultFolder: (MediaMode, String) -> Unit,
-    onImportFilesToFolder: (sourcePaths: List<String>, targetFolder: String, moveFiles: Boolean) -> Unit
+    onImportFilesToFolder: (sourcePaths: List<String>, targetFolder: String, moveFiles: Boolean) -> Unit,
+    onDiscoverAudioFolders: suspend (includeVideo: Boolean, minAudioDurationSec: Int, excludeNoisyFolders: Boolean) -> List<DetectedLocalAudioFolder> = { _, _, _ -> emptyList() }
 ) {
     val storageRoot = remember {
         runCatching { Environment.getExternalStorageDirectory()?.absolutePath }.getOrNull()
@@ -156,9 +160,38 @@ internal fun LocalFolderExplorerDialog(
     var scanSnapshot by remember { mutableStateOf(ExplorerScanSnapshot()) }
     var selectedFilePaths by remember { mutableStateOf<Set<String>>(emptySet()) }
 
+    // Modo "Detectadas" primero cuando no se abre una ruta específica, para que usuarios con decenas de carpetas no busquen a mano
+    var showDetectedAudioTab by remember(initialDirPath) {
+        mutableStateOf(initialDirPath.isNullOrBlank())
+    }
+    var isScanningDetected by remember { mutableStateOf(true) }
+    var detectedFolders by remember { mutableStateOf<List<DetectedLocalAudioFolder>>(emptyList()) }
+    var detectedSearchQuery by remember { mutableStateOf("") }
+
     val mappedPathsSet = remember(mappedFolders) { mappedFolders.map { it.dirPath }.toSet() }
     val isCurrentLinked = currentDirPath in mappedPathsSet
     val durationShieldOptions = listOf(0, 15, 30, 60, 120)
+
+    LaunchedEffect(includeVideo, minMappedAudioDurationSec, excludeNoisyFolders) {
+        isScanningDetected = true
+        detectedFolders = withContext(Dispatchers.IO) {
+            runCatching {
+                onDiscoverAudioFolders(includeVideo, minMappedAudioDurationSec, excludeNoisyFolders)
+            }.getOrDefault(emptyList())
+        }
+        isScanningDetected = false
+    }
+
+    val filteredDetectedFolders = remember(detectedFolders, detectedSearchQuery) {
+        if (detectedSearchQuery.isBlank()) detectedFolders
+        else detectedFolders.filter {
+            it.displayName.contains(detectedSearchQuery, ignoreCase = true) ||
+                it.relativePath.contains(detectedSearchQuery, ignoreCase = true)
+        }
+    }
+    val unlinkedDetectedFolders = remember(detectedFolders, mappedPathsSet) {
+        detectedFolders.filter { it.dirPath !in mappedPathsSet }
+    }
 
     val quickShortcuts = remember(storageRoot) {
         val rootFile = File(storageRoot)
@@ -304,8 +337,52 @@ internal fun LocalFolderExplorerDialog(
                 }
             }
 
-            // Accesos rápidos a carpetas frecuentes del teléfono
-            if (quickShortcuts.isNotEmpty()) {
+            // Conmutador superior: Carpetas con música detectadas automáticamente vs. Explorar almacenamiento
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val tabs = listOf(
+                        true to "Con música (${detectedFolders.size})",
+                        false to "Explorar todo"
+                    )
+                    tabs.forEach { (isDetectedTab, label) ->
+                        val selected = showDetectedAudioTab == isDetectedTab
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { showDetectedAudioTab = isDetectedTab },
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+
+            // Accesos rápidos a carpetas frecuentes del teléfono (solo en modo Explorar todo)
+            if (!showDetectedAudioTab && quickShortcuts.isNotEmpty()) {
                 ChipRow<Pair<String, String>?>(
                     items = quickShortcuts,
                     selected = quickShortcuts.firstOrNull { it.second == currentDirPath },
@@ -373,6 +450,200 @@ internal fun LocalFolderExplorerDialog(
                 }
             }
 
+            // Vista principal: Carpetas con música detectadas automáticamente O Explorador manual
+            if (showDetectedAudioTab) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    if (detectedFolders.size >= 5) {
+                        OutlinedTextField(
+                            value = detectedSearchQuery,
+                            onValueChange = { detectedSearchQuery = it },
+                            singleLine = true,
+                            placeholder = { Text("Filtrar carpetas detectadas...") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isScanningDetected) {
+                                "Escaneando carpetas con música..."
+                            } else {
+                                "${filteredDetectedFolders.size} carpeta(s) con audio detectada(s)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isScanningDetected && unlinkedDetectedFolders.size >= 2) {
+                            TextButton(
+                                onClick = {
+                                    unlinkedDetectedFolders.forEach { folder ->
+                                        onLinkFolder(folder.dirPath, folder.displayName, includeVideo)
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Vincular todas (${unlinkedDetectedFolders.size})")
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        if (isScanningDetected) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        text = "Buscando carpetas con canciones en el dispositivo...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else if (filteredDetectedFolders.isEmpty()) {
+                            EmptyState(
+                                icon = Icons.Rounded.MusicNote,
+                                title = "No se detectaron carpetas con audio",
+                                text = "Puedes reducir el filtro de duración en Filtros o cambiar a 'Explorar todo' para buscar manualmente."
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(filteredDetectedFolders, key = { "det_${it.dirPath}" }) { det ->
+                                    val linked = det.dirPath in mappedPathsSet
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                currentDirPath = det.dirPath
+                                                showDetectedAudioTab = false
+                                            },
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (linked) StatusSuccess.copy(alpha = 0.55f)
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            if (!det.sampleTrackPath.isNullOrBlank()) {
+                                                LocalMediaThumbnail(
+                                                    filePath = det.sampleTrackPath,
+                                                    mode = MediaMode.AUDIO,
+                                                    coverPath = null,
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .clip(RoundedCornerShape(10.dp)),
+                                                    iconSizeDp = 20
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Folder,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = det.displayName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = det.relativePath,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val counts = buildString {
+                                                    if (det.audioCount > 0) append("${det.audioCount} canción(es)")
+                                                    if (det.videoCount > 0) {
+                                                        if (isNotEmpty()) append(" • ")
+                                                        append("${det.videoCount} video(s)")
+                                                    }
+                                                }
+                                                Text(
+                                                    text = counts,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            if (linked) {
+                                                Surface(
+                                                    modifier = Modifier.clickable { onUnlinkFolder(det.dirPath) },
+                                                    shape = CircleShape,
+                                                    color = StatusSuccess.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = "Vinculada",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = StatusSuccess,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                FilledTonalButton(
+                                                    onClick = { onLinkFolder(det.dirPath, det.displayName, includeVideo) },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Vincular", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             // Resumen en vivo del contenido visible + selección rápida
             Row(
                 modifier = Modifier
@@ -606,7 +877,7 @@ internal fun LocalFolderExplorerDialog(
                 }
             }
 
-            // Panel inferior fijo: carpeta destino + acciones directas (Vincular / Importar a carpeta elegida)
+            // Panel inferior fijo (solo en modo Explorar todo): carpeta destino + acciones directas
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
@@ -762,6 +1033,7 @@ internal fun LocalFolderExplorerDialog(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -859,7 +1131,7 @@ private fun countFolderMediaShallow(
     var audio = 0
     var video = 0
     fun walk(current: File, depth: Int) {
-        if (depth > 2) return
+        if (depth > 5) return
         if (depth > 0 && MappedFolderNoiseFilter.isNoisyDirectory(current.name, excludeNoisyFolders)) return
         if (depth > 0 && File(current, ".nomedia").isFile) return
         current.listFiles().orEmpty().forEach { f ->

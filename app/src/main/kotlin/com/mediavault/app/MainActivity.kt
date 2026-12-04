@@ -252,6 +252,7 @@ private fun YtDwRoot(
     val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
     val includePrereleases by viewModel.includePrereleases.collectAsStateWithLifecycle()
     val reduceAnimations by viewModel.reduceAnimations.collectAsStateWithLifecycle()
+    val useOriginalCoverAspect by viewModel.useOriginalCoverAspect.collectAsStateWithLifecycle()
     val completedPulseCount by viewModel.completedPulseCount.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
@@ -540,6 +541,9 @@ private fun YtDwRoot(
                                             onSetMinMappedAudioDurationSec = viewModel::setMinMappedAudioDurationSec,
                                             onSetExcludeNoisyFolders = viewModel::setExcludeNoisyFolders,
                                             onUpdateTrackMetadata = viewModel::updateTrackMetadata,
+                                            onUpdateTrackCover = viewModel::updateTrackCustomCover,
+                                            onRestoreOriginalCover = viewModel::restoreOriginalTrackCover,
+                                            onDiscoverAudioFolders = viewModel::discoverAudioFoldersOnDevice,
                                             onPreviewMetadataCleanup = viewModel::previewMetadataCleanup,
                                             onApplyMetadataCleanup = viewModel::applyMetadataCleanup
                                         )
@@ -553,6 +557,7 @@ private fun YtDwRoot(
                                             accentColorArgb = accentColorArgb,
                                             backgroundStyle = backgroundStyle,
                                             reduceAnimations = reduceAnimations,
+                                            useOriginalCoverAspect = useOriginalCoverAspect,
                                             engineState = engineState,
                                             appUpdateState = appUpdateState,
                                             changelogs = changelogs,
@@ -587,6 +592,7 @@ private fun YtDwRoot(
                                             onAccentColorChange = viewModel::setAccentColorArgb,
                                             onBackgroundStyleChange = viewModel::setBackgroundStyle,
                                             onToggleReduceAnimations = viewModel::setReduceAnimations,
+                                            onToggleUseOriginalCoverAspect = viewModel::setUseOriginalCoverAspect,
                                             onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
                                             onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
                                             onInstallDownloadedApk = viewModel::triggerInstallDownloadedApk,
@@ -639,6 +645,7 @@ private fun YtDwRoot(
                 positionMsFlow = viewModel.playbackPositionMs,
                 exoPlayer = activeExoPlayer,
                 reduceAnimations = reduceAnimations,
+                useOriginalCoverAspect = useOriginalCoverAspect,
                 downloadConfig = config,
                 audioFolders = libraryState.audioFolders,
                 videoFolders = libraryState.videoFolders,

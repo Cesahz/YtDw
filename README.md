@@ -11,7 +11,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión (v0.3.1)](docs/releases/v0.3.1.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión (v0.3.2)](docs/releases/v0.3.2.md) · [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -31,7 +31,7 @@
   - Interruptor segmentado de alto contraste **Solo Audio** / **Video MP4** y botón **+ Nueva** carpeta disponible directamente en cada flujo de descarga.
 - **Reproductor integrado de audio y video (Media3 / ExoPlayer)**:
   - **Modo video unificado (`TextureView`)**: transiciones suaves entre vista normal y pantalla completa sin recrear la superficie, soporte nativo de **pantalla completa vertical** para TikTok y YouTube Shorts, gesto de deslizar hacia abajo para minimizar y **doble toque lateral acumulativo** (`-10 s` / `+10 s`).
-  - **Modo audio y reproducción en segundo plano**: carátulas en alta resolución con acento dinámico, cola reordenable por arrastre, modo aleatorio, repetición, temporizador de apagado con desvanecimiento suave, ecualizador integrado (`Equalizer` + `BassBoost`), selector de velocidad (`0.75x` a `2x`), transición suave (`crossfade`) y controles nativos en notificación y pantalla de bloqueo.
+  - **Modo audio y reproducción en segundo plano**: carátulas en alta resolución con acento dinámico y opción de **portada original sin recorte**, vista de **Letras** sincronizadas (`.lrc` local y caché offline), cola reordenable por arrastre, modo aleatorio, repetición, temporizador de apagado con desvanecimiento suave, ecualizador integrado (`Equalizer` + `BassBoost`), selector de velocidad (`0.75x` a `2x`), transición suave (`crossfade`) y controles nativos en notificación y pantalla de bloqueo.
   - **Menú offline `⋮`**: acceso directo desde cualquier pista local en reproducción a **Recortar clip**, **Compartir archivo**, **Mover a otra carpeta** y **Detalles del archivo**.
 - **Clip Studio en pantalla completa (en línea y local)**:
   - Editor de recortes con vista previa superior 100 % despejada, línea de tiempo interactiva con aguja `playhead`, manijas arrastrables, **Inicio aquí** / **Fin aquí**, ajuste fino `-1 s` / `+1 s`, vista previa en bucle y selección entre corte rápido sin recodificar o corte exacto.
@@ -39,9 +39,9 @@
   - Extracción de audio (`M4A`, `OPUS`, `MP3` de `128` a `320 kbps`) y video `MP4` (`360p` hasta máxima resolución) configurable globalmente en **Ajustes → Descargas** o por elemento individual.
   - Detección previa de duplicados con opciones de omitir, copiar o mover localmente sin volver a descargar, cancelación nativa instantánea y progreso en MB reales en **Cola** y notificaciones.
 - **Bóveda inteligente y playlists virtuales (`Download/YtDw/`)**:
-  - Organización por pestañas (**Carpetas**, **Canciones**, **Playlists**, **Videos**, **Clips**) con insignias explícitas de audio y video, playlists virtuales con 0 bytes duplicados, orden manual persistente por arrastre, **Favoritas** y continuidad automática de sesión.
-  - Explorador local OLED integrado para importar o vincular carpetas existentes del teléfono con escudo anti-basura configurable (duración mínima y exclusión de carpetas ruidosas) en **Ajustes → Almacenamiento** y en vivo al importar.
-  - Movimiento físico real separado de **Copiar**, gestión completa de carpetas (fijar, eliminar de forma segura o desvincular), editor rápido de metadatos y detector/limpieza segura de duplicados por SHA-256 por carpeta y global.
+  - Organización por pestañas (**Carpetas**, **Canciones**, **Playlists**, **Videos**, **Clips**) con selector interno **`Todo | Canciones | Videos`** dentro de carpetas abiertas, insignias explícitas de audio/video/variante, playlists virtuales con 0 bytes duplicados, orden manual persistente por arrastre, **Favoritas** y continuidad automática de sesión.
+  - Explorador local OLED con **detección automática de todas las carpetas con música del teléfono** (vinculación en 1 toque o masiva) y escudo anti-basura configurable en **Ajustes → Almacenamiento** y en vivo al importar.
+  - Movimiento físico real separado de **Copiar**, gestión completa de carpetas (fijar, **renombrar**, eliminar de forma segura o desvincular), limpiador no destructivo de títulos y metadatos (**Antes → Después**), rescate de archivos sin identificar, editor de título/artista/portada (**Cambiar portada** / **Portada original**) y detectores de duplicados exactos (SHA-256) y canciones similares.
 - **Personalización OLED y eficiencia energética**:
   - Base Negro OLED puro (`#000000`), 7 presets de acento + esfera de color HSV libre y 4 estilos de fondo animado (**Cintas OLED**, **Burbujas**, **Aurora** y **Constelación**).
   - La interfaz, desplazamientos y video corren a la tasa nativa del dispositivo (60 / 90 / 120 Hz), mientras el fondo decorativo se adapta a `<= 30 FPS` en fase de dibujo y se pausa automáticamente al abrir el reproductor, apagar la pantalla o activar el modo **Ahorro de batería**.
@@ -69,7 +69,7 @@ Download/YtDw/
 
 ## Instalación
 
-1. Abrir la sección [**Releases**](https://github.com/Cesahz/YtDw/releases) y descargar `YtDw-v0.3.1-arm64-v8a.apk` (Android 8.0 o superior, arquitectura `arm64-v8a`).
+1. Abrir la sección [**Releases**](https://github.com/Cesahz/YtDw/releases) y descargar `YtDw-v0.3.2-arm64-v8a.apk` (Android 8.0 o superior, arquitectura `arm64-v8a`).
 2. Instalar el APK en el dispositivo y conceder el permiso de almacenamiento cuando se solicite.
 3. Para actualizaciones futuras, abrir **Ajustes → Actualizaciones → Buscar actualización** (descarga automática de parche delta reducido cuando esté disponible).
 
@@ -107,6 +107,7 @@ gradlew.bat :core:test :app:testDebugUnitTest :app:assembleDebug
 
 | Versión | Notas |
 | :--- | :--- |
+| `v0.3.2` | [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md) |
 | `v0.3.1` | [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md) |
 | `v0.3.0` | [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md) |
 | `v0.2.3` | [docs/releases/v0.2.3.md](docs/releases/v0.2.3.md) |

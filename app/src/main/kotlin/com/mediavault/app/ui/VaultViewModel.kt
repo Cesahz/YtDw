@@ -12,6 +12,7 @@ import com.mediavault.app.MediaVaultApp
 import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ConfigRepository
+import com.mediavault.app.data.DetectedLocalAudioFolder
 import com.mediavault.app.data.LocalFileTransferSummary
 import com.mediavault.app.data.LocalMediaMetadataEntity
 import com.mediavault.app.data.LoadedLyrics
@@ -174,6 +175,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val reduceAnimations: StateFlow<Boolean> = app.configRepo.reduceAnimationsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val useOriginalCoverAspect: StateFlow<Boolean> = app.configRepo.useOriginalCoverAspectFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val recentSearches: StateFlow<List<String>> = app.configRepo.recentSearchesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -287,7 +291,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun restoreSessionAndLoadLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
-            _suggestedLocalFolders.value = app.libraryRepo.discoverSuggestedLocalFolders()
+            val minSec = runCatching { app.configRepo.minMappedAudioDurationSecFlow.first() }
+                .getOrDefault(ConfigRepository.DEFAULT_MIN_MAPPED_DURATION_SEC)
+            val excludeNoisy = runCatching { app.configRepo.excludeNoisyFoldersFlow.first() }.getOrDefault(true)
+            _suggestedLocalFolders.value = app.libraryRepo.discoverSuggestedLocalFolders(minSec, excludeNoisy)
             val snapshot = runCatching { app.configRepo.sessionSnapshotFlow.first() }.getOrNull()
             if (snapshot != null) {
                 runCatching { VaultTab.valueOf(snapshot.tabName) }.getOrNull()?.let { tab ->
@@ -666,6 +673,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 val downloadsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 app.libraryRepo.migrateLegacyVaultRootIfNeeded(downloadsRoot, app.database.downloadedMediaDao())
                 app.libraryRepo.ensureBaseDirectories()
+                _suggestedLocalFolders.value = app.libraryRepo.discoverSuggestedLocalFolders(
+                    minAudioDurationSec = minMappedAudioDurationSec.value,
+                    excludeNoisyFolders = excludeNoisyFolders.value
+                )
                 refreshLibraryInternal()
             }
         }
@@ -718,6 +729,28 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.configRepo.saveReduceAnimations(enabled)
         }
+    }
+
+    fun setUseOriginalCoverAspect(enabled: Boolean) {
+        viewModelScope.launch {
+            app.configRepo.saveUseOriginalCoverAspect(enabled)
+        }
+    }
+
+    suspend fun discoverAudioFoldersOnDevice(
+        includeVideo: Boolean,
+        minAudioDurationSec: Int,
+        excludeNoisyFolders: Boolean
+    ): List<DetectedLocalAudioFolder> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val detected = app.libraryRepo.discoverAudioFoldersOnDevice(
+            includeVideo = includeVideo,
+            minAudioDurationSec = minAudioDurationSec,
+            excludeNoisyFolders = excludeNoisyFolders
+        )
+        if (!includeVideo && detected.isNotEmpty()) {
+            _suggestedLocalFolders.value = detected.take(8).map { "${it.displayName} (${it.audioCount})" to it.dirPath }
+        }
+        detected
     }
 
     fun togglePinnedFolder(folderName: String) {
@@ -1913,6 +1946,77 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateTrackCustomCover(item: VaultMediaItem, imageUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedFile = app.coverArtStore.saveCustomCoverFromUri(item.path, imageUri)
+            if (savedFile == null) {
+                _feedbackMessage.value = "No se pudo leer la imagen seleccionada"
+                return@launch
+            }
+            val dao = app.database.localMediaMetadataDao()
+            val existing = dao.getByPath(item.path)
+            val now = System.currentTimeMillis()
+            dao.upsert(
+                LocalMediaMetadataEntity(
+                    filePath = item.path,
+                    fileSizeBytes = item.sizeBytes,
+                    lastModifiedMillis = item.lastModified,
+                    durationMs = existing?.durationMs ?: item.durationMs,
+                    artist = existing?.artist ?: item.artist,
+                    album = existing?.album ?: item.album,
+                    cleanTitle = existing?.cleanTitle ?: item.cleanTitle,
+                    variantTag = existing?.variantTag ?: item.variantTag,
+                    customCoverPath = savedFile.absolutePath,
+                    mimeType = existing?.mimeType,
+                    sourceType = existing?.sourceType ?: if (item.isMappedExternal) {
+                        LocalMediaMetadataEntity.SOURCE_MAPPED_EXTERNAL
+                    } else {
+                        LocalMediaMetadataEntity.SOURCE_VAULT
+                    },
+                    isHidden = existing?.isHidden ?: false,
+                    indexedAtMillis = existing?.indexedAtMillis?.takeIf { it > 0L } ?: now
+                )
+            )
+            com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
+            app.notifyCoverArtUpdated()
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "Portada personalizada guardada"
+        }
+    }
+
+    fun restoreOriginalTrackCover(item: VaultMediaItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.localMediaMetadataDao()
+            val existing = dao.getByPath(item.path)
+            val now = System.currentTimeMillis()
+            dao.upsert(
+                LocalMediaMetadataEntity(
+                    filePath = item.path,
+                    fileSizeBytes = item.sizeBytes,
+                    lastModifiedMillis = item.lastModified,
+                    durationMs = existing?.durationMs ?: item.durationMs,
+                    artist = existing?.artist ?: item.artist,
+                    album = existing?.album ?: item.album,
+                    cleanTitle = existing?.cleanTitle ?: item.cleanTitle,
+                    variantTag = existing?.variantTag ?: item.variantTag,
+                    customCoverPath = null,
+                    mimeType = existing?.mimeType,
+                    sourceType = existing?.sourceType ?: if (item.isMappedExternal) {
+                        LocalMediaMetadataEntity.SOURCE_MAPPED_EXTERNAL
+                    } else {
+                        LocalMediaMetadataEntity.SOURCE_VAULT
+                    },
+                    isHidden = existing?.isHidden ?: false,
+                    indexedAtMillis = existing?.indexedAtMillis?.takeIf { it > 0L } ?: now
+                )
+            )
+            com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
+            app.notifyCoverArtUpdated()
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "Portada original restaurada"
+        }
+    }
+
     private suspend fun enrichItemsWithCoverArt(rawItems: List<VaultMediaItem>): List<VaultMediaItem> {
         if (rawItems.isEmpty()) return emptyList()
         val indexed = runCatching { app.database.downloadedMediaDao().getAll() }.getOrDefault(emptyList())
@@ -1944,9 +2048,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val verifiedByPathVid = byPathRec
                 ?.takeIf { titlesAreCompatible(it.title, baseName) }
                 ?.videoId
+            // Proteger la portada original embebida en archivos locales/importados frente a coincidencias difusas por título
+            val fuzzyVid = vidByNormTitle[normalizeMediaLookupKey(baseName)]
+                ?.takeIf { item.mode != MediaMode.AUDIO || !app.coverArtStore.hasEmbeddedArtwork(item.path) }
             val resolvedVid = item.videoId
                 ?: verifiedByPathVid
-                ?: vidByNormTitle[normalizeMediaLookupKey(baseName)]
+                ?: fuzzyVid
             val coverFile = app.coverArtStore.existingCoverFile(resolvedVid)
             if (resolvedVid != null && coverFile == null && requestedCoverBackfills.add(resolvedVid)) {
                 missingIdsToFetch += resolvedVid

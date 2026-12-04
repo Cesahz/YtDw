@@ -113,6 +113,7 @@ fun SettingsScreen(
     accentColorArgb: Int = AccentPalette.DEFAULT_ACCENT_ARGB,
     backgroundStyle: BackgroundStyle = BackgroundStyle.RIBBONS,
     reduceAnimations: Boolean = false,
+    useOriginalCoverAspect: Boolean = false,
     engineState: EngineState,
     appUpdateState: AppUpdateState,
     changelogs: List<ChangelogEntry> = emptyList(),
@@ -139,6 +140,7 @@ fun SettingsScreen(
     onAccentColorChange: (Int) -> Unit = {},
     onBackgroundStyleChange: (BackgroundStyle) -> Unit = {},
     onToggleReduceAnimations: (Boolean) -> Unit = {},
+    onToggleUseOriginalCoverAspect: (Boolean) -> Unit = {},
     onCheckAppUpdate: () -> Unit,
     onDownloadAndInstallAppUpdate: () -> Unit,
     onInstallDownloadedApk: () -> Unit,
@@ -249,11 +251,13 @@ fun SettingsScreen(
                     accentColorArgb = accentColorArgb,
                     backgroundStyle = backgroundStyle,
                     reduceAnimations = reduceAnimations,
+                    useOriginalCoverAspect = useOriginalCoverAspect,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onThemeChange = onThemeChange,
                     onAccentColorChange = onAccentColorChange,
                     onBackgroundStyleChange = onBackgroundStyleChange,
-                    onToggleReduceAnimations = onToggleReduceAnimations
+                    onToggleReduceAnimations = onToggleReduceAnimations,
+                    onToggleUseOriginalCoverAspect = onToggleUseOriginalCoverAspect
                 )
 
                 SettingsSection.ABOUT -> AboutSubScreen(
@@ -974,11 +978,13 @@ private fun AppearanceSubScreen(
     accentColorArgb: Int,
     backgroundStyle: BackgroundStyle,
     reduceAnimations: Boolean,
+    useOriginalCoverAspect: Boolean,
     onBack: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onAccentColorChange: (Int) -> Unit,
     onBackgroundStyleChange: (BackgroundStyle) -> Unit,
-    onToggleReduceAnimations: (Boolean) -> Unit
+    onToggleReduceAnimations: (Boolean) -> Unit,
+    onToggleUseOriginalCoverAspect: (Boolean) -> Unit
 ) {
     var showColorWheel by remember { mutableStateOf(false) }
 
@@ -1152,6 +1158,12 @@ private fun AppearanceSubScreen(
             subtitle = "Desactiva los efectos de fondo OLED para ahorrar batería",
             checked = reduceAnimations,
             onCheckedChange = onToggleReduceAnimations
+        )
+        ToggleRow(
+            title = "Portada original sin recorte",
+            subtitle = "Muestra la carátula o miniatura completa en su proporción original dentro del reproductor",
+            checked = useOriginalCoverAspect,
+            onCheckedChange = onToggleUseOriginalCoverAspect
         )
     }
 

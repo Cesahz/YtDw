@@ -1163,19 +1163,24 @@ fun RemoteThumbnail(
     thumbnailUrl: String?,
     mode: MediaMode,
     modifier: Modifier = Modifier,
+    preserveOriginalAspect: Boolean = false,
     onAccentExtracted: ((Color?) -> Unit)? = null
 ) {
-    var bitmap by remember(thumbnailUrl) {
-        mutableStateOf(thumbnailUrl?.let { ThumbnailMemoryCache.get(it) })
+    val cacheKey = remember(thumbnailUrl, preserveOriginalAspect) {
+        thumbnailUrl?.let { if (preserveOriginalAspect) "orig:$it" else it }
+    }
+    var bitmap by remember(cacheKey) {
+        mutableStateOf(cacheKey?.let { ThumbnailMemoryCache.get(it) })
     }
 
-    LaunchedEffect(thumbnailUrl, onAccentExtracted != null) {
+    LaunchedEffect(cacheKey, onAccentExtracted != null) {
         val url = thumbnailUrl?.takeIf { it.isNotBlank() } ?: run {
             onAccentExtracted?.invoke(null)
             return@LaunchedEffect
         }
-        val cachedBmp = ThumbnailMemoryCache.get(url)
-        val cachedAccent = ThumbnailMemoryCache.getAccent(url)
+        val effectiveKey = cacheKey ?: url
+        val cachedBmp = ThumbnailMemoryCache.get(effectiveKey)
+        val cachedAccent = ThumbnailMemoryCache.getAccent(effectiveKey)
         if (cachedBmp != null) {
             bitmap = cachedBmp
             if (onAccentExtracted != null && cachedAccent != null) {
@@ -1193,14 +1198,18 @@ fun RemoteThumbnail(
                 }
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
                 val rawBytes = conn.inputStream.use { it.readBytes() }
-                val decoded = decodeBoundedBitmap(rawBytes, maxEdgePx = 640) ?: return@runCatching null
+                val decoded = decodeBoundedBitmap(
+                    bytes = rawBytes,
+                    maxEdgePx = 640,
+                    trimLetterbox = !preserveOriginalAspect
+                ) ?: return@runCatching null
                 val accent = if (onAccentExtracted != null) LocalCoverArtStore.extractVibrantAccentColor(decoded) else null
                 decoded.asImageBitmap() to accent
             }.getOrNull()
         }
         if (loaded != null) {
-            ThumbnailMemoryCache.put(url, loaded.first)
-            loaded.second?.let { ThumbnailMemoryCache.putAccent(url, it) }
+            ThumbnailMemoryCache.put(effectiveKey, loaded.first)
+            loaded.second?.let { ThumbnailMemoryCache.putAccent(effectiveKey, it) }
             bitmap = loaded.first
             onAccentExtracted?.invoke(loaded.second)
         } else {
@@ -1210,7 +1219,7 @@ fun RemoteThumbnail(
 
     Box(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(if (preserveOriginalAspect) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
         val current = bitmap
@@ -1218,7 +1227,7 @@ fun RemoteThumbnail(
             Image(
                 bitmap = current,
                 contentDescription = "Portada",
-                contentScale = ContentScale.Crop,
+                contentScale = if (preserveOriginalAspect) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
             )
         } else {
@@ -1243,10 +1252,13 @@ fun LocalMediaThumbnail(
     modifier: Modifier = Modifier,
     iconSizeDp: Int = 24,
     coverPath: String? = null,
+    preserveOriginalAspect: Boolean = false,
     onAccentExtracted: ((Color?) -> Unit)? = null
 ) {
     val effectiveCover = coverPath?.takeIf { it.isNotBlank() }
-    val cacheKey = remember(filePath, effectiveCover, mode) { "local:${mode.name}:${effectiveCover ?: filePath}" }
+    val cacheKey = remember(filePath, effectiveCover, mode, preserveOriginalAspect) {
+        "local:${mode.name}:${if (preserveOriginalAspect) "orig:" else ""}${effectiveCover ?: filePath}"
+    }
     var bitmap by remember(cacheKey) {
         mutableStateOf(ThumbnailMemoryCache.get(cacheKey))
     }
@@ -1267,8 +1279,8 @@ fun LocalMediaThumbnail(
             if (onAccentExtracted == null) return@LaunchedEffect
         }
         val loaded = withContext(Dispatchers.IO) {
-            val rawBmp = decodeLocalCoverBitmap(effectiveCover)
-                ?: extractLocalMediaAndroidBitmap(filePath, mode)
+            val rawBmp = decodeLocalCoverBitmap(effectiveCover, trimLetterbox = !preserveOriginalAspect)
+                ?: extractLocalMediaAndroidBitmap(filePath, mode, trimLetterbox = !preserveOriginalAspect)
                 ?: return@withContext null
             val accent = if (onAccentExtracted != null) LocalCoverArtStore.extractVibrantAccentColor(rawBmp) else null
             rawBmp.asImageBitmap() to accent
@@ -1285,7 +1297,7 @@ fun LocalMediaThumbnail(
 
     Box(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(if (preserveOriginalAspect) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
         val current = bitmap
@@ -1293,7 +1305,7 @@ fun LocalMediaThumbnail(
             Image(
                 bitmap = current,
                 contentDescription = "Portada local",
-                contentScale = ContentScale.Crop,
+                contentScale = if (preserveOriginalAspect) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
             )
         } else {
@@ -1307,16 +1319,16 @@ fun LocalMediaThumbnail(
     }
 }
 
-private fun decodeLocalCoverBitmap(coverPath: String?): Bitmap? {
+private fun decodeLocalCoverBitmap(coverPath: String?, trimLetterbox: Boolean = true): Bitmap? {
     if (coverPath.isNullOrBlank()) return null
     val coverFile = File(coverPath)
     if (!coverFile.isFile || coverFile.length() < 512L) return null
     return runCatching {
-        decodeBoundedBitmap(coverFile.readBytes(), maxEdgePx = 640)
+        decodeBoundedBitmap(coverFile.readBytes(), maxEdgePx = 640, trimLetterbox = trimLetterbox)
     }.getOrNull()
 }
 
-private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
+private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int, trimLetterbox: Boolean = true): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -1326,10 +1338,14 @@ private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int): Bitmap? {
     }
     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-    return LocalCoverArtStore.trimBlackLetterboxBars(decoded)
+    return if (trimLetterbox) LocalCoverArtStore.trimBlackLetterboxBars(decoded) else decoded
 }
 
-private fun extractLocalMediaAndroidBitmap(filePath: String, mode: MediaMode): Bitmap? {
+private fun extractLocalMediaAndroidBitmap(
+    filePath: String,
+    mode: MediaMode,
+    trimLetterbox: Boolean = true
+): Bitmap? {
     if (filePath.isBlank()) return null
     val file = File(filePath)
     if (!file.isFile) return null
@@ -1339,7 +1355,7 @@ private fun extractLocalMediaAndroidBitmap(filePath: String, mode: MediaMode): B
         if (mode == MediaMode.AUDIO) {
             val embedded = retriever.embeddedPicture
             if (embedded != null && embedded.isNotEmpty()) {
-                decodeBoundedBitmap(embedded, maxEdgePx = 640)
+                decodeBoundedBitmap(embedded, maxEdgePx = 640, trimLetterbox = trimLetterbox)
             } else {
                 null
             }

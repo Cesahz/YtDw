@@ -1,11 +1,13 @@
 package com.mediavault.app.data
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.mediavault.core.library.FolderDuplicatePolicy
 import com.mediavault.core.library.MappedFolderNoiseFilter
@@ -43,6 +45,15 @@ data class VaultFolderInfo(
     val previewCoverPath: String? = null,
     val previewMediaPath: String? = null,
     val isMappedExternal: Boolean = false
+)
+
+data class DetectedLocalAudioFolder(
+    val displayName: String,
+    val relativePath: String,
+    val dirPath: String,
+    val audioCount: Int,
+    val videoCount: Int = 0,
+    val sampleTrackPath: String? = null
 )
 
 data class VaultMediaItem(
@@ -515,16 +526,226 @@ class VaultLibraryRepository(
     }
 
     /**
-     * Descubre carpetas locales comunes existentes en el almacenamiento del dispositivo para vincularlas en 1 toque.
+     * Escanea todo el almacenamiento del dispositivo (MediaStore + barrido recursivo hasta 6 niveles)
+     * para detectar automáticamente todas las carpetas que realmente contienen canciones/audios
+     * (respetando el escudo anti-basura y omitiendo la propia Bóveda YtDw).
      */
-    fun discoverSuggestedLocalFolders(): List<Pair<String, String>> {
+    @Suppress("DEPRECATION")
+    fun discoverAudioFoldersOnDevice(
+        includeVideo: Boolean = false,
+        minAudioDurationSec: Int = 30,
+        excludeNoisyFolders: Boolean = true
+    ): List<DetectedLocalAudioFolder> {
+        val extRoot = Environment.getExternalStorageDirectory()
+        val extRootCanon = extRoot?.let { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }.orEmpty()
+        val vaultRootCanon = runCatching { File(policy.rootDir).canonicalPath }.getOrDefault(policy.rootDir)
+
+        class Bucket(
+            val dir: File,
+            var audioCount: Int = 0,
+            var videoCount: Int = 0,
+            var samplePath: String? = null
+        )
+
+        val buckets = LinkedHashMap<String, Bucket>()
+        val seenFiles = HashSet<String>(512)
+
+        fun isInsideVault(path: String): Boolean =
+            path == vaultRootCanon || path.startsWith("$vaultRootCanon${File.separator}") || path.startsWith("$vaultRootCanon/")
+
+        fun hasNoisyAncestor(dir: File): Boolean {
+            if (!excludeNoisyFolders) return false
+            var cur: File? = dir
+            var steps = 0
+            while (cur != null && steps < 8) {
+                val canon = runCatching { cur.canonicalPath }.getOrDefault(cur.absolutePath)
+                if (canon == extRootCanon) break
+                val name = cur.name
+                if (name.startsWith(".") || MappedFolderNoiseFilter.isNoisyDirectory(name, true)) {
+                    return true
+                }
+                cur = cur.parentFile
+                steps++
+            }
+            return false
+        }
+
+        fun registerFile(file: File, mode: MediaMode, durationMs: Long?) {
+            val fileCanon = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+            if (!seenFiles.add(fileCanon)) return
+            val parent = file.parentFile ?: return
+            val parentCanon = runCatching { parent.canonicalPath }.getOrDefault(parent.absolutePath)
+            if (isInsideVault(parentCanon)) return
+            if (hasNoisyAncestor(parent)) return
+            if (File(parent, ".nomedia").isFile) return
+
+            if (mode == MediaMode.AUDIO && minAudioDurationSec > 0 && durationMs != null && durationMs > 0L) {
+                if (!MappedFolderNoiseFilter.passesDurationShield(durationMs, minAudioDurationSec, isMappedExternal = true, isAudio = true)) {
+                    return
+                }
+            }
+
+            val bucket = buckets.getOrPut(parentCanon) { Bucket(parent) }
+            if (mode == MediaMode.AUDIO) {
+                bucket.audioCount++
+                if (bucket.samplePath == null) bucket.samplePath = file.absolutePath
+            } else {
+                bucket.videoCount++
+                if (bucket.samplePath == null) bucket.samplePath = file.absolutePath
+            }
+        }
+
+        // Pasada 1: Consulta instantánea a MediaStore (encuentra carpetas en almacenamiento interno y SD en <40 ms)
+        runCatching {
+            val audioProjection = arrayOf(MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.DURATION)
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                audioProjection,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val dataIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                val durIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                while (cursor.moveToNext()) {
+                    val path = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                    if (path.isNullOrBlank()) continue
+                    val f = File(path)
+                    if (!f.isFile || f.name.startsWith(".")) continue
+                    if (f.extension.lowercase() !in AUDIO_EXTS) continue
+                    val durMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                    registerFile(f, MediaMode.AUDIO, durMs)
+                }
+            }
+        }
+        if (includeVideo) {
+            runCatching {
+                val videoProjection = arrayOf(MediaStore.Video.Media.DATA)
+                context.contentResolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    videoProjection,
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    val dataIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                    while (cursor.moveToNext()) {
+                        val path = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                        if (path.isNullOrBlank()) continue
+                        val f = File(path)
+                        if (!f.isFile || f.name.startsWith(".")) continue
+                        if (f.extension.lowercase() !in VIDEO_EXTS) continue
+                        registerFile(f, MediaMode.VIDEO, null)
+                    }
+                }
+            }
+        }
+
+        // Pasada 2: Barrido recursivo del sistema de archivos (hasta profundidad 6) para detectar .opus o carpetas no indexadas aún
+        var probeBudget = 160
+        fun probeDurationFast(f: File): Long {
+            if (minAudioDurationSec <= 0 || probeBudget <= 0) return 0L
+            probeBudget--
+            val r = MediaMetadataRetriever()
+            return try {
+                r.setDataSource(f.absolutePath)
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            } catch (_: Throwable) {
+                0L
+            } finally {
+                runCatching { r.release() }
+            }
+        }
+
+        val scanRoots = buildList {
+            if (extRoot != null && extRoot.isDirectory) add(extRoot)
+            File("/storage").listFiles()?.forEach { vol ->
+                val name = vol.name
+                if (vol.isDirectory && vol.canRead() && name != "emulated" && name != "self" && !name.startsWith(".")) {
+                    add(vol)
+                }
+            }
+        }
+
+        fun walk(dir: File, depth: Int) {
+            if (depth > MAX_DISCOVERY_SCAN_DEPTH) return
+            val canon = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+            if (isInsideVault(canon)) return
+            if (depth > 0) {
+                if (dir.name.startsWith(".")) return
+                if (dir.name.equals("Android", ignoreCase = true) && depth == 1) return
+                if (MappedFolderNoiseFilter.isNoisyDirectory(dir.name, excludeNoisyFolders)) return
+                if (File(dir, ".nomedia").isFile) return
+            }
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                if (child.name.startsWith(".")) continue
+                if (child.isDirectory) {
+                    walk(child, depth + 1)
+                } else if (child.isFile) {
+                    val ext = child.extension.lowercase()
+                    if (ext in AUDIO_EXTS) {
+                        val fileCanon = runCatching { child.canonicalPath }.getOrDefault(child.absolutePath)
+                        if (fileCanon !in seenFiles) {
+                            val dur = probeDurationFast(child)
+                            registerFile(child, MediaMode.AUDIO, dur)
+                        }
+                    } else if (includeVideo && ext in VIDEO_EXTS) {
+                        registerFile(child, MediaMode.VIDEO, null)
+                    }
+                }
+            }
+        }
+        for (root in scanRoots) {
+            walk(root, 0)
+        }
+
+        return buckets.values
+            .filter { it.audioCount > 0 || (includeVideo && it.videoCount > 0) }
+            .map { b ->
+                val abs = b.dir.absolutePath
+                val rel = if (extRootCanon.isNotBlank() && abs.startsWith(extRootCanon)) {
+                    abs.removePrefix(extRootCanon).trimStart('/', '\\').ifBlank { b.dir.name }
+                } else {
+                    abs
+                }
+                DetectedLocalAudioFolder(
+                    displayName = b.dir.name.ifBlank { "Almacenamiento" },
+                    relativePath = rel,
+                    dirPath = abs,
+                    audioCount = b.audioCount,
+                    videoCount = b.videoCount,
+                    sampleTrackPath = b.samplePath
+                )
+            }
+            .sortedWith(
+                compareByDescending<DetectedLocalAudioFolder> { it.audioCount }
+                    .thenByDescending { it.videoCount }
+                    .thenBy { it.displayName.lowercase() }
+            )
+    }
+
+    /**
+     * Descubre carpetas locales con música real en el teléfono para acceso rápido en 1 toque.
+     */
+    fun discoverSuggestedLocalFolders(
+        minAudioDurationSec: Int = 30,
+        excludeNoisyFolders: Boolean = true
+    ): List<Pair<String, String>> {
+        val detected = discoverAudioFoldersOnDevice(
+            includeVideo = false,
+            minAudioDurationSec = minAudioDurationSec,
+            excludeNoisyFolders = excludeNoisyFolders
+        )
+        if (detected.isNotEmpty()) {
+            return detected.take(8).map { "${it.displayName} (${it.audioCount})" to it.dirPath }
+        }
         val extRoot = Environment.getExternalStorageDirectory() ?: return emptyList()
         val candidates = listOf(
             "Music" to File(extRoot, Environment.DIRECTORY_MUSIC),
             "Download" to File(extRoot, Environment.DIRECTORY_DOWNLOADS),
             "Movies" to File(extRoot, Environment.DIRECTORY_MOVIES),
-            "Podcasts" to File(extRoot, Environment.DIRECTORY_PODCASTS),
-            "Documents" to File(extRoot, Environment.DIRECTORY_DOCUMENTS)
+            "Podcasts" to File(extRoot, Environment.DIRECTORY_PODCASTS)
         )
         return candidates
             .filter { (_, dir) -> dir.isDirectory }
@@ -1084,7 +1305,8 @@ class VaultLibraryRepository(
 
     companion object {
         private const val MAX_MAPPED_SCAN_DEPTH = 4
-        private val AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "flac", "wav", "aac")
+        private const val MAX_DISCOVERY_SCAN_DEPTH = 6
+        private val AUDIO_EXTS = setOf("m4a", "mp3", "opus", "ogg", "flac", "wav", "aac", "wma", "m4b", "amr")
         private val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov")
     }
 }

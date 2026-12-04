@@ -400,6 +400,7 @@ fun PlayerOverlay(
     positionMsFlow: StateFlow<Long>? = null,
     exoPlayer: ExoPlayer?,
     reduceAnimations: Boolean = false,
+    useOriginalCoverAspect: Boolean = false,
     downloadConfig: DownloadConfig = DownloadConfig(),
     audioFolders: List<VaultFolderInfo> = emptyList(),
     videoFolders: List<VaultFolderInfo> = emptyList(),
@@ -540,6 +541,7 @@ fun PlayerOverlay(
                     onSaveManualLyrics = { raw -> onSaveManualLyrics(track, raw) },
                     backgroundPaused = showClipTrimmerSheet,
                     reduceAnimations = reduceAnimations,
+                    useOriginalCoverAspect = useOriginalCoverAspect,
                     onCollapse = onCollapse,
                     onClose = onClose,
                     onTogglePlayPause = onTogglePlayPause,
@@ -860,6 +862,7 @@ private fun YouTubeStyleVideoStage(
     attachVideoSurface: Boolean,
     backgroundPaused: Boolean,
     reduceAnimations: Boolean,
+    useOriginalCoverAspect: Boolean = false,
     onCollapse: () -> Unit,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -1624,6 +1627,7 @@ private fun AudioMusicPlayerStage(
     onSaveManualLyrics: (String) -> Unit,
     backgroundPaused: Boolean,
     reduceAnimations: Boolean,
+    useOriginalCoverAspect: Boolean = false,
     onCollapse: () -> Unit,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -1920,6 +1924,7 @@ private fun AudioMusicPlayerStage(
                                         coverPath = track.thumbnailUrl,
                                         modifier = Modifier.fillMaxSize(),
                                         iconSizeDp = 76,
+                                        preserveOriginalAspect = useOriginalCoverAspect,
                                         onAccentExtracted = { coverAccent = it }
                                     )
                                 } else if (!track.thumbnailUrl.isNullOrBlank()) {
@@ -1927,6 +1932,7 @@ private fun AudioMusicPlayerStage(
                                         thumbnailUrl = track.thumbnailUrl,
                                         mode = MediaMode.AUDIO,
                                         modifier = Modifier.fillMaxSize(),
+                                        preserveOriginalAspect = useOriginalCoverAspect,
                                         onAccentExtracted = { coverAccent = it }
                                     )
                                 } else {
