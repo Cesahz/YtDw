@@ -117,6 +117,7 @@ internal fun SpotifyPlaylistImporterDialog(
     }
     var targetFolder by remember(defaultFolder) { mutableStateOf(defaultFolder) }
     var playlistNameDraft by remember(state.playlistTitle) { mutableStateOf(state.playlistTitle) }
+    var importSubmitted by remember(state.sourceUrl, state.playlistTitle) { mutableStateOf(false) }
 
     val folderChoices = remember(vaultFolders, defaultFolder) {
         (listOf(defaultFolder, "General") + vaultFolders.filter { !it.isMappedExternal }.map { it.name }).distinct()
@@ -453,10 +454,13 @@ internal fun SpotifyPlaylistImporterDialog(
                         )
                         Button(
                             onClick = {
-                                onStopPreview()
-                                onConfirmImport(targetFolder, playlistNameDraft.trim().ifBlank { state.playlistTitle })
+                                if (!importSubmitted) {
+                                    importSubmitted = true
+                                    onStopPreview()
+                                    onConfirmImport(targetFolder, playlistNameDraft.trim().ifBlank { state.playlistTitle })
+                                }
                             },
-                            enabled = !state.isFetchingPlaylist && (selectedToDownloadCount > 0 || inVaultCount > 0),
+                            enabled = !importSubmitted && !state.isFetchingPlaylist && (selectedToDownloadCount > 0 || inVaultCount > 0),
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                         ) {

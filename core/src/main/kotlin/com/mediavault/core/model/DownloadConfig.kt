@@ -46,7 +46,9 @@ data class DownloadConfig(
     val workers: Int = 1,
     val customFolder: String? = null,
     val generateM3u8ForAudio: Boolean = true,
-    val clipRange: ClipRange? = null
+    val clipRange: ClipRange? = null,
+    val enableSponsorBlock: Boolean = false,
+    val enableAudioNormalization: Boolean = false
 ) {
     init {
         require(workers in MIN_WORKERS..MAX_WORKERS) {
@@ -59,6 +61,6 @@ data class DownloadConfig(
 
     companion object {
         const val MIN_WORKERS = 1
-        const val MAX_WORKERS = 2
+        const val MAX_WORKERS = 4
     }
 }

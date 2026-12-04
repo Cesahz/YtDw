@@ -127,13 +127,22 @@ class MediaVaultApp : Application() {
         queueEngine = DownloadQueueEngine(
             scope = appScope,
             executor = engineBridge,
-            maxConcurrentDownloads = DownloadConfig.MAX_WORKERS,
+            maxConcurrentDownloads = 2,
             onCancelTask = { taskId ->
                 appScope.launch(Dispatchers.IO) {
                     engineBridge.cancelTaskProcess(taskId)
                 }
             }
         )
+        // Sincronizar dinámicamente la concurrencia de la cola cuando el usuario cambie 1..4 workers en Ajustes
+        appScope.launch {
+            configRepo.configFlow
+                .map { it.workers }
+                .distinctUntilChanged()
+                .collectLatest { workers ->
+                    queueEngine.setMaxConcurrentDownloads(workers)
+                }
+        }
         appUpdateManager = AppUpdateManager(this, BuildConfig.VERSION_NAME, diagnosticLogger)
 
         // Sincronizar preferencias de audio (ecualizador y transición suave) con el controlador del reproductor
@@ -293,10 +302,11 @@ class MediaVaultApp : Application() {
         config: DownloadConfig,
         bypassArchive: Boolean = false,
         prefilledMeta: Map<String, Pair<String, String?>> = emptyMap()
-    ) {
-        if (urls.isEmpty()) return
-        DownloadForegroundService.start(this)
+    ): Int {
+        if (urls.isEmpty()) return 0
         val created = queueEngine.enqueue(urls, config, bypassArchive = bypassArchive)
+        if (created.isEmpty()) return 0
+        DownloadForegroundService.start(this)
         for (task in created) {
             val known = prefilledMeta[task.url]
             if (known != null) {
@@ -310,6 +320,7 @@ class MediaVaultApp : Application() {
                 }
             }
         }
+        return created.size
     }
 
     fun retryDownload(taskId: String) {

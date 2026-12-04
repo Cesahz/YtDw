@@ -75,6 +75,8 @@ class ConfigRepository(private val context: Context) {
         val WORKERS = intPreferencesKey("workers")
         val CUSTOM_FOLDER = stringPreferencesKey("custom_folder")
         val GENERATE_M3U8 = booleanPreferencesKey("generate_m3u8")
+        val ENABLE_SPONSOR_BLOCK = booleanPreferencesKey("enable_sponsor_block")
+        val ENABLE_AUDIO_NORMALIZATION = booleanPreferencesKey("enable_audio_normalization")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val INCLUDE_PRERELEASES = booleanPreferencesKey("include_prereleases")
@@ -106,6 +108,8 @@ class ConfigRepository(private val context: Context) {
         val workers = (prefs[Keys.WORKERS] ?: 1).coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
         val customFolder = prefs[Keys.CUSTOM_FOLDER]?.takeIf { it.isNotBlank() }
         val generateM3u8 = prefs[Keys.GENERATE_M3U8] ?: true
+        val sponsorBlock = prefs[Keys.ENABLE_SPONSOR_BLOCK] ?: false
+        val audioNorm = prefs[Keys.ENABLE_AUDIO_NORMALIZATION] ?: false
 
         DownloadConfig(
             mode = mode,
@@ -115,7 +119,9 @@ class ConfigRepository(private val context: Context) {
             downloadSubtitles = subtitles,
             workers = workers,
             customFolder = customFolder,
-            generateM3u8ForAudio = generateM3u8
+            generateM3u8ForAudio = generateM3u8,
+            enableSponsorBlock = sponsorBlock,
+            enableAudioNormalization = audioNorm
         )
     }
 
@@ -208,6 +214,8 @@ class ConfigRepository(private val context: Context) {
                 prefs[Keys.CUSTOM_FOLDER] = config.customFolder!!
             }
             prefs[Keys.GENERATE_M3U8] = config.generateM3u8ForAudio
+            prefs[Keys.ENABLE_SPONSOR_BLOCK] = config.enableSponsorBlock
+            prefs[Keys.ENABLE_AUDIO_NORMALIZATION] = config.enableAudioNormalization
         }
     }
 

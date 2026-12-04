@@ -5,6 +5,7 @@ import com.mediavault.core.engine.ProgressEvent
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,7 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -79,9 +82,11 @@ class DownloadQueueEngine(
     maxConcurrentDownloads: Int = DownloadConfig.MIN_WORKERS,
     private val onCancelTask: (String) -> Unit = {}
 ) {
-    private val networkSemaphore = Semaphore(
+    private val concurrencyMutex = Mutex()
+    private var maxConcurrent: Int =
         maxConcurrentDownloads.coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
-    )
+    private var activeDownloadCount: Int = 0
+    private val waitingSlots = ArrayDeque<CompletableDeferred<Unit>>()
     private val ffmpegSemaphore = Semaphore(1)
 
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
@@ -90,13 +95,89 @@ class DownloadQueueEngine(
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
 
+    fun setMaxConcurrentDownloads(limit: Int) {
+        val clamped = limit.coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
+        scope.launch {
+            concurrencyMutex.withLock {
+                maxConcurrent = clamped
+                while (activeDownloadCount < maxConcurrent && waitingSlots.isNotEmpty()) {
+                    val waiter = waitingSlots.removeFirst()
+                    if (waiter.complete(Unit)) {
+                        activeDownloadCount++
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> withNetworkSlot(block: suspend () -> T): T {
+        var waiter: CompletableDeferred<Unit>? = null
+        concurrencyMutex.withLock {
+            if (activeDownloadCount < maxConcurrent) {
+                activeDownloadCount++
+            } else {
+                waiter = CompletableDeferred()
+                waitingSlots.addLast(waiter!!)
+            }
+        }
+        val pending = waiter
+        if (pending != null) {
+            try {
+                pending.await()
+            } catch (cancel: CancellationException) {
+                concurrencyMutex.withLock {
+                    if (!waitingSlots.remove(pending) && pending.isCompleted) {
+                        releaseSlotLocked()
+                    }
+                }
+                throw cancel
+            }
+        }
+        return try {
+            block()
+        } finally {
+            concurrencyMutex.withLock {
+                releaseSlotLocked()
+            }
+        }
+    }
+
+    private fun releaseSlotLocked() {
+        activeDownloadCount = (activeDownloadCount - 1).coerceAtLeast(0)
+        while (activeDownloadCount < maxConcurrent && waitingSlots.isNotEmpty()) {
+            val next = waitingSlots.removeFirst()
+            if (next.complete(Unit)) {
+                activeDownloadCount++
+            }
+        }
+    }
+
+    private fun taskDedupeKey(url: String, config: DownloadConfig): String {
+        val normalizedId = UrlExtractor.extractYouTubeVideoId(url) ?: url.trim().lowercase()
+        val folder = config.customFolder.orEmpty().trim().lowercase()
+        val clipKey = config.clipRange?.let { "${it.startSeconds}-${it.endSeconds}" } ?: "full"
+        return "$normalizedId|${config.mode.name}|$folder|$clipKey"
+    }
+
     fun enqueue(
         urls: List<String>,
         config: DownloadConfig,
         bypassArchive: Boolean = false
     ): List<DownloadTask> {
-        val created = urls.map { url ->
-            DownloadTask(
+        val inFlightKeys = _tasks.value
+            .filter {
+                it.status == DownloadStatus.QUEUED ||
+                    it.status == DownloadStatus.DOWNLOADING ||
+                    it.status == DownloadStatus.POST_PROCESSING
+            }
+            .map { taskDedupeKey(it.url, it.config) }
+            .toMutableSet()
+
+        val created = ArrayList<DownloadTask>(urls.size)
+        for (url in urls) {
+            val key = taskDedupeKey(url, config)
+            if (!inFlightKeys.add(key)) continue
+            created += DownloadTask(
                 url = url,
                 config = config,
                 thumbnailUrl = UrlExtractor.youTubeThumbnailUrl(url),
@@ -205,8 +286,8 @@ class DownloadQueueEngine(
     private suspend fun runTask(initialTask: DownloadTask) {
         if (initialTask.id in cancelledTaskIds) return
         try {
-            networkSemaphore.withPermit {
-                if (initialTask.id in cancelledTaskIds) return@withPermit
+            withNetworkSlot {
+                if (initialTask.id in cancelledTaskIds) return@withNetworkSlot
                 updateTask(initialTask.id) { current ->
                     if (current.status == DownloadStatus.CANCELLED) current
                     else current.copy(status = DownloadStatus.DOWNLOADING, stageLabel = "Conectando...")
@@ -232,7 +313,7 @@ class DownloadQueueEngine(
                     }
                 )
 
-                if (initialTask.id in cancelledTaskIds) return@withPermit
+                if (initialTask.id in cancelledTaskIds) return@withNetworkSlot
                 updateTask(initialTask.id) { current ->
                     if (current.status == DownloadStatus.CANCELLED) current
                     else current.copy(

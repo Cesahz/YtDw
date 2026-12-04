@@ -18,7 +18,7 @@ class DownloadConfigTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun `rejects workers above mobile safety cap`() {
-        DownloadConfig(workers = 3)
+        DownloadConfig(workers = 5)
     }
 
     @Test(expected = IllegalArgumentException::class)

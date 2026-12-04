@@ -161,4 +161,22 @@ class V040CoreTest {
         assertNotNull(decoded)
         assertEquals(original, decoded)
     }
+
+    @Test
+    fun commandBuilderAppliesOptionalAddonsAndSupportsFourWorkers() {
+        val cfg = com.mediavault.core.model.DownloadConfig(
+            workers = 4,
+            enableSponsorBlock = true,
+            enableAudioNormalization = true
+        )
+        assertEquals(4, cfg.workers)
+        val args = com.mediavault.core.engine.CommandBuilder.build(
+            url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            config = cfg,
+            paths = com.mediavault.core.storage.VaultPathPolicy("/vault")
+        )
+        assertTrue(args.contains("--sponsorblock-remove"))
+        assertTrue(args.contains("--postprocessor-args"))
+        assertTrue(args.any { it.contains("loudnorm") })
+    }
 }

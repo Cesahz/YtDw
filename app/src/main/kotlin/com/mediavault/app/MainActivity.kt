@@ -267,6 +267,8 @@ private fun YtDwRoot(
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val quickShareUrl by viewModel.quickShareDownloadUrl.collectAsStateWithLifecycle()
     val spotifyImportState by viewModel.spotifyImportState.collectAsStateWithLifecycle()
+    val isScanningMissingCovers by viewModel.isScanningMissingCovers.collectAsStateWithLifecycle()
+    val coverScanProgress by viewModel.coverScanProgress.collectAsStateWithLifecycle()
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -607,6 +609,9 @@ private fun YtDwRoot(
                                             onImportBackup = {
                                                 importBackupLauncher.launch(arrayOf("*/*"))
                                             },
+                                            isScanningMissingCovers = isScanningMissingCovers,
+                                            coverScanProgress = coverScanProgress,
+                                            onScanMissingHdCovers = viewModel::scanMissingHdCovers,
                                             onSelectSection = viewModel::setSettingsSection,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onThemeChange = viewModel::setThemeMode,

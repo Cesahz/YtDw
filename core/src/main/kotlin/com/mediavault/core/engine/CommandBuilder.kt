@@ -121,6 +121,20 @@ object CommandBuilder {
             )
         }
 
+        // Complementos opcionales (desactivados por defecto; activables desde Ajustes -> Complementos)
+        if (config.enableSponsorBlock && UrlExtractor.isYouTubeUrl(url)) {
+            args += listOf(
+                "--sponsorblock-remove",
+                "sponsor,intro,outro,selfpromo,music_offtopic"
+            )
+        }
+        if (config.enableAudioNormalization && config.mode == MediaMode.AUDIO) {
+            args += listOf(
+                "--postprocessor-args",
+                "ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"
+            )
+        }
+
         args += "--"
         args += url
         return args

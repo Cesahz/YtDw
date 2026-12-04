@@ -1,13 +1,14 @@
 package com.mediavault.app.ui
 
 import android.app.Application
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.mediavault.app.BuildConfig
 import com.mediavault.app.MediaVaultApp
@@ -112,6 +113,7 @@ data class UserPlaylistUi(
 
 enum class SettingsSection(val title: String) {
     HUB("Ajustes"),
+    ADDONS("Complementos"),
     DOWNLOADS("Descargas"),
     STORAGE("Almacenamiento"),
     UPDATES("Actualizaciones"),
@@ -2568,10 +2570,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val spotifyImportState: StateFlow<SpotifyImportUiState> = _spotifyImportState.asStateFlow()
 
     private var spotifyAnalyzeJob: Job? = null
-    private var previewPlayer: MediaPlayer? = null
+    private var previewExoPlayer: ExoPlayer? = null
     private var previewAutoStopJob: Job? = null
     private val pendingSpotifyMetaByVideoId = java.util.concurrent.ConcurrentHashMap<String, PendingSpotifyTrackMeta>()
     private val pendingSpotifyPlans = java.util.concurrent.CopyOnWriteArrayList<PendingSpotifyPlaylistPlan>()
+
+    private val _isScanningMissingCovers = MutableStateFlow(false)
+    val isScanningMissingCovers: StateFlow<Boolean> = _isScanningMissingCovers.asStateFlow()
+    private val _coverScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
+    val coverScanProgress: StateFlow<Pair<Int, Int>> = _coverScanProgress.asStateFlow()
 
     fun openSpotifyImporter(initialUrl: String = "") {
         val cleanUrl = initialUrl.trim()
@@ -2825,33 +2832,32 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             app.playerController.togglePlayPause()
         }
         _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = previewKey)
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.Main) {
             try {
-                val mp = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .build()
-                    )
-                    setDataSource(streamUrl)
-                    setOnPreparedListener { player ->
-                        player.start()
-                        _spotifyImportState.value = _spotifyImportState.value.copy(
-                            activePreviewKey = previewKey,
-                            loadingPreviewKey = null
-                        )
-                    }
-                    setOnCompletionListener {
-                        stopImportPreview()
-                    }
-                    setOnErrorListener { _, _, _ ->
-                        stopImportPreview()
-                        true
-                    }
-                    prepareAsync()
+                val player = ExoPlayer.Builder(app).build().apply {
+                    addListener(object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            when (playbackState) {
+                                Player.STATE_READY -> {
+                                    _spotifyImportState.value = _spotifyImportState.value.copy(
+                                        activePreviewKey = previewKey,
+                                        loadingPreviewKey = null
+                                    )
+                                }
+                                Player.STATE_ENDED -> stopImportPreview()
+                            }
+                        }
+
+                        override fun onPlayerError(error: PlaybackException) {
+                            stopImportPreview()
+                            _feedbackMessage.value = "No se pudo reproducir la vista previa de audio"
+                        }
+                    })
+                    setMediaItem(MediaItem.fromUri(streamUrl))
+                    prepare()
+                    playWhenReady = true
                 }
-                previewPlayer = mp
+                previewExoPlayer = player
                 previewAutoStopJob?.cancel()
                 previewAutoStopJob = viewModelScope.launch {
                     delay(28_000L)
@@ -2866,13 +2872,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun stopImportPreview() {
         previewAutoStopJob?.cancel()
         previewAutoStopJob = null
-        runCatching {
-            previewPlayer?.let { mp ->
-                if (mp.isPlaying) mp.stop()
-                mp.release()
+        val existing = previewExoPlayer
+        previewExoPlayer = null
+        if (existing != null) {
+            viewModelScope.launch(Dispatchers.Main) {
+                runCatching {
+                    existing.stop()
+                    existing.release()
+                }
             }
         }
-        previewPlayer = null
         val cur = _spotifyImportState.value
         if (cur.activePreviewKey != null || cur.loadingPreviewKey != null) {
             _spotifyImportState.value = cur.copy(activePreviewKey = null, loadingPreviewKey = null)
@@ -2907,6 +2916,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val orderedTokens = mutableListOf<String>()
             val immediateVaultPaths = mutableListOf<String>()
             val downloadsToEnqueue = mutableListOf<Pair<String, ImportedSourceTrack>>()
+            val prefilledMeta = LinkedHashMap<String, Pair<String, String?>>()
             val baseAudioConfig = config.value.copy(
                 mode = MediaMode.AUDIO,
                 customFolder = safeFolder.takeUnless { it.equals(app.vaultPolicy.singlesFolderName, ignoreCase = true) }
@@ -2922,6 +2932,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     if (vid.isNotBlank()) {
                         orderedTokens += "VID:$vid"
                         downloadsToEnqueue += (cand.url to item.source)
+                        val displayLabel = buildString {
+                            if (item.source.primaryArtist.isNotBlank()) {
+                                append(item.source.primaryArtist).append(" - ")
+                            }
+                            append(item.source.cleanTitle.ifBlank { item.source.rawTitle })
+                        }
+                        prefilledMeta[cand.url] = displayLabel to (item.source.coverUrl ?: cand.thumbnailUrl)
+                        pendingSpotifyMetaByVideoId[vid] = PendingSpotifyTrackMeta(
+                            track = item.source,
+                            playlistId = playlistId,
+                            targetFolder = safeFolder,
+                            coverPath = null
+                        )
                     }
                 }
             }
@@ -2930,36 +2953,185 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 playlistDao.replaceOrder(playlistId, immediateVaultPaths.distinct(), now)
             }
 
+            var enqueuedCount = 0
             if (downloadsToEnqueue.isNotEmpty()) {
                 pendingSpotifyPlans += PendingSpotifyPlaylistPlan(playlistId, orderedTokens)
-                // Descargar portadas oficiales HD de Spotify en segundo plano y registrar metadatos limpios
-                for ((url, spTrack) in downloadsToEnqueue) {
-                    val vid = UrlExtractor.extractYouTubeVideoId(url) ?: continue
-                    val hdCoverUrl = app.spotifyImportRepo.fetchOfficialTrackCoverUrl(spTrack.sourceId)
-                        ?: spTrack.coverUrl
-                    val coverFile = if (!hdCoverUrl.isNullOrBlank()) {
-                        app.coverArtStore.saveCoverFromUrl("sp_${spTrack.sourceId}", hdCoverUrl)
-                    } else null
-                    pendingSpotifyMetaByVideoId[vid] = PendingSpotifyTrackMeta(
-                        track = spTrack,
-                        playlistId = playlistId,
-                        targetFolder = safeFolder,
-                        coverPath = coverFile?.absolutePath
-                    )
+                // Encolado instantáneo (<0.2s) con metadatos precargados y deduplicación en vuelo en Cola
+                enqueuedCount = app.enqueueDownloads(
+                    urls = downloadsToEnqueue.map { it.first },
+                    config = baseAudioConfig,
+                    prefilledMeta = prefilledMeta
+                )
+
+                // Descarga de portadas HD oficiales de Spotify en paralelo acotado (Semaphore(3)) sin trabar la cola
+                if (enqueuedCount > 0) {
+                    val coverSemaphore = Semaphore(3)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        var updatedCovers = 0
+                        downloadsToEnqueue.map { (url, spTrack) ->
+                            async {
+                                coverSemaphore.withPermit {
+                                    val vid = UrlExtractor.extractYouTubeVideoId(url) ?: return@withPermit
+                                    val hdCoverUrl = app.spotifyImportRepo.fetchOfficialTrackCoverUrl(spTrack.sourceId)
+                                        ?: spTrack.coverUrl
+                                    if (hdCoverUrl.isNullOrBlank()) return@withPermit
+                                    val coverFile = app.coverArtStore.saveCoverFromUrl("sp_${spTrack.sourceId}", hdCoverUrl)
+                                        ?: return@withPermit
+                                    pendingSpotifyMetaByVideoId[vid]?.let { current ->
+                                        pendingSpotifyMetaByVideoId[vid] = current.copy(coverPath = coverFile.absolutePath)
+                                    }
+                                    // Si el audio ya terminó de descargarse, aplicar la portada HD inmediatamente en Room
+                                    val downloaded = runCatching {
+                                        app.database.downloadedMediaDao().getAll()
+                                            .firstOrNull { it.videoId == vid && File(it.filePath).isFile }
+                                    }.getOrNull()
+                                    if (downloaded != null) {
+                                        val metaDao = app.database.localMediaMetadataDao()
+                                        val existing = metaDao.getByPath(downloaded.filePath)
+                                        if (existing != null) {
+                                            metaDao.upsert(existing.copy(customCoverPath = coverFile.absolutePath))
+                                            updatedCovers++
+                                        }
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                        if (updatedCovers > 0) {
+                            com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
+                            app.notifyCoverArtUpdated()
+                            refreshLibraryInternal(skipIndexing = true)
+                        }
+                    }
                 }
-                app.enqueueDownloads(downloadsToEnqueue.map { it.first }, baseAudioConfig)
             }
 
+            val skippedInFlight = (downloadsToEnqueue.size - enqueuedCount).coerceAtLeast(0)
             refreshLibraryInternal(skipIndexing = true)
-            _selectedTab.value = if (downloadsToEnqueue.isNotEmpty()) VaultTab.QUEUE else VaultTab.VAULT
+            _selectedTab.value = if (enqueuedCount > 0) VaultTab.QUEUE else VaultTab.VAULT
             _feedbackMessage.value = when {
-                downloadsToEnqueue.isNotEmpty() && immediateVaultPaths.isNotEmpty() ->
-                    "Playlist '$cleanPlName': ${immediateVaultPaths.size} de Bóveda + ${downloadsToEnqueue.size} audio(s) en cola"
-                downloadsToEnqueue.isNotEmpty() ->
-                    "Descargando ${downloadsToEnqueue.size} audio(s) para playlist '$cleanPlName'"
+                enqueuedCount > 0 && skippedInFlight > 0 ->
+                    "Encolado(s) $enqueuedCount audio(s) ($skippedInFlight ya estaban en Cola)"
+                enqueuedCount > 0 && immediateVaultPaths.isNotEmpty() ->
+                    "Playlist '$cleanPlName': ${immediateVaultPaths.size} de Bóveda + $enqueuedCount audio(s) en cola"
+                enqueuedCount > 0 ->
+                    "Descargando $enqueuedCount audio(s) para playlist '$cleanPlName'"
+                skippedInFlight > 0 ->
+                    "Las $skippedInFlight pista(s) ya están en la cola de descargas"
                 else ->
                     "Playlist '$cleanPlName' creada con ${immediateVaultPaths.size} pista(s) de tu Bóveda"
             }
+        }
+    }
+
+    /**
+     * Complemento bajo demanda: busca portadas HD (600x600) vía API pública de iTunes para canciones
+     * locales de la Bóveda que carecen de carátula propia, respetando siempre las portadas existentes.
+     */
+    fun scanMissingHdCovers() {
+        if (_isScanningMissingCovers.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isScanningMissingCovers.value = true
+            try {
+                val missing = _libraryState.value.items.filter { item ->
+                    item.mode == MediaMode.AUDIO &&
+                        item.coverPath.isNullOrBlank() &&
+                        !app.coverArtStore.hasEmbeddedArtwork(item.path) &&
+                        !MetadataCleaner.isRawOrUnidentifiedName(item.displayTitle)
+                }
+                if (missing.isEmpty()) {
+                    _feedbackMessage.value = "Todas tus canciones identificadas ya tienen portada"
+                    return@launch
+                }
+                _coverScanProgress.value = 0 to missing.size
+                val sem = Semaphore(3)
+                val doneCounter = java.util.concurrent.atomic.AtomicInteger(0)
+                val foundCounter = java.util.concurrent.atomic.AtomicInteger(0)
+                val metaDao = app.database.localMediaMetadataDao()
+                val now = System.currentTimeMillis()
+
+                missing.map { item ->
+                    async {
+                        sem.withPermit {
+                            val term = buildString {
+                                item.artist?.takeIf { it.isNotBlank() }?.let { append(it).append(' ') }
+                                append(item.displayTitle)
+                            }.trim()
+                            val artUrl = fetchItunesHdArtworkUrl(term)
+                            if (!artUrl.isNullOrBlank()) {
+                                val saved = app.coverArtStore.saveCoverFromUrl(
+                                    key = "hd_${item.path.hashCode().toUInt().toString(16)}",
+                                    imageUrl = artUrl
+                                )
+                                if (saved != null) {
+                                    val existing = metaDao.getByPath(item.path)
+                                    metaDao.upsert(
+                                        LocalMediaMetadataEntity(
+                                            filePath = item.path,
+                                            fileSizeBytes = item.sizeBytes,
+                                            lastModifiedMillis = item.lastModified,
+                                            durationMs = existing?.durationMs ?: item.durationMs,
+                                            artist = existing?.artist ?: item.artist,
+                                            album = existing?.album ?: item.album,
+                                            cleanTitle = existing?.cleanTitle ?: item.cleanTitle,
+                                            variantTag = existing?.variantTag ?: item.variantTag,
+                                            customCoverPath = saved.absolutePath,
+                                            mimeType = existing?.mimeType,
+                                            sourceType = existing?.sourceType ?: if (item.isMappedExternal) {
+                                                LocalMediaMetadataEntity.SOURCE_MAPPED_EXTERNAL
+                                            } else {
+                                                LocalMediaMetadataEntity.SOURCE_VAULT
+                                            },
+                                            isHidden = existing?.isHidden ?: false,
+                                            indexedAtMillis = existing?.indexedAtMillis?.takeIf { it > 0L } ?: now
+                                        )
+                                    )
+                                    foundCounter.incrementAndGet()
+                                }
+                            }
+                            _coverScanProgress.value = doneCounter.incrementAndGet() to missing.size
+                        }
+                    }
+                }.awaitAll()
+
+                val found = foundCounter.get()
+                if (found > 0) {
+                    com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
+                    app.notifyCoverArtUpdated()
+                    refreshLibraryInternal(skipIndexing = true)
+                }
+                _feedbackMessage.value = if (found > 0) {
+                    "$found portada(s) HD recuperada(s) para tu Bóveda"
+                } else {
+                    "No se encontraron portadas nuevas para las pistas faltantes"
+                }
+            } finally {
+                _isScanningMissingCovers.value = false
+                _coverScanProgress.value = 0 to 0
+            }
+        }
+    }
+
+    private fun fetchItunesHdArtworkUrl(query: String): String? {
+        if (query.length < 2) return null
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+            val url = java.net.URL("https://itunes.apple.com/search?media=music&entity=song&limit=1&term=$encoded")
+            conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 6_000
+                readTimeout = 6_000
+                setRequestProperty("User-Agent", "YtDw/0.4.0")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val results = org.json.JSONObject(body).optJSONArray("results") ?: return null
+            if (results.length() == 0) return null
+            val art100 = results.optJSONObject(0)?.optString("artworkUrl100", "")?.trim().orEmpty()
+            art100.takeIf { it.startsWith("http") }?.replace("100x100bb", "600x600bb")
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
         }
     }
 

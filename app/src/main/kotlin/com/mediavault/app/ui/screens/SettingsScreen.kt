@@ -38,7 +38,10 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -136,6 +139,9 @@ fun SettingsScreen(
     onDeleteSemanticPath: (String) -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    isScanningMissingCovers: Boolean = false,
+    coverScanProgress: Pair<Int, Int> = 0 to 0,
+    onScanMissingHdCovers: () -> Unit = {},
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -201,6 +207,15 @@ fun SettingsScreen(
                     freeStorageGb = freeStorageGb,
                     hasStoragePermission = hasStoragePermission,
                     onSelectSection = onSelectSection
+                )
+
+                SettingsSection.ADDONS -> AddonsSubScreen(
+                    config = config,
+                    isScanningMissingCovers = isScanningMissingCovers,
+                    coverScanProgress = coverScanProgress,
+                    onUpdateConfig = onUpdateConfig,
+                    onScanMissingHdCovers = onScanMissingHdCovers,
+                    onBack = { onSelectSection(SettingsSection.HUB) }
                 )
 
                 SettingsSection.DOWNLOADS -> DownloadsSubScreen(
@@ -304,6 +319,76 @@ private fun SettingsHub(
     val updateBadge = when (appUpdateState.phase) {
         AppUpdatePhase.UPDATE_AVAILABLE, AppUpdatePhase.READY_TO_INSTALL -> "Nueva"
         else -> null
+    }
+
+    val activeAddonsCount = (if (config.enableSponsorBlock) 1 else 0) +
+        (if (config.enableAudioNormalization) 1 else 0)
+    val addonsBadge = if (activeAddonsCount > 0) "$activeAddonsCount activo(s)" else "Opcional"
+
+    // Tarjeta destacada de Complementos directamente en el hub principal de Ajustes
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSelectSection(SettingsSection.ADDONS) },
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+        ),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Extension,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Complementos",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                    ) {
+                        Text(
+                            text = addonsBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "SponsorBlock • Normalización de volumen • Portadas HD",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 
     val videoQualityShort = config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máx"
@@ -433,13 +518,30 @@ private fun DownloadsSubScreen(
             title = "Descargas simultáneas",
             value = config.workers,
             valueRange = DownloadConfig.MIN_WORKERS..DownloadConfig.MAX_WORKERS,
-            valueLabel = { w -> if (w == 1) "1 (Estándar)" else "2 (Rápido)" },
+            valueLabel = { w ->
+                when (w) {
+                    1 -> "1 (Estándar)"
+                    2 -> "2 (Equilibrado)"
+                    3 -> "3 (Rápido)"
+                    else -> "4 (Máximo)"
+                }
+            },
             onValueChangeFinished = { w -> onUpdateConfig { it.copy(workers = w) } }
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (config.workers >= 4) {
+                "Aviso: 4 descargas a la vez aumentan el uso de RAM/temperatura y el riesgo de bloqueos temporales (HTTP 429/403) en playlists grandes. Recomendado: 2–3."
+            } else {
+                "Recomendado: 2–3 para máxima velocidad estable. Subir a 4 puede aumentar temperatura, RAM y límites temporales de YouTube en playlists largas."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (config.workers >= 4) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 
     SectionCard(
-        title = "Complementos",
+        title = "Archivos auxiliares",
         icon = Icons.Rounded.Download
     ) {
         ToggleRow(
@@ -453,6 +555,97 @@ private fun DownloadsSubScreen(
             subtitle = "Crea listas compatibles con reproductores externos",
             checked = config.generateM3u8ForAudio,
             onCheckedChange = { enabled -> onUpdateConfig { it.copy(generateM3u8ForAudio = enabled) } }
+        )
+    }
+}
+
+@Composable
+private fun AddonsSubScreen(
+    config: DownloadConfig,
+    isScanningMissingCovers: Boolean,
+    coverScanProgress: Pair<Int, Int>,
+    onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
+    onScanMissingHdCovers: () -> Unit,
+    onBack: () -> Unit
+) {
+    SubScreenHeader(title = "Complementos", onBack = onBack)
+
+    Text(
+        text = "Funciones avanzadas opcionales (desactivadas por defecto para mantener YtDw liviano y rápido). Activa solo lo que necesites.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+
+    SectionCard(
+        title = "SponsorBlock (YouTube)",
+        icon = Icons.Rounded.Extension
+    ) {
+        ToggleRow(
+            title = "Omitir intros, patrocinios y partes no musicales",
+            subtitle = "Recorta automáticamente segmentos de patrocinadores, intros vacías y promos al descargar desde YouTube.",
+            checked = config.enableSponsorBlock,
+            onCheckedChange = { enabled -> onUpdateConfig { it.copy(enableSponsorBlock = enabled) } }
+        )
+    }
+
+    SectionCard(
+        title = "Normalización de volumen (loudnorm)",
+        icon = Icons.Rounded.GraphicEq
+    ) {
+        ToggleRow(
+            title = "Nivelar volumen de canciones al descargar",
+            subtitle = "Iguala pistas antiguas y modernas a -14 LUFS mediante FFmpeg para escuchar playlists sin saltos bruscos de volumen (requiere un poco más de CPU al finalizar).",
+            checked = config.enableAudioNormalization,
+            onCheckedChange = { enabled -> onUpdateConfig { it.copy(enableAudioNormalization = enabled) } }
+        )
+    }
+
+    SectionCard(
+        title = "Escáner de portadas HD bajo demanda",
+        icon = Icons.Rounded.Image
+    ) {
+        Text(
+            text = "Busca carátulas cuadradas en alta resolución (600×600) únicamente para las canciones locales de tu Bóveda que no tienen portada, sin tocar tus portadas existentes.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isScanningMissingCovers) {
+            Spacer(Modifier.height(10.dp))
+            val (done, total) = coverScanProgress
+            if (total > 0) {
+                LinearProgressIndicator(
+                    progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Analizando $done de $total pista(s)...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(
+            onClick = onScanMissingHdCovers,
+            enabled = !isScanningMissingCovers,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (isScanningMissingCovers) "Buscando portadas HD..." else "Buscar portadas faltantes en Bóveda")
+        }
+    }
+
+    SectionCard(
+        title = "En desarrollo para v0.5.0",
+        icon = Icons.Rounded.AutoAwesome
+    ) {
+        Text(
+            text = "• Estadísticas de escucha de por vida (top canciones, artistas y horas totales por mes o año).\n• Respaldo silencioso opcional en Google Drive (appDataFolder oculto y privado, sin carpetas visibles).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
