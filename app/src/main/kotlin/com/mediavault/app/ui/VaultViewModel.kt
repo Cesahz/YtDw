@@ -1109,6 +1109,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun exportDiagnosticReportFile(): File =
         app.diagnosticLogger.buildExportFile(engineState.value.ytdlpVersion)
 
+    fun clearDiagnosticLogs() {
+        val cleared = app.diagnosticLogger.clear()
+        _feedbackMessage.value = if (cleared) {
+            "Registro de diagnóstico limpiado"
+        } else {
+            "No se pudo limpiar el registro de diagnóstico"
+        }
+    }
+
     private suspend fun processCandidatesWithDuplicateCheck(
         candidates: List<PendingDownloadCandidate>,
         configByUrl: Map<String, DownloadConfig>,
@@ -1413,6 +1422,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun retryTask(task: DownloadTask) {
         app.retryDownload(task.id)
         _feedbackMessage.value = "Reintentando en la misma tarea"
+    }
+
+    fun retryAllFailedTasks() {
+        val count = app.retryAllFailedDownloads()
+        _feedbackMessage.value = if (count > 0) {
+            "Reintentando $count descarga(s) fallida(s)"
+        } else {
+            "No hay descargas fallidas para reintentar"
+        }
     }
 
     fun cancelTask(taskId: String) {

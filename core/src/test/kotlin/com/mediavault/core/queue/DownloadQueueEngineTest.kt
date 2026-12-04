@@ -125,4 +125,37 @@ class DownloadQueueEngineTest {
         assertEquals(2, retried.attemptCount)
         assertEquals(DownloadStatus.COMPLETED, retried.status)
     }
+
+    @Test
+    fun `retries all failed tasks in a single batch call`() = runBlocking {
+        val failFirstRound = AtomicInteger(2)
+        val executor = DownloadExecutor { task, _, _ ->
+            if (task.url.contains("fail") && failFirstRound.getAndDecrement() > 0) {
+                throw IllegalStateException("ERROR: transient")
+            }
+            delay(10)
+        }
+
+        val engine = DownloadQueueEngine(scope = this, executor = executor, maxConcurrentDownloads = 2)
+        engine.enqueue(
+            listOf("https://youtu.be/fail1", "https://youtu.be/fail2", "https://youtu.be/ok3"),
+            DownloadConfig()
+        )
+        repeat(40) {
+            if (engine.tasks.value.all { it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED }) {
+                return@repeat
+            }
+            delay(15)
+        }
+        assertEquals(2, engine.tasks.value.count { it.status == DownloadStatus.FAILED })
+
+        val retriedCount = engine.retryAllFailed()
+        assertEquals(2, retriedCount)
+
+        repeat(40) {
+            if (engine.tasks.value.all { it.status == DownloadStatus.COMPLETED }) return@repeat
+            delay(15)
+        }
+        assertTrue(engine.tasks.value.all { it.status == DownloadStatus.COMPLETED })
+    }
 }

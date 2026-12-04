@@ -25,10 +25,24 @@ class DiagnosticLogger(private val context: Context) {
                 val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
                 val cleanMsg = message.replace('\n', ' ').trim().take(500)
                 val errDetail = throwable?.let { " | ${it::class.java.simpleName}: ${it.message?.take(240)}" }.orEmpty()
-                logFile.appendText("[$ts] [$category] $cleanMsg$errDetail\n", Charsets.UTF_8)
+                logFile.appendText("[$ts] [v${BuildConfig.VERSION_NAME}] [$category] $cleanMsg$errDetail\n", Charsets.UTF_8)
                 trimIfOversized()
             }
         }
+    }
+
+    fun entryCount(): Int = synchronized(lock) {
+        if (!logFile.isFile) return 0
+        runCatching { logFile.readLines(Charsets.UTF_8).count { it.isNotBlank() } }.getOrDefault(0)
+    }
+
+    fun clear(): Boolean = synchronized(lock) {
+        runCatching {
+            if (logFile.isFile) {
+                logFile.writeText("", Charsets.UTF_8)
+            }
+            true
+        }.getOrDefault(false)
     }
 
     fun buildExportFile(ytdlpVersion: String): File {
@@ -59,15 +73,23 @@ class DiagnosticLogger(private val context: Context) {
     }
 
     private fun trimIfOversized() {
-        if (!logFile.isFile || logFile.length() <= MAX_LOG_BYTES) return
+        if (!logFile.isFile) return
         val lines = runCatching { logFile.readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
-        if (lines.size > 40) {
-            val kept = lines.takeLast(lines.size / 2)
+        if (lines.size > MAX_LOG_LINES) {
+            val kept = lines.takeLast(MAX_LOG_LINES)
             logFile.writeText(kept.joinToString("\n") + "\n", Charsets.UTF_8)
+        }
+        if (logFile.length() > MAX_LOG_BYTES) {
+            val currentLines = runCatching { logFile.readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
+            if (currentLines.size > 40) {
+                val kept = currentLines.takeLast(currentLines.size / 2)
+                logFile.writeText(kept.joinToString("\n") + "\n", Charsets.UTF_8)
+            }
         }
     }
 
     companion object {
         private const val MAX_LOG_BYTES = 200L * 1024L
+        private const val MAX_LOG_LINES = 200
     }
 }

@@ -16,11 +16,11 @@ class EngineDiagnosticsTest {
             WARNING: Your yt-dlp version (2025.11.12) is older than 90 days!
             It is strongly recommended to always use the latest version.
             Run "yt-dlp --update" or "yt-dlp -U" to update.
-            ERROR: [youtube] fregObNcHC8: Sign in to confirm you're not a bot
+            ERROR: [youtube] fregObNcHC8: Video unavailable
         """.trimIndent()
 
         val summary = EngineDiagnostics.summarizeError(raw)
-        assertEquals("[youtube] fregObNcHC8: Sign in to confirm you're not a bot", summary)
+        assertEquals("[youtube] fregObNcHC8: Video unavailable", summary)
     }
 
     @Test

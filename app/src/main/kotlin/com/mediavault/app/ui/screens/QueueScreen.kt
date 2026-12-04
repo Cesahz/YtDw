@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -77,6 +78,7 @@ fun QueueScreen(
     tasks: List<DownloadTask>,
     onCancel: (String) -> Unit,
     onRetry: (DownloadTask) -> Unit,
+    onRetryAllFailed: () -> Unit = {},
     onOpenCompletedTask: (DownloadTask) -> Unit = {},
     onClearFinished: () -> Unit
 ) {
@@ -126,6 +128,18 @@ fun QueueScreen(
                     Spacer(Modifier.width(4.dp))
                     Text("Limpiar")
                 }
+            }
+        }
+
+        if (failedCount > 0) {
+            Spacer(Modifier.height(10.dp))
+            FilledTonalButton(
+                onClick = onRetryAllFailed,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Reintentar todas las fallidas ($failedCount)")
             }
         }
 

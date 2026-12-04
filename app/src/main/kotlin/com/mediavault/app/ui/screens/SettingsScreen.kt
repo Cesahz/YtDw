@@ -161,6 +161,7 @@ fun SettingsScreen(
     onSetExcludeNoisyFolders: (Boolean) -> Unit = {},
     onCleanGlobalDuplicates: () -> Unit = {},
     onExportDiagnostics: () -> Unit = {},
+    onClearDiagnostics: () -> Unit = {},
     onRequestStoragePermission: () -> Unit
 ) {
     if (section != SettingsSection.HUB) {
@@ -285,6 +286,7 @@ fun SettingsScreen(
                     changelogCount = changelogs.size,
                     onOpenChangelogs = { onSelectSection(SettingsSection.CHANGELOGS) },
                     onExportDiagnostics = onExportDiagnostics,
+                    onClearDiagnostics = onClearDiagnostics,
                     onBack = { onSelectSection(SettingsSection.HUB) }
                 )
 
@@ -1463,8 +1465,11 @@ private fun AboutSubScreen(
     changelogCount: Int,
     onOpenChangelogs: () -> Unit,
     onExportDiagnostics: () -> Unit = {},
+    onClearDiagnostics: () -> Unit = {},
     onBack: () -> Unit
 ) {
+    var confirmClearDiagnostics by remember { mutableStateOf(false) }
+
     SubScreenHeader(title = "Acerca de YtDw", onBack = onBack)
 
     SectionCard(
@@ -1525,13 +1530,56 @@ private fun AboutSubScreen(
         onClick = onOpenChangelogs
     )
 
-    SettingsCategoryRow(
-        title = "Exportar reporte de diagnóstico",
-        subtitle = "Compartir registro técnico local (sin datos personales)",
+    SectionCard(
+        title = "Diagnóstico técnico",
         icon = Icons.Rounded.BugReport,
-        accent = MaterialTheme.colorScheme.secondary,
-        onClick = onExportDiagnostics
-    )
+        accent = MaterialTheme.colorScheme.secondary
+    ) {
+        Text(
+            text = "Registro rotativo local (máx. 200 eventos, etiquetados por versión y sin datos personales).",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(
+            onClick = onExportDiagnostics,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Exportar reporte de diagnóstico")
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { confirmClearDiagnostics = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Limpiar registro")
+        }
+    }
+
+    if (confirmClearDiagnostics) {
+        AlertDialog(
+            onDismissRequest = { confirmClearDiagnostics = false },
+            title = { Text("Limpiar registro de diagnóstico", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Se borrarán los errores técnicos guardados localmente. Tus descargas, playlists y ajustes no se verán afectados.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearDiagnostics = false
+                        onClearDiagnostics()
+                    }
+                ) {
+                    Text("Limpiar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearDiagnostics = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 }
 
 @Composable

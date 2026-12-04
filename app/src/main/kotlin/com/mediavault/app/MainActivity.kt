@@ -501,6 +501,7 @@ private fun YtDwRoot(
                                             tasks = tasks,
                                             onCancel = viewModel::cancelTask,
                                             onRetry = viewModel::retryTask,
+                                            onRetryAllFailed = viewModel::retryAllFailedTasks,
                                             onOpenCompletedTask = viewModel::openCompletedTask,
                                             onClearFinished = viewModel::clearFinishedTasks
                                         )
@@ -631,6 +632,7 @@ private fun YtDwRoot(
                                             onSetExcludeNoisyFolders = viewModel::setExcludeNoisyFolders,
                                             onCleanGlobalDuplicates = viewModel::cleanGlobalDuplicates,
                                             onRequestStoragePermission = onRequestStoragePermission,
+                                            onClearDiagnostics = viewModel::clearDiagnosticLogs,
                                             onExportDiagnostics = {
                                                 runCatching {
                                                     val reportFile = viewModel.exportDiagnosticReportFile()

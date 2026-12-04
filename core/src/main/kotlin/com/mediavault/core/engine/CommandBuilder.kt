@@ -66,15 +66,24 @@ object CommandBuilder {
 
         val clip = config.clipRange
         val isPlaylist = UrlExtractor.isPlaylistUrl(url) && clip == null
-        val outputTemplate = if (clip != null) {
+        val homeDir = if (clip != null) {
+            paths.clipsRoot(config.mode)
+        } else {
+            paths.mediaRoot(config.mode)
+        }
+        val fullOutputTemplate = if (clip != null) {
             paths.buildClipOutputTemplate(config.mode, clip.customTitle)
         } else {
             paths.buildOutputTemplate(config.mode, config.customFolder)
         }
+        val relativeOutputTemplate = fullOutputTemplate.removePrefix("$homeDir/").ifBlank { fullOutputTemplate }
 
+        // Usa --paths home:<dir> y -P temp:<dir> con plantilla relativa en -o para que yt-dlp
+        // respete tempDir sin emitir "WARNING: --paths is ignored" ni usar FUSE para temporales.
         args += listOf(
-            "-o", outputTemplate,
+            "--paths", "home:$homeDir",
             "-P", "temp:${paths.tempDir()}",
+            "-o", relativeOutputTemplate,
             "--concurrent-fragments", "4",
             "--retries", "5",
             "--fragment-retries", "5",
@@ -121,22 +130,55 @@ object CommandBuilder {
             )
         }
 
-        // Complementos opcionales (desactivados por defecto; activables desde Ajustes -> Complementos)
+        // Complementos opcionales (desactivados por defecto; activables desde Ajustes -> Complementos).
+        // Nota: la normalizacion de volumen (loudnorm) se aplica en un paso FFmpeg aislado posterior
+        // dentro de AndroidEngineBridge (withPostProcessSlot) para evitar colisiones con -c copy en
+        // FFmpegFixupM4a / FFmpegMetadata y garantizar compatibilidad con M4A, MP3 y OPUS.
         if (config.enableSponsorBlock && UrlExtractor.isYouTubeUrl(url)) {
             args += listOf(
                 "--sponsorblock-remove",
                 "sponsor,intro,outro,selfpromo,music_offtopic"
             )
         }
-        if (config.enableAudioNormalization && config.mode == MediaMode.AUDIO) {
-            args += listOf(
-                "--postprocessor-args",
-                "ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"
-            )
-        }
 
         args += "--"
         args += url
         return args
+    }
+
+    /**
+     * Construye los argumentos exactos de FFmpeg para normalizacion de volumen EBU R128 (`loudnorm`)
+     * preservando metadatos y recodificando solo la pista de audio en el formato destino.
+     */
+    fun buildAudioNormalizationArgs(
+        ffmpegBinPath: String,
+        inputPath: String,
+        outputPath: String,
+        extension: String,
+        bitrateKbps: Int
+    ): List<String> {
+        val ext = extension.lowercase()
+        val codecArgs = when (ext) {
+            "mp3" -> listOf("-c:a", "libmp3lame", "-b:a", "${bitrateKbps}k")
+            "opus", "ogg" -> listOf("-c:a", "libopus", "-b:a", "${bitrateKbps}k")
+            else -> listOf("-c:a", "aac", "-b:a", "${bitrateKbps}k", "-movflags", "+faststart")
+        }
+        return buildList {
+            add(ffmpegBinPath)
+            add("-y")
+            add("-loglevel")
+            add("error")
+            add("-i")
+            add(inputPath)
+            add("-map")
+            add("0:a:0")
+            add("-map_metadata")
+            add("0")
+            add("-vn")
+            add("-af")
+            add("loudnorm=I=-14:TP=-1.5:LRA=11")
+            addAll(codecArgs)
+            add(outputPath)
+        }
     }
 }

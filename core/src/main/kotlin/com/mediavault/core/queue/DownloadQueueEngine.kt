@@ -241,6 +241,20 @@ class DownloadQueueEngine(
         return true
     }
 
+    /**
+     * Reintenta todas las tareas actualmente en estado [DownloadStatus.FAILED] en sus mismas tarjetas.
+     */
+    fun retryAllFailed(): Int {
+        val failedIds = _tasks.value
+            .filter { it.status == DownloadStatus.FAILED }
+            .map { it.id }
+        var count = 0
+        for (id in failedIds) {
+            if (retry(id)) count++
+        }
+        return count
+    }
+
     fun cancel(taskId: String) {
         cancelledTaskIds.add(taskId)
         activeJobs.remove(taskId)?.cancel()

@@ -17,6 +17,7 @@ import com.mediavault.core.library.MetadataCleaner
 import com.mediavault.core.search.SearchResult
 import com.mediavault.core.url.UrlExtractor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -176,7 +177,42 @@ class V040CoreTest {
             paths = com.mediavault.core.storage.VaultPathPolicy("/vault")
         )
         assertTrue(args.contains("--sponsorblock-remove"))
-        assertTrue(args.contains("--postprocessor-args"))
-        assertTrue(args.any { it.contains("loudnorm") })
+        // loudnorm no se inyecta en --postprocessor-args para no chocar con -c copy en FFmpeg 7
+        assertFalse(args.contains("--postprocessor-args"))
+        // Usa --paths home: + -P temp: con plantilla relativa en -o para que yt-dlp respete tempDir
+        assertTrue(args.contains("--paths"))
+        assertTrue(args.contains("home:/vault/audio"))
+        val oIdx = args.indexOf("-o")
+        assertTrue(oIdx >= 0 && !args[oIdx + 1].startsWith("/"))
+
+        val normArgs = com.mediavault.core.engine.CommandBuilder.buildAudioNormalizationArgs(
+            ffmpegBinPath = "/lib/libffmpeg.so",
+            inputPath = "/vault/audio/General/song.m4a",
+            outputPath = "/cache/norm.m4a",
+            extension = "m4a",
+            bitrateKbps = 192
+        )
+        assertTrue(normArgs.contains("-af"))
+        assertTrue(normArgs.any { it.contains("loudnorm=I=-14") })
+        assertTrue(normArgs.contains("-map_metadata"))
+        assertTrue(normArgs.contains("aac"))
+    }
+
+    @Test
+    fun engineDiagnosticsMapsPlatformAndTransientNetworkErrors() {
+        val drmErr = "ERROR: [DRM] The requested site is known to use DRM protection."
+        assertTrue(com.mediavault.core.engine.EngineDiagnostics.summarizeError(drmErr).contains("DRM"))
+
+        val igErr = "ERROR: [Instagram] Dc0Kdj3Rvc7: The webpage request was redirected to the login page."
+        assertTrue(com.mediavault.core.engine.EngineDiagnostics.summarizeError(igErr).contains("Instagram"))
+
+        val dnsErr = "WARNING: [youtube] [Errno 7] No address associated with hostname."
+        assertTrue(com.mediavault.core.engine.EngineDiagnostics.isTransientNetworkError(dnsErr))
+        assertFalse(com.mediavault.core.engine.EngineDiagnostics.isYouTubeBotOrRateLimitError(dnsErr))
+        assertTrue(com.mediavault.core.engine.EngineDiagnostics.summarizeError(dnsErr).contains("DNS"))
+
+        val rateErr = "WARNING: [youtube] HTTP Error 429: Too Many Requests"
+        assertTrue(com.mediavault.core.engine.EngineDiagnostics.isYouTubeBotOrRateLimitError(rateErr))
+        assertTrue(com.mediavault.core.engine.EngineDiagnostics.summarizeError(rateErr).contains("429"))
     }
 }

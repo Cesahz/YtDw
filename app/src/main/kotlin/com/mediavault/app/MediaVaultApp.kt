@@ -335,4 +335,12 @@ class MediaVaultApp : Application() {
             }
         }
     }
+
+    fun retryAllFailedDownloads(): Int {
+        val count = queueEngine.retryAllFailed()
+        if (count > 0) {
+            DownloadForegroundService.start(this)
+        }
+        return count
+    }
 }

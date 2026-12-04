@@ -28,6 +28,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -237,7 +238,10 @@ class AndroidEngineBridge(
                         }
                     }
                     if (useYouTubeAltClients) {
-                        addOption("--extractor-args", "youtube:player_client=android_vr,tv_embedded,mweb")
+                        addOption("--extractor-args", "youtube:player_client=android,ios,mweb")
+                        if (!isPlaylist) {
+                            addOption("--sleep-requests", "1")
+                        }
                     }
                 }
             }
@@ -273,33 +277,45 @@ class AndroidEngineBridge(
                     if (task.id in cancelledTaskIds || firstErr is CancellationException) {
                         throw firstErr
                     }
-                    if (UrlExtractor.isYouTubeUrl(task.url) &&
-                        EngineDiagnostics.isYouTubeBotOrRateLimitError(firstErr.message)
-                    ) {
-                        diagnosticLogger?.log(
-                            "DOWNLOAD",
-                            "YouTube 429/bot detectado; reintentando con clientes android_vr/tv_embedded"
-                        )
-                        onProgress(ProgressEvent.Stage("Reintentando con cliente alternativo..."))
-                        capturedOutputPath = null
-                        runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = true))
-                    } else {
-                        throw firstErr
+                    when {
+                        EngineDiagnostics.isTransientNetworkError(firstErr.message) -> {
+                            diagnosticLogger?.log(
+                                "DOWNLOAD",
+                                "Micro-corte de red/DNS detectado; reintentando en 3 s (${firstErr.message?.take(120)})"
+                            )
+                            onProgress(ProgressEvent.Stage("Reconectando tras corte de red..."))
+                            delay(3_000L)
+                            if (task.id in cancelledTaskIds) {
+                                throw CancellationException("Cancelado por el usuario")
+                            }
+                            capturedOutputPath = null
+                            runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = false))
+                        }
+
+                        UrlExtractor.isYouTubeUrl(task.url) &&
+                            EngineDiagnostics.isYouTubeBotOrRateLimitError(firstErr.message) -> {
+                            diagnosticLogger?.log(
+                                "DOWNLOAD",
+                                "YouTube 429/bot detectado; esperando 2.5 s y reintentando con clientes android/ios/mweb"
+                            )
+                            onProgress(ProgressEvent.Stage("Reintentando con cliente alternativo..."))
+                            delay(2_500L)
+                            if (task.id in cancelledTaskIds) {
+                                throw CancellationException("Cancelado por el usuario")
+                            }
+                            capturedOutputPath = null
+                            runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = true))
+                        }
+
+                        else -> throw firstErr
                     }
                 }
                 if (task.id in cancelledTaskIds) {
                     throw CancellationException("Cancelado por el usuario")
                 }
 
-                // Post-paso liviano: verificar archivo real, refrescar .m3u8, MediaStore e índice de duplicados
+                // Post-paso liviano: verificar archivo real, normalizar audio opcional, refrescar .m3u8, MediaStore e índice de duplicados
                 withPostProcessSlot {
-                    if (task.config.mode == MediaMode.AUDIO && task.config.generateM3u8ForAudio) {
-                        libraryRepo.rebuildAllAudioPlaylists()
-                    }
-                    val targetRoot = File(policy.mediaRoot(task.config.mode))
-                    if (targetRoot.isDirectory) {
-                        targetRoot.listFiles()?.filter { it.isDirectory }?.forEach { libraryRepo.scanFolder(it) }
-                    }
                     val isClip = task.config.clipRange != null
                     val targetFolder = if (isClip) VaultPathPolicy.CLIPS_FOLDER_NAME else task.config.customFolder
                     val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
@@ -319,6 +335,22 @@ class AndroidEngineBridge(
                             "Descarga terminó sin archivo verificable en disco (captured=$capturedOutputPath, mode=${task.config.mode})"
                         )
                         throw IllegalStateException("No se generó el archivo descargado en Bóveda. Intenta de nuevo.")
+                    }
+
+                    if (outputFile != null &&
+                        task.config.mode == MediaMode.AUDIO &&
+                        task.config.enableAudioNormalization
+                    ) {
+                        onProgress(ProgressEvent.PostProcessing("Normalizando volumen..."))
+                        normalizeAudioFileSafe(outputFile, task.config.audioBitrate.kbps)
+                    }
+
+                    if (task.config.mode == MediaMode.AUDIO && task.config.generateM3u8ForAudio) {
+                        libraryRepo.rebuildAllAudioPlaylists()
+                    }
+                    val targetRoot = File(policy.mediaRoot(task.config.mode))
+                    if (targetRoot.isDirectory) {
+                        targetRoot.listFiles()?.filter { it.isDirectory }?.forEach { libraryRepo.scanFolder(it) }
                     }
 
                     if (videoId != null) {
@@ -465,7 +497,7 @@ class AndroidEngineBridge(
         val durationArg = clipRange.durationSeconds.toString()
 
         fun runFfmpeg(args: List<String>): Pair<Int, String> {
-            val proc = ProcessBuilder(args).redirectErrorStream(true).start()
+            val proc = buildFfmpegProcessBuilder(args).redirectErrorStream(true).start()
             val out = proc.inputStream.bufferedReader().readText().trim()
             return proc.waitFor() to out
         }
@@ -568,7 +600,7 @@ class AndroidEngineBridge(
         val durationArg = clipRange.durationSeconds.toString()
 
         fun runFfmpeg(args: List<String>): Pair<Int, String> {
-            val proc = ProcessBuilder(args).redirectErrorStream(true).start()
+            val proc = buildFfmpegProcessBuilder(args).redirectErrorStream(true).start()
             val out = proc.inputStream.bufferedReader().readText().trim()
             return proc.waitFor() to out
         }
@@ -629,14 +661,16 @@ class AndroidEngineBridge(
         val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
         val muxer = MediaMuxer { videoFile, audioFile, outputFile ->
             if (!ffmpegBin.isFile) return@MediaMuxer "libffmpeg.so no encontrado"
-            val proc = ProcessBuilder(
-                ffmpegBin.absolutePath,
-                "-y",
-                "-loglevel", "error",
-                "-i", videoFile.absolutePath,
-                "-i", audioFile.absolutePath,
-                "-c", "copy",
-                outputFile.absolutePath
+            val proc = buildFfmpegProcessBuilder(
+                listOf(
+                    ffmpegBin.absolutePath,
+                    "-y",
+                    "-loglevel", "error",
+                    "-i", videoFile.absolutePath,
+                    "-i", audioFile.absolutePath,
+                    "-c", "copy",
+                    outputFile.absolutePath
+                )
             ).redirectErrorStream(true).start()
             val out = proc.inputStream.bufferedReader().readText().trim()
             val code = proc.waitFor()
@@ -649,6 +683,68 @@ class AndroidEngineBridge(
                 ?.forEach { libraryRepo.scanFolder(it) }
         }
         summary
+    }
+
+    /**
+     * Configura `LD_LIBRARY_PATH` con las librerías compartidas extraídas de `libffmpeg.zip.so`
+     * (libavdevice, libavcodec, libavfilter, etc.) y `nativeLibraryDir` antes de ejecutar `libffmpeg.so`.
+     */
+    private fun buildFfmpegProcessBuilder(args: List<String>): ProcessBuilder {
+        val pb = ProcessBuilder(args)
+        val env = pb.environment()
+        val ffmpegUsrLib = File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
+        val pythonUsrLib = File(context.noBackupFilesDir, "youtubedl-android/packages/python/usr/lib")
+        val candidates = buildList {
+            if (ffmpegUsrLib.isDirectory) add(ffmpegUsrLib.absolutePath)
+            if (pythonUsrLib.isDirectory) add(pythonUsrLib.absolutePath)
+            val nativeDir = context.applicationInfo.nativeLibraryDir
+            if (!nativeDir.isNullOrBlank()) add(nativeDir)
+            env["LD_LIBRARY_PATH"]?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.distinct()
+        if (candidates.isNotEmpty()) {
+            env["LD_LIBRARY_PATH"] = candidates.joinToString(File.pathSeparator)
+        }
+        return pb
+    }
+
+    /**
+     * Aplica normalización de volumen EBU R128 (`loudnorm`) en un archivo temporal dentro de `cacheDir`
+     * interno y reemplaza el archivo final solo si FFmpeg finaliza con éxito. Nunca corrompe la descarga.
+     */
+    private fun normalizeAudioFileSafe(outputFile: File, bitrateKbps: Int) {
+        val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (!ffmpegBin.isFile || !outputFile.isFile) return
+        val ext = outputFile.extension.ifBlank { "m4a" }.lowercase()
+        val tmpDir = File(context.cacheDir, "norm_tmp").apply { mkdirs() }
+        val tmpOut = File(tmpDir, "norm_${System.nanoTime()}.$ext")
+        try {
+            val args = CommandBuilder.buildAudioNormalizationArgs(
+                ffmpegBinPath = ffmpegBin.absolutePath,
+                inputPath = outputFile.absolutePath,
+                outputPath = tmpOut.absolutePath,
+                extension = ext,
+                bitrateKbps = bitrateKbps
+            )
+            val proc = buildFfmpegProcessBuilder(args).redirectErrorStream(true).start()
+            val errOut = proc.inputStream.bufferedReader().readText().trim()
+            val code = proc.waitFor()
+            if (code == 0 && tmpOut.isFile && tmpOut.length() > 1024L) {
+                FileInputStream(tmpOut).use { input ->
+                    FileOutputStream(outputFile, false).use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                    }
+                }
+            } else {
+                diagnosticLogger?.log(
+                    "AUDIO_NORM",
+                    "Normalización omitida para ${outputFile.name} (exit=$code): ${errOut.take(220)}"
+                )
+            }
+        } catch (ex: Throwable) {
+            diagnosticLogger?.log("AUDIO_NORM", "No se pudo normalizar ${outputFile.name}: ${ex.message}", ex)
+        } finally {
+            runCatching { if (tmpOut.exists()) tmpOut.delete() }
+        }
     }
 
     private fun resolveYtDlpVersion(): String {
