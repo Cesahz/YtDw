@@ -134,6 +134,8 @@ fun SettingsScreen(
     onScanSemanticDuplicates: () -> Unit = {},
     onPreviewSemanticPath: (String) -> Unit = {},
     onDeleteSemanticPath: (String) -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -223,6 +225,8 @@ fun SettingsScreen(
                     onScanSemanticDuplicates = onScanSemanticDuplicates,
                     onPreviewSemanticPath = onPreviewSemanticPath,
                     onDeleteSemanticPath = onDeleteSemanticPath,
+                    onExportBackup = onExportBackup,
+                    onImportBackup = onImportBackup,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onRepairSplitVideos = onRepairSplitVideos,
                     onClearCache = onClearCache,
@@ -470,6 +474,8 @@ private fun StorageSubScreen(
     onScanSemanticDuplicates: () -> Unit,
     onPreviewSemanticPath: (String) -> Unit,
     onDeleteSemanticPath: (String) -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onBack: () -> Unit,
     onRepairSplitVideos: () -> Unit,
     onClearCache: () -> Unit,
@@ -686,6 +692,35 @@ private fun StorageSubScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    SectionCard(
+        title = "Respaldo portable (.ytdw-backup)",
+        icon = Icons.Rounded.Storage
+    ) {
+        Text(
+            text = "Exporta o restaura tus playlists virtuales, orden manual, favoritas, metadatos editados, letras cacheadas, carpetas vinculadas y apariencia en un solo archivo ligero.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FilledTonalButton(
+                onClick = onExportBackup,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Exportar respaldo")
+            }
+            OutlinedButton(
+                onClick = onImportBackup,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Restaurar")
             }
         }
     }

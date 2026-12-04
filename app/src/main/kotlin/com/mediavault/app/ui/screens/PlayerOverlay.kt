@@ -1874,6 +1874,7 @@ private fun AudioMusicPlayerStage(
                             positionMs = positionMs,
                             accentColor = coverAccent ?: MaterialTheme.colorScheme.primary,
                             onSeekTo = onSeekTo,
+                            onCloseLyrics = { showLyricsView = false },
                             onRetryOnline = { onLoadLyrics(true) },
                             onEditLyrics = {
                                 editLyricsDraft = lyricsState.loaded?.rawText.orEmpty()
@@ -1906,7 +1907,8 @@ private fun AudioMusicPlayerStage(
                                 .graphicsLayer {
                                     translationX = animatedCoverDragX * 0.55f
                                     rotationZ = (animatedCoverDragX / 48f).coerceIn(-4.5f, 4.5f)
-                                },
+                                }
+                                .clickable { showLyricsView = true },
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             shadowElevation = 14.dp,
@@ -3788,6 +3790,7 @@ private fun ImmersiveLyricsStage(
     positionMs: Long,
     accentColor: Color,
     onSeekTo: (Long) -> Unit,
+    onCloseLyrics: () -> Unit,
     onRetryOnline: () -> Unit,
     onEditLyrics: () -> Unit
 ) {
@@ -3818,15 +3821,20 @@ private fun ImmersiveLyricsStage(
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onCloseLyrics),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = loaded?.sourceLabel ?: "Letras",
+                    text = "${loaded?.sourceLabel ?: "Letras"} • Toca para ver portada",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = accentColor
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(onClick = onRetryOnline, modifier = Modifier.size(34.dp)) {

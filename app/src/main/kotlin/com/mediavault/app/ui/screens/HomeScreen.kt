@@ -566,7 +566,7 @@ fun HomeScreen(
                 minLines = 2,
                 maxLines = 4,
                 placeholder = {
-                    Text("Pega uno o varios enlaces (YouTube, TikTok, Twitch...)...")
+                    Text("Pega enlaces (YouTube, Spotify, TikTok, Twitch...)...")
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(

@@ -1,0 +1,164 @@
+package com.mediavault.core.v040
+
+import com.mediavault.core.backup.BackupLyricEntry
+import com.mediavault.core.backup.BackupMappedFolder
+import com.mediavault.core.backup.BackupPlaylist
+import com.mediavault.core.backup.BackupPreferences
+import com.mediavault.core.backup.BackupTrackMetadata
+import com.mediavault.core.backup.VaultBackupCodec
+import com.mediavault.core.backup.VaultBackupPayload
+import com.mediavault.core.importer.ImportMatchConfidence
+import com.mediavault.core.importer.ImportedSourceTrack
+import com.mediavault.core.importer.PlaylistImportMatcher
+import com.mediavault.core.importer.SpotifyEntityKind
+import com.mediavault.core.importer.VaultMatchIndexItem
+import com.mediavault.core.importer.VersionIteratorMode
+import com.mediavault.core.library.MetadataCleaner
+import com.mediavault.core.search.SearchResult
+import com.mediavault.core.url.UrlExtractor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class V040CoreTest {
+
+    @Test
+    fun metadataCleanerV2RemovesExtraParenthesesAndFixesInvertedArtistOrOst() {
+        // Paréntesis comunes que antes sobrevivían
+        val albumVer = MetadataCleaner.clean("Audioslave - Like A Stone (Album Version).mp3")
+        assertEquals("Like A Stone", albumVer.cleanTitle)
+        assertEquals("Audioslave", albumVer.artist)
+
+        val spanishSub = MetadataCleaner.clean("Soda Stereo - De Música Ligera (Videoclip Oficial) (Sub Español 2024).m4a")
+        assertEquals("De Música Ligera", spanishSub.cleanTitle)
+        assertEquals("Soda Stereo", spanishSub.artist)
+
+        // Formato "Título by Artista"
+        val byFormat = MetadataCleaner.clean("Nuclear by Mike Oldfield.mp3")
+        assertEquals("Nuclear", byFormat.cleanTitle)
+        assertEquals("Mike Oldfield", byFormat.artist)
+
+        // Orden invertido "Título - Artista" detectado con artistas conocidos
+        val inverted = MetadataCleaner.clean(
+            rawFileName = "The Man Who Sold The World - Nirvana.mp3",
+            knownArtists = setOf("Nirvana", "Audioslave")
+        )
+        assertEquals("The Man Who Sold The World", inverted.cleanTitle)
+        assertEquals("Nirvana", inverted.artist)
+
+        // Juego / OST no debe ponerse como artista
+        val ost = MetadataCleaner.clean("Metal Gear Solid V - Here's To You.mp3")
+        assertEquals("Here's To You", ost.cleanTitle)
+        assertNull(ost.artist)
+    }
+
+    @Test
+    fun spotifyUrlParserAndPlatformLabelWorkForPlaylistsAlbumsTracksAndIntl() {
+        val pl = PlaylistImportMatcher.parseSpotifyUrl("https://open.spotify.com/intl-es/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc123")
+        assertNotNull(pl)
+        assertEquals(SpotifyEntityKind.PLAYLIST, pl!!.kind)
+        assertEquals("37i9dQZF1DXcBWIGoYBM5M", pl.id)
+        assertEquals("https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M", pl.embedUrl)
+
+        assertTrue(UrlExtractor.isSpotifyUrl("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"))
+        assertTrue(UrlExtractor.isSpotifyUrl("https://spotify.link/abc123"))
+        assertTrue(PlaylistImportMatcher.isSpotifyShortLink("https://spotify.link/abc123"))
+    }
+
+    @Test
+    fun offlineVaultMatcherReusesExistingSongAndRespectsVariants() {
+        val srcStandard = ImportedSourceTrack(
+            index = 0,
+            sourceId = "t1",
+            rawTitle = "Smells Like Teen Spirit",
+            cleanTitle = "Smells Like Teen Spirit",
+            artists = "Nirvana",
+            primaryArtist = "Nirvana",
+            durationMs = 301_000L,
+            variantTag = null
+        )
+        val srcSlowed = srcStandard.copy(variantTag = "slowed")
+
+        val vault = listOf(
+            VaultMatchIndexItem(
+                filePath = "/vault/audio/Rock/nirvana.m4a",
+                displayTitle = "Smells Like Teen Spirit",
+                cleanTitle = "Smells Like Teen Spirit",
+                artist = "Nirvana",
+                variantTag = null,
+                durationMs = 303_000L
+            )
+        )
+
+        assertNotNull(PlaylistImportMatcher.matchInOfflineVault(srcStandard, vault))
+        assertNull(PlaylistImportMatcher.matchInOfflineVault(srcSlowed, vault))
+    }
+
+    @Test
+    fun candidateScoringRespectsOfficialVsVariantAndVersionIteratorQueries() {
+        val srcStandard = ImportedSourceTrack(
+            index = 0,
+            sourceId = "t1",
+            rawTitle = "Let It Happen",
+            cleanTitle = "Let It Happen",
+            artists = "Tame Impala",
+            primaryArtist = "Tame Impala",
+            durationMs = 467_000L,
+            variantTag = null
+        )
+        val candidates = listOf(
+            SearchResult("v1", "Tame Impala - Let It Happen (Slowed + Reverb)", "Slowed Club", "9:00", "", "https://youtu.be/v1"),
+            SearchResult("v2", "Let It Happen (Official Audio)", "Tame Impala - Topic", "7:48", "", "https://youtu.be/v2")
+        )
+        val res = PlaylistImportMatcher.rankCandidates(srcStandard, candidates)
+        assertEquals(ImportMatchConfidence.EXACT, res.confidence)
+        assertEquals("v2", res.bestCandidate?.candidate?.videoId)
+
+        // Si el origen SÍ pide slowed, debe preferir la versión slowed
+        val srcSlowed = srcStandard.copy(variantTag = "slowed", durationMs = 538_000L)
+        val resSlowed = PlaylistImportMatcher.rankCandidates(srcSlowed, candidates)
+        assertEquals("v1", resSlowed.bestCandidate?.candidate?.videoId)
+
+        assertTrue(PlaylistImportMatcher.buildSearchQuery(srcStandard, VersionIteratorMode.COVER).contains("cover"))
+        assertTrue(PlaylistImportMatcher.buildSearchQuery(srcStandard, VersionIteratorMode.ACOUSTIC).contains("acoustic"))
+    }
+
+    @Test
+    fun vaultBackupCodecRoundTripPreservesAllSectionsAndUnicode() {
+        val original = VaultBackupPayload(
+            exportedAtMillis = 1_796_000_000_000L,
+            appVersion = "0.4.0",
+            playlists = listOf(
+                BackupPlaylist("Favoritas", isFavorites = true, sortMode = "CUSTOM", trackPaths = listOf("/a/1.m4a", "/a/2.mp3")),
+                BackupPlaylist("Rock \"90s\"\nLive", isFavorites = false, sortMode = "CUSTOM", trackPaths = listOf("/a/3.m4a"))
+            ),
+            trackMetadata = listOf(
+                BackupTrackMetadata("/a/1.m4a", "Música Ligera", "Soda Stereo", "Canción Animal", "live")
+            ),
+            lyrics = listOf(
+                BackupLyricEntry("soda stereo::musica ligera", "/a/1.m4a", "Ella durmió\nal calor", "[00:10.00]Ella durmió", "LOCAL_LRC")
+            ),
+            mappedFolders = listOf(
+                BackupMappedFolder("/storage/emulated/0/Music/Rock", "Rock", includeAudio = true, includeVideo = false)
+            ),
+            preferences = BackupPreferences(
+                themeMode = "OLED_DARK",
+                accentColorArgb = 0xFFA855F7.toInt(),
+                backgroundStyle = "AURORA",
+                useOriginalCoverAspect = true,
+                minMappedAudioDurationSec = 45,
+                excludeNoisyFolders = true,
+                audioFormat = "OPUS",
+                audioBitrateKbps = 256,
+                pinnedFolders = listOf("Rock", "Cezah 2026")
+            )
+        )
+
+        val encoded = VaultBackupCodec.encode(original)
+        val decoded = VaultBackupCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertEquals(original, decoded)
+    }
+}

@@ -78,6 +78,7 @@ object UrlExtractor {
                 host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> "YouTube"
                 host == "tiktok.com" || host.endsWith(".tiktok.com") -> "TikTok"
                 host == "twitch.tv" || host.endsWith(".twitch.tv") -> "Twitch"
+                host == "spotify.com" || host.endsWith(".spotify.com") || host == "spotify.link" || host == "spoti.fi" -> "Spotify"
                 host == "soundcloud.com" || host.endsWith(".soundcloud.com") -> "SoundCloud"
                 host == "instagram.com" || host.endsWith(".instagram.com") -> "Instagram"
                 host == "x.com" || host == "twitter.com" || host.endsWith(".twitter.com") -> "X"
@@ -94,6 +95,10 @@ object UrlExtractor {
 
     fun isTwitchUrl(url: String): Boolean {
         return detectPlatformLabel(url) == "Twitch"
+    }
+
+    fun isSpotifyUrl(url: String): Boolean {
+        return detectPlatformLabel(url) == "Spotify"
     }
 
     /**

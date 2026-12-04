@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,6 +90,7 @@ import com.mediavault.app.ui.screens.MiniPlayerBar
 import com.mediavault.app.ui.screens.PlayerOverlay
 import com.mediavault.app.ui.screens.QueueScreen
 import com.mediavault.app.ui.screens.SettingsScreen
+import com.mediavault.app.ui.screens.SpotifyPlaylistImporterDialog
 import com.mediavault.app.ui.screens.VaultScreen
 import com.mediavault.app.ui.theme.MediaVaultTheme
 import com.mediavault.core.model.MediaMode
@@ -264,6 +266,18 @@ private fun YtDwRoot(
     val activeExoPlayer by viewModel.activeExoPlayer.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val quickShareUrl by viewModel.quickShareDownloadUrl.collectAsStateWithLifecycle()
+    val spotifyImportState by viewModel.spotifyImportState.collectAsStateWithLifecycle()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportVaultBackup(uri)
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importVaultBackup(uri)
+    }
 
     // Orientación adaptativa (vertical inmersivo para Shorts/TikTok, horizontal para panorámicos)
     LaunchedEffect(playerState.isFullscreenVideo, playerState.isVerticalVideo) {
@@ -544,6 +558,7 @@ private fun YtDwRoot(
                                             onUpdateTrackCover = viewModel::updateTrackCustomCover,
                                             onRestoreOriginalCover = viewModel::restoreOriginalTrackCover,
                                             onDiscoverAudioFolders = viewModel::discoverAudioFoldersOnDevice,
+                                            onOpenSpotifyImporter = { viewModel.openSpotifyImporter("") },
                                             onPreviewMetadataCleanup = viewModel::previewMetadataCleanup,
                                             onApplyMetadataCleanup = viewModel::applyMetadataCleanup
                                         )
@@ -585,6 +600,12 @@ private fun YtDwRoot(
                                                 libraryState.items.firstOrNull { it.path == path }?.let { item ->
                                                     viewModel.deleteSemanticDuplicateItem(item)
                                                 }
+                                            },
+                                            onExportBackup = {
+                                                exportBackupLauncher.launch("YtDw-backup.ytdw-backup")
+                                            },
+                                            onImportBackup = {
+                                                importBackupLauncher.launch(arrayOf("*/*"))
                                             },
                                             onSelectSection = viewModel::setSettingsSection,
                                             onUpdateConfig = viewModel::updateConfig,
@@ -700,6 +721,24 @@ private fun YtDwRoot(
                     totalRemaining = pendingConflicts.size,
                     onResolve = viewModel::resolveDuplicateConflict,
                     onDismiss = viewModel::dismissAllDuplicateConflicts
+                )
+            }
+
+            // Importador Inteligente de Playlists de Spotify (v0.4.0)
+            if (spotifyImportState.isOpen) {
+                SpotifyPlaylistImporterDialog(
+                    state = spotifyImportState,
+                    vaultFolders = libraryState.audioFolders,
+                    onDismiss = viewModel::dismissSpotifyImporter,
+                    onAnalyzeUrl = viewModel::analyzeSpotifyPlaylistUrl,
+                    onToggleSelectItem = viewModel::toggleSpotifyImportItem,
+                    onSelectAllSuggestedReview = viewModel::selectAllSuggestedSpotifyReviewItems,
+                    onSelectCandidateForItem = viewModel::selectSpotifyCandidateForItem,
+                    onIterateVersionsForItem = viewModel::iterateSpotifyVersionsForItem,
+                    onTogglePreviewSpotify = viewModel::togglePreviewSpotifyAudio,
+                    onTogglePreviewYouTube = viewModel::togglePreviewYouTubeAudio,
+                    onStopPreview = viewModel::stopImportPreview,
+                    onConfirmImport = viewModel::confirmSpotifyPlaylistImport
                 )
             }
 

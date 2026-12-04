@@ -292,6 +292,9 @@ interface MappedFolderDao {
 
 @Dao
 interface LyricsCacheDao {
+    @Query("SELECT * FROM lyrics_cache")
+    suspend fun getAllOnce(): List<LyricsCacheEntity>
+
     @Query("SELECT * FROM lyrics_cache WHERE cacheKey = :cacheKey LIMIT 1")
     suspend fun getByKey(cacheKey: String): LyricsCacheEntity?
 

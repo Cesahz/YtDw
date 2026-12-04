@@ -1,6 +1,8 @@
 package com.mediavault.app.ui
 
 import android.app.Application
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -27,6 +29,12 @@ import com.mediavault.app.engine.EngineState
 import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.update.AppUpdateState
+import com.mediavault.core.importer.ImportMatchConfidence
+import com.mediavault.core.importer.ImportedSourceTrack
+import com.mediavault.core.importer.PlaylistImportMatcher
+import com.mediavault.core.importer.RankedImportCandidate
+import com.mediavault.core.importer.VaultMatchIndexItem
+import com.mediavault.core.importer.VersionIteratorMode
 import com.mediavault.core.library.FolderDuplicatePolicy
 import com.mediavault.core.library.FolderDuplicateReport
 import com.mediavault.core.library.FolderFileCandidate
@@ -59,7 +67,11 @@ import com.mediavault.core.update.UpdateResult
 import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -122,6 +134,40 @@ data class TrackLyricsUiState(
     val isLoading: Boolean = false,
     val loaded: LoadedLyrics? = null,
     val errorMessage: String? = null
+)
+
+enum class ImportItemBucket {
+    IN_VAULT,
+    EXACT_READY,
+    NEEDS_REVIEW,
+    NOT_FOUND
+}
+
+data class SpotifyImportItemUi(
+    val source: ImportedSourceTrack,
+    val bucket: ImportItemBucket,
+    val vaultMatchPath: String? = null,
+    val selectedCandidate: SearchResult? = null,
+    val alternatives: List<RankedImportCandidate> = emptyList(),
+    val matchReason: String = "",
+    val isSelectedForDownload: Boolean = false,
+    val isIteratingVersions: Boolean = false
+)
+
+data class SpotifyImportUiState(
+    val isOpen: Boolean = false,
+    val sourceUrl: String = "",
+    val isFetchingPlaylist: Boolean = false,
+    val isMatchingTracks: Boolean = false,
+    val matchedProgress: Int = 0,
+    val totalToMatch: Int = 0,
+    val playlistTitle: String = "",
+    val playlistCoverUrl: String? = null,
+    val infoNote: String? = null,
+    val items: List<SpotifyImportItemUi> = emptyList(),
+    val errorMessage: String? = null,
+    val activePreviewKey: String? = null,
+    val loadingPreviewKey: String? = null
 )
 
 data class VaultLibraryUiState(
@@ -412,6 +458,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 val completedNow = list.count { it.status == DownloadStatus.COMPLETED }
                 if (completedNow > lastCompletedCount) {
                     _completedPulseCount.value += 1
+                    applyPendingSpotifyMetadataIfAny()
                     refreshLibrary()
                 }
                 lastCompletedCount = completedNow
@@ -581,6 +628,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val extracted = UrlExtractor.extract(sharedText)
         if (extracted.isNotEmpty()) {
             val firstUrl = extracted.first()
+            if (extracted.size == 1 && UrlExtractor.isSpotifyUrl(firstUrl)) {
+                openSpotifyImporter(firstUrl)
+                return
+            }
             if (extracted.size == 1 && UrlExtractor.isTikTokUrl(firstUrl)) {
                 _quickShareDownloadUrl.value = firstUrl
                 return
@@ -818,6 +869,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val urls = UrlExtractor.extract(_urlInput.value)
         if (urls.isEmpty()) {
             _feedbackMessage.value = "No se detectaron enlaces http/https válidos"
+            return
+        }
+        if (urls.size == 1 && UrlExtractor.isSpotifyUrl(urls.first())) {
+            _urlInput.value = ""
+            openSpotifyImporter(urls.first())
             return
         }
         if (urls.size == 1 && UrlExtractor.isTwitchLiveChannelUrl(urls.first())) {
@@ -2191,13 +2247,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewMetadataCleanup(): List<MetadataCleanProposal> {
         val items = _libraryState.value.items
+        val knownArtists = items.mapNotNull { it.artist?.takeIf { a -> a.isNotBlank() } }.toSet()
         val proposals = ArrayList<MetadataCleanProposal>()
         for (item in items) {
             val cleaned = MetadataCleaner.clean(
                 rawFileName = item.name,
                 embeddedTitle = item.cleanTitle,
                 embeddedArtist = item.artist,
-                existingVariantTag = item.variantTag
+                existingVariantTag = item.variantTag,
+                knownArtists = knownArtists
             )
             if (cleaned.isUnidentified) continue
             val currentDisplay = item.displayTitle
@@ -2490,6 +2548,518 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _feedbackMessage.value =
                 "Reparación: ${summary.mergedCount} unidos, ${summary.errorCount} errores"
         }
+    }
+
+    // --- Importador Inteligente de Playlists de Spotify (v0.4.0) ---
+
+    private data class PendingSpotifyTrackMeta(
+        val track: ImportedSourceTrack,
+        val playlistId: Long,
+        val targetFolder: String,
+        val coverPath: String?
+    )
+
+    private data class PendingSpotifyPlaylistPlan(
+        val playlistId: Long,
+        val orderedTokens: List<String> // "PATH:<absPath>" o "VID:<videoId>"
+    )
+
+    private val _spotifyImportState = MutableStateFlow(SpotifyImportUiState())
+    val spotifyImportState: StateFlow<SpotifyImportUiState> = _spotifyImportState.asStateFlow()
+
+    private var spotifyAnalyzeJob: Job? = null
+    private var previewPlayer: MediaPlayer? = null
+    private var previewAutoStopJob: Job? = null
+    private val pendingSpotifyMetaByVideoId = java.util.concurrent.ConcurrentHashMap<String, PendingSpotifyTrackMeta>()
+    private val pendingSpotifyPlans = java.util.concurrent.CopyOnWriteArrayList<PendingSpotifyPlaylistPlan>()
+
+    fun openSpotifyImporter(initialUrl: String = "") {
+        val cleanUrl = initialUrl.trim()
+        _spotifyImportState.value = SpotifyImportUiState(
+            isOpen = true,
+            sourceUrl = cleanUrl
+        )
+        if (cleanUrl.isNotBlank()) {
+            analyzeSpotifyPlaylistUrl(cleanUrl)
+        }
+    }
+
+    fun dismissSpotifyImporter() {
+        spotifyAnalyzeJob?.cancel()
+        stopImportPreview()
+        _spotifyImportState.value = SpotifyImportUiState(isOpen = false)
+    }
+
+    fun analyzeSpotifyPlaylistUrl(rawUrl: String) {
+        val cleanUrl = rawUrl.trim()
+        if (cleanUrl.isBlank()) return
+        spotifyAnalyzeJob?.cancel()
+        stopImportPreview()
+        _spotifyImportState.value = SpotifyImportUiState(
+            isOpen = true,
+            sourceUrl = cleanUrl,
+            isFetchingPlaylist = true
+        )
+
+        spotifyAnalyzeJob = viewModelScope.launch(Dispatchers.IO) {
+            val fetched = app.spotifyImportRepo.fetchPublicPlaylistOrTrack(cleanUrl)
+            val meta = fetched.getOrElse { err ->
+                _spotifyImportState.value = _spotifyImportState.value.copy(
+                    isFetchingPlaylist = false,
+                    isMatchingTracks = false,
+                    errorMessage = err.message ?: "No se pudo analizar la playlist de Spotify"
+                )
+                return@launch
+            }
+
+            // Etapa 2: Búsqueda prioritaria 100 % offline en la Bóveda (0 datos, 0 duplicados)
+            val vaultIndex = _libraryState.value.items
+                .filter { it.mode == MediaMode.AUDIO }
+                .map { item ->
+                    val cleaned = MetadataCleaner.clean(
+                        rawFileName = item.name,
+                        embeddedTitle = item.cleanTitle,
+                        embeddedArtist = item.artist,
+                        existingVariantTag = item.variantTag
+                    )
+                    VaultMatchIndexItem(
+                        filePath = item.path,
+                        displayTitle = item.displayTitle,
+                        cleanTitle = cleaned.cleanTitle,
+                        artist = cleaned.artist ?: item.artist,
+                        variantTag = cleaned.variantTag ?: item.variantTag,
+                        durationMs = item.durationMs
+                    )
+                }
+
+            val initialItems = meta.tracks.map { track ->
+                val localHit = PlaylistImportMatcher.matchInOfflineVault(track, vaultIndex)
+                if (localHit != null) {
+                    SpotifyImportItemUi(
+                        source = track,
+                        bucket = ImportItemBucket.IN_VAULT,
+                        vaultMatchPath = localHit.filePath,
+                        matchReason = "Ya en tu Bóveda (0 datos)",
+                        isSelectedForDownload = false
+                    )
+                } else {
+                    SpotifyImportItemUi(
+                        source = track,
+                        bucket = ImportItemBucket.NOT_FOUND,
+                        matchReason = "Buscando coincidencia...",
+                        isSelectedForDownload = false
+                    )
+                }
+            }
+
+            val missingTracks = initialItems.filter { it.bucket != ImportItemBucket.IN_VAULT }
+            _spotifyImportState.value = _spotifyImportState.value.copy(
+                isFetchingPlaylist = false,
+                isMatchingTracks = missingTracks.isNotEmpty(),
+                matchedProgress = 0,
+                totalToMatch = missingTracks.size,
+                playlistTitle = meta.title,
+                playlistCoverUrl = meta.coverUrl,
+                infoNote = meta.note,
+                items = initialItems,
+                errorMessage = null
+            )
+
+            if (missingTracks.isEmpty()) return@launch
+
+            // Etapa 3: Emparejamiento paralelo controlado (3 workers) respetando artista y variante
+            val semaphore = Semaphore(3)
+            val progressCounter = java.util.concurrent.atomic.AtomicInteger(0)
+            missingTracks.map { item ->
+                async {
+                    semaphore.withPermit {
+                        val query = PlaylistImportMatcher.buildSearchQuery(item.source)
+                        val candidates = app.searchRepo.search(query, maxResults = 6).getOrDefault(emptyList())
+                        val resolution = PlaylistImportMatcher.rankCandidates(item.source, candidates)
+                        val updatedItem = when (resolution.confidence) {
+                            ImportMatchConfidence.EXACT -> item.copy(
+                                bucket = ImportItemBucket.EXACT_READY,
+                                selectedCandidate = resolution.bestCandidate?.candidate,
+                                alternatives = resolution.alternatives,
+                                matchReason = resolution.bestCandidate?.reason ?: "Coincidencia exacta",
+                                isSelectedForDownload = true
+                            )
+                            ImportMatchConfidence.NEEDS_REVIEW -> item.copy(
+                                bucket = ImportItemBucket.NEEDS_REVIEW,
+                                selectedCandidate = resolution.bestCandidate?.candidate,
+                                alternatives = resolution.alternatives,
+                                matchReason = resolution.bestCandidate?.reason ?: "Revisar candidato sugerido",
+                                isSelectedForDownload = false
+                            )
+                            ImportMatchConfidence.NOT_FOUND -> item.copy(
+                                bucket = ImportItemBucket.NOT_FOUND,
+                                selectedCandidate = resolution.bestCandidate?.candidate,
+                                alternatives = resolution.alternatives,
+                                matchReason = if (candidates.isEmpty()) "Sin resultados automáticos; usa Otras versiones" else "Baja coincidencia; preescucha antes de agregar",
+                                isSelectedForDownload = false
+                            )
+                        }
+                        val done = progressCounter.incrementAndGet()
+                        val cur = _spotifyImportState.value
+                        val nextList = cur.items.map { existing ->
+                            if (existing.source.index == updatedItem.source.index) updatedItem else existing
+                        }
+                        _spotifyImportState.value = cur.copy(
+                            matchedProgress = done,
+                            items = nextList
+                        )
+                    }
+                }
+            }.awaitAll()
+
+            _spotifyImportState.value = _spotifyImportState.value.copy(isMatchingTracks = false)
+        }
+    }
+
+    fun toggleSpotifyImportItem(trackIndex: Int) {
+        val cur = _spotifyImportState.value
+        val next = cur.items.map { item ->
+            if (item.source.index == trackIndex && item.bucket != ImportItemBucket.IN_VAULT && item.selectedCandidate != null) {
+                item.copy(isSelectedForDownload = !item.isSelectedForDownload)
+            } else {
+                item
+            }
+        }
+        _spotifyImportState.value = cur.copy(items = next)
+    }
+
+    fun selectAllSuggestedSpotifyReviewItems() {
+        val cur = _spotifyImportState.value
+        val next = cur.items.map { item ->
+            if ((item.bucket == ImportItemBucket.NEEDS_REVIEW || item.bucket == ImportItemBucket.NOT_FOUND) &&
+                item.selectedCandidate != null
+            ) {
+                item.copy(isSelectedForDownload = true)
+            } else {
+                item
+            }
+        }
+        _spotifyImportState.value = cur.copy(items = next)
+    }
+
+    fun selectSpotifyCandidateForItem(trackIndex: Int, candidate: SearchResult) {
+        val cur = _spotifyImportState.value
+        val next = cur.items.map { item ->
+            if (item.source.index == trackIndex) {
+                item.copy(
+                    selectedCandidate = candidate,
+                    isSelectedForDownload = true,
+                    matchReason = "Seleccionada manualmente: ${candidate.channelName}"
+                )
+            } else {
+                item
+            }
+        }
+        _spotifyImportState.value = cur.copy(items = next)
+    }
+
+    fun iterateSpotifyVersionsForItem(trackIndex: Int, mode: VersionIteratorMode) {
+        val targetItem = _spotifyImportState.value.items.firstOrNull { it.source.index == trackIndex } ?: return
+        _spotifyImportState.value = _spotifyImportState.value.copy(
+            items = _spotifyImportState.value.items.map {
+                if (it.source.index == trackIndex) it.copy(isIteratingVersions = true) else it
+            }
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val query = PlaylistImportMatcher.buildSearchQuery(targetItem.source, mode)
+            val results = app.searchRepo.search(query, maxResults = 8).getOrDefault(emptyList())
+            val ranked = results.map { PlaylistImportMatcher.scoreCandidate(targetItem.source, it) }
+                .sortedByDescending { it.score }
+                .take(6)
+            val cur = _spotifyImportState.value
+            _spotifyImportState.value = cur.copy(
+                items = cur.items.map { item ->
+                    if (item.source.index == trackIndex) {
+                        item.copy(
+                            alternatives = ranked.ifEmpty { item.alternatives },
+                            isIteratingVersions = false,
+                            matchReason = if (ranked.isNotEmpty()) {
+                                "Mostrando ${ranked.size} resultado(s) de ${mode.label}"
+                            } else {
+                                "Sin resultados para ${mode.label}"
+                            }
+                        )
+                    } else {
+                        item
+                    }
+                }
+            )
+        }
+    }
+
+    fun togglePreviewSpotifyAudio(trackIndex: Int, previewUrl: String) {
+        val key = "sp_$trackIndex"
+        if (_spotifyImportState.value.activePreviewKey == key) {
+            stopImportPreview()
+            return
+        }
+        playSnippetUrl(previewKey = key, streamUrl = previewUrl)
+    }
+
+    fun togglePreviewYouTubeAudio(candidateKey: String, youtubeUrl: String) {
+        if (_spotifyImportState.value.activePreviewKey == candidateKey) {
+            stopImportPreview()
+            return
+        }
+        stopImportPreview()
+        _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = candidateKey)
+        viewModelScope.launch(Dispatchers.IO) {
+            val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
+            if (directUrl.isNullOrBlank()) {
+                _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = null)
+                _feedbackMessage.value = "No se pudo preescuchar este candidato"
+                return@launch
+            }
+            playSnippetUrl(previewKey = candidateKey, streamUrl = directUrl)
+        }
+    }
+
+    private fun playSnippetUrl(previewKey: String, streamUrl: String) {
+        stopImportPreview()
+        if (playerState.value.isPlaying) {
+            app.playerController.togglePlayPause()
+        }
+        _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = previewKey)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .build()
+                    )
+                    setDataSource(streamUrl)
+                    setOnPreparedListener { player ->
+                        player.start()
+                        _spotifyImportState.value = _spotifyImportState.value.copy(
+                            activePreviewKey = previewKey,
+                            loadingPreviewKey = null
+                        )
+                    }
+                    setOnCompletionListener {
+                        stopImportPreview()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        stopImportPreview()
+                        true
+                    }
+                    prepareAsync()
+                }
+                previewPlayer = mp
+                previewAutoStopJob?.cancel()
+                previewAutoStopJob = viewModelScope.launch {
+                    delay(28_000L)
+                    stopImportPreview()
+                }
+            } catch (_: Throwable) {
+                stopImportPreview()
+            }
+        }
+    }
+
+    fun stopImportPreview() {
+        previewAutoStopJob?.cancel()
+        previewAutoStopJob = null
+        runCatching {
+            previewPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        }
+        previewPlayer = null
+        val cur = _spotifyImportState.value
+        if (cur.activePreviewKey != null || cur.loadingPreviewKey != null) {
+            _spotifyImportState.value = cur.copy(activePreviewKey = null, loadingPreviewKey = null)
+        }
+    }
+
+    fun confirmSpotifyPlaylistImport(targetFolder: String, playlistName: String) {
+        val state = _spotifyImportState.value
+        if (state.items.isEmpty()) return
+        stopImportPreview()
+        _spotifyImportState.value = SpotifyImportUiState(isOpen = false)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val safeFolder = VaultPathPolicy.sanitizeFolderName(targetFolder) ?: app.vaultPolicy.singlesFolderName
+            val cleanPlName = playlistName.trim().ifBlank { state.playlistTitle.ifBlank { "Playlist Spotify" } }
+            val now = System.currentTimeMillis()
+            val playlistDao = app.database.userPlaylistDao()
+
+            // Crear o reutilizar la playlist virtual destino
+            val existingPl = playlistDao.getPlaylistsOnce()
+                .firstOrNull { !it.isFavorites && it.name.equals(cleanPlName, ignoreCase = true) }
+            val playlistId = existingPl?.id ?: playlistDao.insertPlaylist(
+                UserPlaylistEntity(
+                    name = cleanPlName,
+                    isFavorites = false,
+                    sortMode = UserPlaylistEntity.SORT_CUSTOM,
+                    createdAtMillis = now,
+                    updatedAtMillis = now
+                )
+            )
+
+            val orderedTokens = mutableListOf<String>()
+            val immediateVaultPaths = mutableListOf<String>()
+            val downloadsToEnqueue = mutableListOf<Pair<String, ImportedSourceTrack>>()
+            val baseAudioConfig = config.value.copy(
+                mode = MediaMode.AUDIO,
+                customFolder = safeFolder.takeUnless { it.equals(app.vaultPolicy.singlesFolderName, ignoreCase = true) }
+            )
+
+            for (item in state.items) {
+                if (item.bucket == ImportItemBucket.IN_VAULT && !item.vaultMatchPath.isNullOrBlank()) {
+                    orderedTokens += "PATH:${item.vaultMatchPath}"
+                    immediateVaultPaths += item.vaultMatchPath
+                } else if (item.isSelectedForDownload && item.selectedCandidate != null) {
+                    val cand = item.selectedCandidate
+                    val vid = cand.videoId.ifBlank { UrlExtractor.extractYouTubeVideoId(cand.url).orEmpty() }
+                    if (vid.isNotBlank()) {
+                        orderedTokens += "VID:$vid"
+                        downloadsToEnqueue += (cand.url to item.source)
+                    }
+                }
+            }
+
+            if (immediateVaultPaths.isNotEmpty()) {
+                playlistDao.replaceOrder(playlistId, immediateVaultPaths.distinct(), now)
+            }
+
+            if (downloadsToEnqueue.isNotEmpty()) {
+                pendingSpotifyPlans += PendingSpotifyPlaylistPlan(playlistId, orderedTokens)
+                // Descargar portadas oficiales HD de Spotify en segundo plano y registrar metadatos limpios
+                for ((url, spTrack) in downloadsToEnqueue) {
+                    val vid = UrlExtractor.extractYouTubeVideoId(url) ?: continue
+                    val hdCoverUrl = app.spotifyImportRepo.fetchOfficialTrackCoverUrl(spTrack.sourceId)
+                        ?: spTrack.coverUrl
+                    val coverFile = if (!hdCoverUrl.isNullOrBlank()) {
+                        app.coverArtStore.saveCoverFromUrl("sp_${spTrack.sourceId}", hdCoverUrl)
+                    } else null
+                    pendingSpotifyMetaByVideoId[vid] = PendingSpotifyTrackMeta(
+                        track = spTrack,
+                        playlistId = playlistId,
+                        targetFolder = safeFolder,
+                        coverPath = coverFile?.absolutePath
+                    )
+                }
+                app.enqueueDownloads(downloadsToEnqueue.map { it.first }, baseAudioConfig)
+            }
+
+            refreshLibraryInternal(skipIndexing = true)
+            _selectedTab.value = if (downloadsToEnqueue.isNotEmpty()) VaultTab.QUEUE else VaultTab.VAULT
+            _feedbackMessage.value = when {
+                downloadsToEnqueue.isNotEmpty() && immediateVaultPaths.isNotEmpty() ->
+                    "Playlist '$cleanPlName': ${immediateVaultPaths.size} de Bóveda + ${downloadsToEnqueue.size} audio(s) en cola"
+                downloadsToEnqueue.isNotEmpty() ->
+                    "Descargando ${downloadsToEnqueue.size} audio(s) para playlist '$cleanPlName'"
+                else ->
+                    "Playlist '$cleanPlName' creada con ${immediateVaultPaths.size} pista(s) de tu Bóveda"
+            }
+        }
+    }
+
+    private fun applyPendingSpotifyMetadataIfAny() {
+        if (pendingSpotifyMetaByVideoId.isEmpty() && pendingSpotifyPlans.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val indexed = runCatching { app.database.downloadedMediaDao().getAll() }.getOrDefault(emptyList())
+            val pathByVid = indexed
+                .filter { it.videoId.isNotBlank() && File(it.filePath).isFile }
+                .associate { it.videoId to it.filePath }
+            if (pathByVid.isEmpty()) return@launch
+
+            val metaDao = app.database.localMediaMetadataDao()
+            val now = System.currentTimeMillis()
+            var appliedMeta = false
+
+            for ((vid, pending) in pendingSpotifyMetaByVideoId.entries.toList()) {
+                val path = pathByVid[vid] ?: continue
+                val file = File(path)
+                val existing = metaDao.getByPath(path)
+                metaDao.upsert(
+                    LocalMediaMetadataEntity(
+                        filePath = path,
+                        fileSizeBytes = file.length(),
+                        lastModifiedMillis = file.lastModified(),
+                        durationMs = existing?.durationMs?.takeIf { it > 0L } ?: pending.track.durationMs,
+                        artist = pending.track.artists.ifBlank { pending.track.primaryArtist }.takeIf { it.isNotBlank() },
+                        album = pending.track.album ?: existing?.album,
+                        cleanTitle = pending.track.cleanTitle.ifBlank { pending.track.rawTitle },
+                        variantTag = pending.track.variantTag ?: existing?.variantTag,
+                        customCoverPath = pending.coverPath ?: existing?.customCoverPath,
+                        mimeType = existing?.mimeType,
+                        sourceType = LocalMediaMetadataEntity.SOURCE_VAULT,
+                        isHidden = false,
+                        indexedAtMillis = now
+                    )
+                )
+                pendingSpotifyMetaByVideoId.remove(vid)
+                appliedMeta = true
+            }
+
+            // Reordenar playlists virtuales creadas desde Spotify respetando el orden exacto original
+            val playlistDao = app.database.userPlaylistDao()
+            for (plan in pendingSpotifyPlans.toList()) {
+                val resolvedPaths = plan.orderedTokens.mapNotNull { token ->
+                    when {
+                        token.startsWith("PATH:") -> token.removePrefix("PATH:")
+                        token.startsWith("VID:") -> pathByVid[token.removePrefix("VID:")]
+                        else -> null
+                    }
+                }.distinct()
+                if (resolvedPaths.isNotEmpty()) {
+                    playlistDao.replaceOrder(plan.playlistId, resolvedPaths, now)
+                }
+                val allResolved = plan.orderedTokens.none { it.startsWith("VID:") && pathByVid[it.removePrefix("VID:")] == null }
+                if (allResolved) {
+                    pendingSpotifyPlans.remove(plan)
+                }
+            }
+
+            if (appliedMeta) {
+                com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
+                app.notifyCoverArtUpdated()
+                refreshLibraryInternal(skipIndexing = true)
+            }
+        }
+    }
+
+    // --- Respaldo y restauración portable `.ytdw-backup` (v0.4.0) ---
+
+    fun exportVaultBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.backupRepo.exportToUri(uri, BuildConfig.VERSION_NAME)
+                .onSuccess { summary ->
+                    _feedbackMessage.value =
+                        "Respaldo guardado: ${summary.playlistCount} playlist(s), ${summary.metadataCount} metadatos y ${summary.lyricsCount} letra(s)"
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = "Error al exportar respaldo: ${err.message}"
+                }
+        }
+    }
+
+    fun importVaultBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.backupRepo.importFromUri(uri)
+                .onSuccess { summary ->
+                    refreshLibraryInternal(skipIndexing = true)
+                    _feedbackMessage.value =
+                        "Respaldo restaurado: ${summary.playlistsRestored} playlist(s), ${summary.metadataRestored} metadatos y ${summary.lyricsRestored} letra(s)"
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = "Error al importar respaldo: ${err.message}"
+                }
+        }
+    }
+
+    override fun onCleared() {
+        stopImportPreview()
+        super.onCleared()
     }
 
     fun clearFeedback() {

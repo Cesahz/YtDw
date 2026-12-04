@@ -213,6 +213,7 @@ fun VaultScreen(
     onUpdateTrackCover: (VaultMediaItem, Uri) -> Unit = { _, _ -> },
     onRestoreOriginalCover: (VaultMediaItem) -> Unit = {},
     onDiscoverAudioFolders: suspend (includeVideo: Boolean, minAudioDurationSec: Int, excludeNoisyFolders: Boolean) -> List<DetectedLocalAudioFolder> = { _, _, _ -> emptyList() },
+    onOpenSpotifyImporter: () -> Unit = {},
     onPreviewMetadataCleanup: () -> List<MetadataCleanProposal> = { emptyList() },
     onApplyMetadataCleanup: (List<MetadataCleanProposal>) -> Unit = {}
 ) {
@@ -1325,6 +1326,16 @@ fun VaultScreen(
                     onClick = {
                         showAddMenuSheet = false
                         openExplorerFor(openedFolder, null)
+                    }
+                )
+                SheetActionRow(
+                    title = "Importar playlist de Spotify",
+                    subtitle = "Solo audio con portada oficial, Bóveda primero, preescucha 30 s e iterador de versiones",
+                    icon = Icons.Rounded.MusicNote,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        showAddMenuSheet = false
+                        onOpenSpotifyImporter()
                     }
                 )
                 SheetActionRow(

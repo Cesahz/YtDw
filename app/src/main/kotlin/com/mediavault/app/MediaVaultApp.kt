@@ -9,7 +9,9 @@ import com.mediavault.app.data.DownloadRecordEntity
 import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.data.LocalMetadataIndexer
 import com.mediavault.app.data.LyricsRepository
+import com.mediavault.app.data.SpotifyPlaylistRepository
 import com.mediavault.app.data.UserPlaylistEntity
+import com.mediavault.app.data.VaultBackupRepository
 import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
 import com.mediavault.app.engine.AndroidEngineBridge
@@ -72,6 +74,10 @@ class MediaVaultApp : Application() {
         private set
     lateinit var lyricsRepo: LyricsRepository
         private set
+    lateinit var spotifyImportRepo: SpotifyPlaylistRepository
+        private set
+    lateinit var backupRepo: VaultBackupRepository
+        private set
     lateinit var engineBridge: AndroidEngineBridge
         private set
     lateinit var searchRepo: YouTubeSearchRepository
@@ -106,6 +112,8 @@ class MediaVaultApp : Application() {
         libraryRepo = VaultLibraryRepository(this, vaultPolicy)
         metadataIndexer = LocalMetadataIndexer(database.localMediaMetadataDao())
         lyricsRepo = LyricsRepository(database.lyricsCacheDao())
+        spotifyImportRepo = SpotifyPlaylistRepository()
+        backupRepo = VaultBackupRepository(this, database, configRepo)
         engineBridge = AndroidEngineBridge(
             context = this,
             policy = vaultPolicy,
