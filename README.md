@@ -1,6 +1,6 @@
 <div align="center">
 
-![YtDw](docs/assets/banner.jpg)
+![YtDw](docs/assets/banner.gif)
 
 # YtDw
 
@@ -9,9 +9,10 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://developer.android.com)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
+[![Obtainium](https://img.shields.io/badge/Obtainium-GitHub%20Releases-6C47FF?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Cesahz/YtDw)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión (v0.3.2)](docs/releases/v0.3.2.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión (v0.4.0)](docs/releases/v0.4.0.md) · [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -35,9 +36,11 @@
   - **Menú offline `⋮`**: acceso directo desde cualquier pista local en reproducción a **Recortar clip**, **Compartir archivo**, **Mover a otra carpeta** y **Detalles del archivo**.
 - **Clip Studio en pantalla completa (en línea y local)**:
   - Editor de recortes con vista previa superior 100 % despejada, línea de tiempo interactiva con aguja `playhead`, manijas arrastrables, **Inicio aquí** / **Fin aquí**, ajuste fino `-1 s` / `+1 s`, vista previa en bucle y selección entre corte rápido sin recodificar o corte exacto.
-- **Descarga flexible y protección contra duplicados**:
-  - Extracción de audio (`M4A`, `OPUS`, `MP3` de `128` a `320 kbps`) y video `MP4` (`360p` hasta máxima resolución) configurable globalmente en **Ajustes → Descargas** o por elemento individual.
-  - Detección previa de duplicados con opciones de omitir, copiar o mover localmente sin volver a descargar, cancelación nativa instantánea y progreso en MB reales en **Cola** y notificaciones.
+- **Descarga flexible, Importador Inteligente y Complementos**:
+  - Extracción de audio (`M4A`, `OPUS`, `MP3` de `128` a `320 kbps`) y video `MP4` (`360p` hasta máxima resolución), hasta **4 descargas simultáneas** configurables en **Ajustes → Descargas**, detección previa de duplicados, deduplicación en vuelo, reintento masivo de fallidas y progreso en MB reales.
+  - **Importador Inteligente de Playlists**: importa playlists públicas por enlace (Spotify) o archivos `.csv`/`.txt` sin límite de 100 canciones (con autodetección de Exportify), reutilizando primero la Bóveda offline, respetando artista/variante, con preescucha rápida e iterador de versiones.
+  - **Complementos opcionales (Ajustes → Complementos)**: SponsorBlock para YouTube, normalización de volumen (`loudnorm` EBU R128) y escáner bajo demanda de portadas HD.
+  - **Respaldo portable (`.ytdw-backup`)**: exporta y restaura playlists virtuales, metadatos, letras cacheadas, carpetas vinculadas y preferencias en segundos.
 - **Bóveda inteligente y playlists virtuales (`Download/YtDw/`)**:
   - Organización por pestañas (**Carpetas**, **Canciones**, **Playlists**, **Videos**, **Clips**) con selector interno **`Todo | Canciones | Videos`** dentro de carpetas abiertas, insignias explícitas de audio/video/variante, playlists virtuales con 0 bytes duplicados, orden manual persistente por arrastre, **Favoritas** y continuidad automática de sesión.
   - Explorador local OLED con **detección automática de todas las carpetas con música del teléfono** (vinculación en 1 toque o masiva) y escudo anti-basura configurable en **Ajustes → Almacenamiento** y en vivo al importar.
@@ -69,7 +72,7 @@ Download/YtDw/
 
 ## Instalación
 
-1. Abrir la sección [**Releases**](https://github.com/Cesahz/YtDw/releases) y descargar `YtDw-v0.3.2-arm64-v8a.apk` (Android 8.0 o superior, arquitectura `arm64-v8a`).
+1. Abrir la sección [**Releases**](https://github.com/Cesahz/YtDw/releases) y descargar `YtDw-v0.4.0-arm64-v8a.apk` (Android 8.0 o superior, arquitectura `arm64-v8a`), o añadir el repositorio directamente en **Obtainium**.
 2. Instalar el APK en el dispositivo y conceder el permiso de almacenamiento cuando se solicite.
 3. Para actualizaciones futuras, abrir **Ajustes → Actualizaciones → Buscar actualización** (descarga automática de parche delta reducido cuando esté disponible).
 

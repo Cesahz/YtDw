@@ -450,7 +450,7 @@ internal fun SpotifyPlaylistImporterDialog(
                     }
                 }
 
-                // Pestañas de clasificación: Todas | Listas | En Bóveda | Revisar
+                // Pestañas de clasificación: Todas | Revisar (destacada si > 0) | Listas | En Bóveda
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -465,23 +465,85 @@ internal fun SpotifyPlaylistImporterDialog(
                         ImportFilterTab.IN_VAULT to inVaultCount,
                         ImportFilterTab.REVIEW to reviewCount
                     )
-                    ImportFilterTab.entries.forEach { tab ->
+                    val orderedTabs = if (reviewCount > 0) {
+                        listOf(
+                            ImportFilterTab.ALL,
+                            ImportFilterTab.REVIEW,
+                            ImportFilterTab.EXACT,
+                            ImportFilterTab.IN_VAULT
+                        )
+                    } else {
+                        ImportFilterTab.entries
+                    }
+                    orderedTabs.forEach { tab ->
                         val selected = activeFilter == tab
+                        val isAlertReview = tab == ImportFilterTab.REVIEW && reviewCount > 0 && !selected
+                        val reviewAmber = Color(0xFFF59E0B)
                         Surface(
                             modifier = Modifier.clickable { activeFilter = tab },
                             shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = when {
+                                selected -> MaterialTheme.colorScheme.primary
+                                isAlertReview -> reviewAmber.copy(alpha = 0.18f)
+                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                             border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                width = if (selected || isAlertReview) 1.2.dp else 1.dp,
+                                color = when {
+                                    selected -> MaterialTheme.colorScheme.primary
+                                    isAlertReview -> reviewAmber.copy(alpha = 0.7f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                }
                             )
                         ) {
                             Text(
                                 text = "${tab.label} (${counts[tab] ?: 0})",
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (selected || isAlertReview) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    selected -> MaterialTheme.colorScheme.onPrimary
+                                    isAlertReview -> reviewAmber
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Acceso directo visible cuando hay pistas pendientes de revisión
+                if (activeFilter != ImportFilterTab.REVIEW && reviewCount > 0 && !state.isMatchingTracks) {
+                    val reviewAmber = Color(0xFFF59E0B)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clickable { activeFilter = ImportFilterTab.REVIEW },
+                        shape = MaterialTheme.shapes.medium,
+                        color = reviewAmber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, reviewAmber.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$reviewCount pista(s) para revisar y preescuchar antes de descargar",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Revisar",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = reviewAmber
                             )
                         }
                     }

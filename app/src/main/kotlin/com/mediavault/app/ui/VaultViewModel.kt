@@ -2625,8 +2625,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val spotifyImportState: StateFlow<SpotifyImportUiState> = _spotifyImportState.asStateFlow()
 
     private var spotifyAnalyzeJob: Job? = null
+    private var previewPrefetchJob: Job? = null
     private var previewExoPlayer: ExoPlayer? = null
     private var previewAutoStopJob: Job? = null
+    private var activeDetectedCsvFilePath: String? = null
+    private val previewStreamUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val pendingSpotifyMetaByVideoId = java.util.concurrent.ConcurrentHashMap<String, PendingSpotifyTrackMeta>()
     private val pendingSpotifyPlans = java.util.concurrent.CopyOnWriteArrayList<PendingSpotifyPlaylistPlan>()
     private val dismissedCsvPaths = Collections.synchronizedSet(HashSet<String>())
@@ -2650,6 +2653,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissSpotifyImporter() {
         spotifyAnalyzeJob?.cancel()
+        previewPrefetchJob?.cancel()
+        previewStreamUrlCache.clear()
+        activeDetectedCsvFilePath = null
         stopImportPreview()
         _spotifyImportState.value = SpotifyImportUiState(isOpen = false)
     }
@@ -2712,7 +2718,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         dismissedCsvPaths.add(path)
+        activeDetectedCsvFilePath = path
         spotifyAnalyzeJob?.cancel()
+        previewPrefetchJob?.cancel()
         stopImportPreview()
         _spotifyImportState.value = SpotifyImportUiState(
             isOpen = true,
@@ -2924,6 +2932,41 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         _spotifyImportState.update { it.copy(isMatchingTracks = false) }
+        prefetchReviewPreviewStreams()
+    }
+
+    /**
+     * Precarga en segundo plano (concurrencia controlada Semaphore(2)) las URLs de audio directo
+     * de los primeros candidatos en "Revisar" para que la preescucha responda al instante sin
+     * saturar la red ni disparar límites HTTP 429.
+     */
+    private fun prefetchReviewPreviewStreams() {
+        previewPrefetchJob?.cancel()
+        val reviewUrls = _spotifyImportState.value.items
+            .asSequence()
+            .filter { it.bucket == ImportItemBucket.NEEDS_REVIEW || it.bucket == ImportItemBucket.NOT_FOUND }
+            .mapNotNull { it.selectedCandidate?.url }
+            .distinct()
+            .filter { !previewStreamUrlCache.containsKey(it) }
+            .take(6)
+            .toList()
+        if (reviewUrls.isEmpty()) return
+
+        previewPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            val sem = Semaphore(2)
+            reviewUrls.map { ytUrl ->
+                async {
+                    sem.withPermit {
+                        if (!_spotifyImportState.value.isOpen) return@withPermit
+                        if (previewStreamUrlCache.containsKey(ytUrl)) return@withPermit
+                        val resolved = app.engineBridge.resolvePlayableStream(ytUrl, audioOnly = true)
+                        if (!resolved.isNullOrBlank()) {
+                            previewStreamUrlCache[ytUrl] = resolved
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
     }
 
     fun toggleSpotifyImportItem(trackIndex: Int) {
@@ -3017,6 +3060,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         stopImportPreview()
+        val cached = previewStreamUrlCache[youtubeUrl]
+        if (!cached.isNullOrBlank()) {
+            playSnippetUrl(previewKey = candidateKey, streamUrl = cached)
+            return
+        }
         _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = candidateKey)
         viewModelScope.launch(Dispatchers.IO) {
             val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
@@ -3025,6 +3073,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackMessage.value = "No se pudo preescuchar este candidato"
                 return@launch
             }
+            previewStreamUrlCache[youtubeUrl] = directUrl
             playSnippetUrl(previewKey = candidateKey, streamUrl = directUrl)
         }
     }
@@ -3094,10 +3143,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmSpotifyPlaylistImport(targetFolder: String, playlistName: String) {
         val state = _spotifyImportState.value
         if (state.items.isEmpty()) return
+        val csvPathToCleanup = activeDetectedCsvFilePath
+        activeDetectedCsvFilePath = null
+        previewPrefetchJob?.cancel()
+        previewStreamUrlCache.clear()
         stopImportPreview()
         _spotifyImportState.value = SpotifyImportUiState(isOpen = false)
 
         viewModelScope.launch(Dispatchers.IO) {
+            // Eliminar automáticamente el .csv temporal de Spotify/Exportify en Download/ para no acumular basura
+            if (!csvPathToCleanup.isNullOrBlank()) {
+                runCatching {
+                    val csvFile = File(csvPathToCleanup)
+                    if (csvFile.isFile &&
+                        csvFile.extension.equals("csv", ignoreCase = true) &&
+                        PlaylistCsvParser.looksLikePlaylistCsv(csvFile.readText(Charsets.UTF_8))
+                    ) {
+                        csvFile.delete()
+                    }
+                }
+            }
             val safeFolder = VaultPathPolicy.sanitizeFolderName(targetFolder) ?: app.vaultPolicy.singlesFolderName
             val cleanPlName = playlistName.trim().ifBlank { state.playlistTitle.ifBlank { "Playlist Spotify" } }
             val now = System.currentTimeMillis()
