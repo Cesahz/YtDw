@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -332,7 +333,8 @@ internal fun VirtualPlaylistDetailView(
     onAddTracks: (List<String>) -> Unit,
     onRenamePlaylist: (String) -> Unit,
     onDeletePlaylist: () -> Unit,
-    onExportM3u8: () -> Unit
+    onExportM3u8: () -> Unit,
+    onSyncPlaylist: () -> Unit = {}
 ) {
     var showAddTracksSheet by remember(playlist.id) { mutableStateOf(false) }
     var showOptionsSheet by remember(playlist.id) { mutableStateOf(false) }
@@ -682,6 +684,20 @@ internal fun VirtualPlaylistDetailView(
                     }
                 )
                 if (!playlist.isFavorites) {
+                    SheetActionRow(
+                        title = "Sincronizar playlist",
+                        subtitle = if (!playlist.sourceUrl.isNullOrBlank()) {
+                            "Busca canciones nuevas en origen sin borrar tus archivos locales"
+                        } else {
+                            "Compara con un enlace de Spotify o archivo .csv nuevo"
+                        },
+                        icon = Icons.Rounded.Sync,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            showOptionsSheet = false
+                            onSyncPlaylist()
+                        }
+                    )
                     SheetActionRow(
                         title = "Renombrar playlist",
                         subtitle = "Cambiar el nombre sin modificar tus archivos",

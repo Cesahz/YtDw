@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -106,6 +107,8 @@ import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.model.VideoQuality
+import com.mediavault.core.stats.ListeningStatsSummary
+import com.mediavault.core.stats.StatsTimeWindow
 import com.mediavault.core.update.ChangelogEntry
 
 @Composable
@@ -142,6 +145,9 @@ fun SettingsScreen(
     isScanningMissingCovers: Boolean = false,
     coverScanProgress: Pair<Int, Int> = 0 to 0,
     onScanMissingHdCovers: () -> Unit = {},
+    listeningStats: ListeningStatsSummary = ListeningStatsSummary(StatsTimeWindow.ALL_TIME),
+    selectedStatsWindow: StatsTimeWindow = StatsTimeWindow.ALL_TIME,
+    onSelectStatsWindow: (StatsTimeWindow) -> Unit = {},
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -207,6 +213,7 @@ fun SettingsScreen(
                     appUpdateState = appUpdateState,
                     freeStorageGb = freeStorageGb,
                     hasStoragePermission = hasStoragePermission,
+                    totalPlaysCount = listeningStats.totalPlays,
                     onSelectSection = onSelectSection
                 )
 
@@ -216,6 +223,13 @@ fun SettingsScreen(
                     coverScanProgress = coverScanProgress,
                     onUpdateConfig = onUpdateConfig,
                     onScanMissingHdCovers = onScanMissingHdCovers,
+                    onBack = { onSelectSection(SettingsSection.HUB) }
+                )
+
+                SettingsSection.STATS -> ListeningStatsSubScreen(
+                    summary = listeningStats,
+                    selectedWindow = selectedStatsWindow,
+                    onSelectWindow = onSelectStatsWindow,
                     onBack = { onSelectSection(SettingsSection.HUB) }
                 )
 
@@ -310,6 +324,7 @@ private fun SettingsHub(
     appUpdateState: AppUpdateState,
     freeStorageGb: Double,
     hasStoragePermission: Boolean,
+    totalPlaysCount: Int = 0,
     onSelectSection: (SettingsSection) -> Unit
 ) {
     ScreenTitle(
@@ -392,6 +407,17 @@ private fun SettingsHub(
             }
         }
     }
+
+    SettingsCategoryRow(
+        title = "Estadísticas de escucha",
+        subtitle = if (totalPlaysCount > 0) {
+            "$totalPlaysCount reproducción(es) • Tu historial de por vida"
+        } else {
+            "Tu historial personal local por semana, mes, año o de por vida"
+        },
+        icon = Icons.Rounded.BarChart,
+        onClick = { onSelectSection(SettingsSection.STATS) }
+    )
 
     val videoQualityShort = config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máx"
     SettingsCategoryRow(

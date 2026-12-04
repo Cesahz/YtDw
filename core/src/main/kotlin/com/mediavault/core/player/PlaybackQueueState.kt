@@ -18,7 +18,8 @@ data class PlayableTrack(
     val thumbnailUrl: String? = null,
     val originalUrl: String? = null,
     val videoId: String? = null,
-    val folderName: String? = null
+    val folderName: String? = null,
+    val isEphemeral: Boolean = false
 )
 
 /**

@@ -429,6 +429,7 @@ fun PlayerOverlay(
     onDownloadOnlineClip: (PlayableTrack, MediaMode, ClipRange) -> Unit = { _, _, _ -> },
     onTrimLocalTrack: (PlayableTrack, ClipRange, Boolean) -> Unit = { _, _, _ -> },
     onMoveLocalTrack: (PlayableTrack, String) -> Unit = { _, _ -> },
+    onSaveEphemeralToVault: (PlayableTrack) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
     onAddTrackToPlaylist: (Long, String) -> Unit = { _, _ -> },
     onCreatePlaylistWithTrack: (String, String) -> Unit = { _, _ -> },
@@ -795,6 +796,10 @@ fun PlayerOverlay(
             onMoveToFolder = { targetFolder ->
                 showOfflineOptionsSheet = false
                 onMoveLocalTrack(track, targetFolder)
+            },
+            onSaveEphemeralToVault = {
+                showOfflineOptionsSheet = false
+                onSaveEphemeralToVault(track)
             },
             onCreateFolder = { folderName ->
                 onCreateFolder(if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO, folderName)
@@ -3473,6 +3478,7 @@ private fun OfflineTrackOptionsSheet(
     onCreatePlaylist: (String) -> Unit,
     onOpenClipTrimmer: () -> Unit,
     onMoveToFolder: (String) -> Unit,
+    onSaveEphemeralToVault: () -> Unit = {},
     onCreateFolder: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -3508,7 +3514,11 @@ private fun OfflineTrackOptionsSheet(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = track.folderName?.takeIf { it.isNotBlank() }?.let { "Carpeta actual: $it" } ?: "Bóveda local",
+                text = when {
+                    track.isEphemeral -> "Reproducción externa (sin guardar en Bóveda)"
+                    !track.folderName.isNullOrBlank() -> "Carpeta actual: ${track.folderName}"
+                    else -> "Bóveda local"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -3518,16 +3528,26 @@ private fun OfflineTrackOptionsSheet(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
             )
 
-            SheetActionRow(
-                title = if (isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
-                subtitle = "Sin duplicar el archivo en disco",
-                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                onClick = {
-                    onToggleFavorite()
-                    onDismiss()
-                }
-            )
+            if (track.isEphemeral) {
+                SheetActionRow(
+                    title = "Guardar en Bóveda",
+                    subtitle = "Copia este archivo a tu Bóveda (carpeta General) para conservarlo",
+                    icon = Icons.Rounded.Download,
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = onSaveEphemeralToVault
+                )
+            } else {
+                SheetActionRow(
+                    title = if (isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
+                    subtitle = "Sin duplicar el archivo en disco",
+                    icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    onClick = {
+                        onToggleFavorite()
+                        onDismiss()
+                    }
+                )
+            }
 
             SheetActionRow(
                 title = "Añadir a playlist",

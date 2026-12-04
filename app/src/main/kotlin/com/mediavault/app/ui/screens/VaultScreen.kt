@@ -204,6 +204,7 @@ fun VaultScreen(
     onReorderPlaylistTrack: (Long, Int, Int) -> Unit = { _, _, _ -> },
     onPlayVirtualPlaylist: (UserPlaylistUi, Int, Boolean) -> Unit = { _, _, _ -> },
     onExportVirtualPlaylistM3u8: (UserPlaylistUi) -> Unit = {},
+    onSyncVirtualPlaylist: (UserPlaylistUi) -> Unit = {},
     onImportLocalFilesToFolder: (List<String>, String, Boolean) -> Unit = { _, _, _ -> },
     onLinkLocalFolder: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onUnlinkLocalFolder: (String) -> Unit = {},
@@ -507,7 +508,8 @@ fun VaultScreen(
                 onAddTracks = { paths -> onAddTracksToPlaylist(openedPlaylist.id, paths) },
                 onRenamePlaylist = { newName -> onRenameVirtualPlaylist(openedPlaylist.id, newName) },
                 onDeletePlaylist = { onDeleteVirtualPlaylist(openedPlaylist.id) },
-                onExportM3u8 = { onExportVirtualPlaylistM3u8(openedPlaylist) }
+                onExportM3u8 = { onExportVirtualPlaylistM3u8(openedPlaylist) },
+                onSyncPlaylist = { onSyncVirtualPlaylist(openedPlaylist) }
             )
             return
         }

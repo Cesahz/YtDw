@@ -183,6 +183,10 @@ class MainActivity : ComponentActivity() {
                 viewModel.importPlaylistFromCsvUri(uri)
                 return
             }
+            if (mime.startsWith("audio/") || mime.startsWith("video/")) {
+                viewModel.playEphemeralExternalUri(uri, isVideo = mime.startsWith("video/"))
+                return
+            }
         }
 
         if (action == Intent.ACTION_SEND) {
@@ -300,6 +304,8 @@ private fun YtDwRoot(
     val spotifyImportState by viewModel.spotifyImportState.collectAsStateWithLifecycle()
     val isScanningMissingCovers by viewModel.isScanningMissingCovers.collectAsStateWithLifecycle()
     val coverScanProgress by viewModel.coverScanProgress.collectAsStateWithLifecycle()
+    val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
+    val statsWindow by viewModel.statsWindow.collectAsStateWithLifecycle()
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -586,6 +592,7 @@ private fun YtDwRoot(
                                             onReorderPlaylistTrack = viewModel::reorderVirtualPlaylistTrack,
                                             onPlayVirtualPlaylist = viewModel::playVirtualPlaylist,
                                             onExportVirtualPlaylistM3u8 = viewModel::exportVirtualPlaylistM3u8,
+                                            onSyncVirtualPlaylist = viewModel::syncVirtualPlaylist,
                                             onImportLocalFilesToFolder = viewModel::importLocalFilesToFolder,
                                             onLinkLocalFolder = { path, label, includeVideo ->
                                                 viewModel.linkLocalFolder(path, label, includeAudio = true, includeVideo = includeVideo)
@@ -649,6 +656,9 @@ private fun YtDwRoot(
                                             isScanningMissingCovers = isScanningMissingCovers,
                                             coverScanProgress = coverScanProgress,
                                             onScanMissingHdCovers = viewModel::scanMissingHdCovers,
+                                            listeningStats = listeningStats,
+                                            selectedStatsWindow = statsWindow,
+                                            onSelectStatsWindow = viewModel::setStatsWindow,
                                             onSelectSection = viewModel::setSettingsSection,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onThemeChange = viewModel::setThemeMode,
@@ -738,6 +748,7 @@ private fun YtDwRoot(
                 onDownloadOnlineClip = viewModel::downloadOnlineClip,
                 onTrimLocalTrack = viewModel::trimPlayingLocalTrack,
                 onMoveLocalTrack = viewModel::movePlayingLocalTrack,
+                onSaveEphemeralToVault = viewModel::saveEphemeralTrackToVault,
                 onToggleFavorite = viewModel::toggleFavorite,
                 onAddTrackToPlaylist = { playlistId, path ->
                     viewModel.addTracksToPlaylist(playlistId, listOf(path))

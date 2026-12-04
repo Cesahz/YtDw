@@ -987,9 +987,17 @@ class YtDwPlayerController(
                 )
             }
             val player = getOrCreatePlayer()
+            val mediaUri = if (
+                track.sourceUri.startsWith("content://") ||
+                track.sourceUri.startsWith("file://")
+            ) {
+                Uri.parse(track.sourceUri)
+            } else {
+                Uri.fromFile(File(track.sourceUri))
+            }
             val mediaItem = MediaItem.Builder()
                 .setMediaId(track.id)
-                .setUri(Uri.fromFile(File(track.sourceUri)))
+                .setUri(mediaUri)
                 .setMediaMetadata(buildMetadata(track))
                 .build()
             ensureServiceConnected()

@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -16,6 +17,7 @@ import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.DetectedLocalAudioFolder
+import com.mediavault.app.data.ListeningEventEntity
 import com.mediavault.app.data.LocalFileTransferSummary
 import com.mediavault.app.data.LocalMediaMetadataEntity
 import com.mediavault.app.data.LoadedLyrics
@@ -33,12 +35,18 @@ import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.importer.ImportMatchConfidence
 import com.mediavault.core.importer.ImportedPlaylistMetadata
 import com.mediavault.core.importer.ImportedSourceTrack
+import com.mediavault.core.importer.LocalPlaylistTrackSnapshot
 import com.mediavault.core.importer.PlaylistCsvParser
 import com.mediavault.core.importer.PlaylistImportMatcher
+import com.mediavault.core.importer.PlaylistSyncDiffer
 import com.mediavault.core.importer.RankedImportCandidate
 import com.mediavault.core.importer.SpotifyEntityKind
 import com.mediavault.core.importer.VaultMatchIndexItem
 import com.mediavault.core.importer.VersionIteratorMode
+import com.mediavault.core.stats.ListeningEventRecord
+import com.mediavault.core.stats.ListeningStatsCalculator
+import com.mediavault.core.stats.ListeningStatsSummary
+import com.mediavault.core.stats.StatsTimeWindow
 import com.mediavault.core.library.FolderDuplicatePolicy
 import com.mediavault.core.library.FolderDuplicateReport
 import com.mediavault.core.library.FolderFileCandidate
@@ -114,12 +122,15 @@ data class UserPlaylistUi(
     val sortMode: String = UserPlaylistEntity.SORT_CUSTOM,
     val trackPaths: List<String> = emptyList(),
     val coverPath: String? = null,
+    val sourceUrl: String? = null,
+    val lastSyncedAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 )
 
 enum class SettingsSection(val title: String) {
     HUB("Ajustes"),
     ADDONS("Complementos"),
+    STATS("Estadísticas"),
     DOWNLOADS("Descargas"),
     STORAGE("Almacenamiento"),
     UPDATES("Actualizaciones"),
@@ -347,6 +358,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         observeDownloadCompletions()
         observeCoverArtUpdates()
         observePlayerSessionPersistence()
+        observeListeningEvents()
+        refreshListeningStats()
     }
 
     private fun restoreSessionAndLoadLibrary() {
@@ -1628,6 +1641,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 sortMode = pl.sortMode,
                 trackPaths = validPaths,
                 coverPath = cover,
+                sourceUrl = pl.sourceUrl,
+                lastSyncedAtMillis = pl.lastSyncedAtMillis,
                 updatedAtMillis = pl.updatedAtMillis
             )
         }
@@ -3168,7 +3183,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val now = System.currentTimeMillis()
             val playlistDao = app.database.userPlaylistDao()
 
-            // Crear o reutilizar la playlist virtual destino
+            // Crear o reutilizar la playlist virtual destino (guardando sourceUrl para futuras sincronizaciones)
+            val cleanSourceUrl = state.sourceUrl.trim().takeIf { it.startsWith("http") }
             val existingPl = playlistDao.getPlaylistsOnce()
                 .firstOrNull { !it.isFavorites && it.name.equals(cleanPlName, ignoreCase = true) }
             val playlistId = existingPl?.id ?: playlistDao.insertPlaylist(
@@ -3176,13 +3192,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     name = cleanPlName,
                     isFavorites = false,
                     sortMode = UserPlaylistEntity.SORT_CUSTOM,
+                    sourceUrl = cleanSourceUrl,
+                    lastSyncedAtMillis = now,
                     createdAtMillis = now,
                     updatedAtMillis = now
                 )
             )
+            if (existingPl != null && cleanSourceUrl != null) {
+                playlistDao.updateSyncSource(playlistId, cleanSourceUrl, now)
+            } else if (existingPl != null) {
+                playlistDao.updateSyncSource(playlistId, existingPl.sourceUrl, now)
+            }
 
-            val orderedTokens = mutableListOf<String>()
-            val immediateVaultPaths = mutableListOf<String>()
+            // Conservar siempre las pistas ya existentes en la playlist (sincronización no destructiva)
+            val existingPaths = if (existingPl != null) {
+                playlistDao.getEntriesForPlaylistOnce(playlistId).map { it.filePath }
+            } else {
+                emptyList()
+            }
+            val orderedTokens = existingPaths.map { "PATH:$it" }.toMutableList()
+            val immediateVaultPaths = existingPaths.toMutableList()
             val downloadsToEnqueue = mutableListOf<Pair<String, ImportedSourceTrack>>()
             val prefilledMeta = LinkedHashMap<String, Pair<String, String?>>()
             val baseAudioConfig = config.value.copy(
@@ -3470,6 +3499,269 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
         if (appliedMeta) {
             com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
+        }
+    }
+
+    // --- Estadísticas de escucha de por vida, sincronización de playlists y "Abrir con YtDw" (v0.5.0) ---
+
+    private val _statsWindow = MutableStateFlow(StatsTimeWindow.ALL_TIME)
+    val statsWindow: StateFlow<StatsTimeWindow> = _statsWindow.asStateFlow()
+
+    private val _listeningStats = MutableStateFlow(ListeningStatsSummary(StatsTimeWindow.ALL_TIME))
+    val listeningStats: StateFlow<ListeningStatsSummary> = _listeningStats.asStateFlow()
+
+    fun setStatsWindow(window: StatsTimeWindow) {
+        _statsWindow.value = window
+        refreshListeningStats()
+    }
+
+    fun refreshListeningStats() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val rows = runCatching { app.database.listeningEventDao().getAllOnce() }.getOrDefault(emptyList())
+            val records = rows.map {
+                ListeningEventRecord(
+                    trackKey = it.trackKey,
+                    title = it.title,
+                    artist = it.artist,
+                    album = it.album,
+                    durationMs = it.durationMs,
+                    listenedMs = it.listenedMs,
+                    isVideo = it.isVideo,
+                    playedAtMillis = it.playedAtMillis
+                )
+            }
+            _listeningStats.value = ListeningStatsCalculator.compute(
+                events = records,
+                window = _statsWindow.value
+            )
+        }
+    }
+
+    /**
+     * Registra escuchas reales (>= 30 s o >= 50 % en pistas cortas) usando reloj monotónico
+     * sin polling ni despertar CPU con pantalla apagada. Nunca registra pistas efímeras.
+     */
+    private fun observeListeningEvents() {
+        var trackedTrack: PlayableTrack? = null
+        var trackedDurationMs = 0L
+        var playingSinceElapsedMs: Long? = null
+        var accumulatedMs = 0L
+        var recordedCurrent = false
+
+        suspend fun flushIfQualified(track: PlayableTrack?, listenedMs: Long, durationMs: Long) {
+            if (track == null || track.isEphemeral || recordedCurrent) return
+            if (!ListeningStatsCalculator.qualifiesAsRealListen(listenedMs, durationMs)) return
+            recordedCurrent = true
+            val vaultMatch = _libraryState.value.items.firstOrNull { it.path == track.sourceUri }
+            val cleanTitle = vaultMatch?.displayTitle?.takeIf { it.isNotBlank() } ?: track.title
+            val cleanArtist = vaultMatch?.artist?.takeIf { it.isNotBlank() }
+                ?: track.subtitle.takeUnless {
+                    it.isBlank() || it.equals("Bóveda", ignoreCase = true) || it.equals("General", ignoreCase = true)
+                }.orEmpty()
+            val trackKey = ListeningStatsCalculator.buildTrackKey(
+                title = cleanTitle,
+                artist = cleanArtist,
+                videoId = track.videoId,
+                fallbackPath = track.sourceUri
+            )
+            runCatching {
+                app.database.listeningEventDao().insert(
+                    ListeningEventEntity(
+                        trackKey = trackKey,
+                        title = cleanTitle,
+                        artist = cleanArtist,
+                        album = vaultMatch?.album,
+                        durationMs = durationMs.coerceAtLeast(0L),
+                        listenedMs = listenedMs.coerceAtLeast(0L),
+                        isVideo = track.isVideo,
+                        playedAtMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+            refreshListeningStats()
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            playerState.collect { st ->
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val current = st.currentTrack
+                if (current?.id != trackedTrack?.id) {
+                    val prevPlayingSince = playingSinceElapsedMs
+                    if (prevPlayingSince != null) {
+                        accumulatedMs += (nowElapsed - prevPlayingSince).coerceAtLeast(0L)
+                    }
+                    flushIfQualified(trackedTrack, accumulatedMs, trackedDurationMs)
+                    trackedTrack = current
+                    trackedDurationMs = st.durationMs
+                    accumulatedMs = 0L
+                    recordedCurrent = false
+                    playingSinceElapsedMs = if (st.isPlaying && current != null) nowElapsed else null
+                } else if (current != null) {
+                    if (st.durationMs > 0L) trackedDurationMs = st.durationMs
+                    if (st.isPlaying) {
+                        if (playingSinceElapsedMs == null) {
+                            playingSinceElapsedMs = nowElapsed
+                        }
+                    } else {
+                        val started = playingSinceElapsedMs
+                        if (started != null) {
+                            accumulatedMs += (nowElapsed - started).coerceAtLeast(0L)
+                            playingSinceElapsedMs = null
+                        }
+                        flushIfQualified(trackedTrack, accumulatedMs, trackedDurationMs)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Sincronización no destructiva de una playlist virtual: compara contra su enlace origen
+     * (o abre el importador CSV/enlace si no tiene URL), encola solo pistas nuevas y JAMÁS borra
+     * canciones que desaparecieron en origen.
+     */
+    fun syncVirtualPlaylist(playlist: UserPlaylistUi) {
+        val sourceUrl = playlist.sourceUrl?.trim().orEmpty()
+        if (sourceUrl.isBlank()) {
+            openSpotifyImporter("")
+            _feedbackMessage.value = "Pega el enlace o importa el .csv actualizado de '${playlist.name}' para añadir canciones nuevas"
+            return
+        }
+
+        spotifyAnalyzeJob?.cancel()
+        previewPrefetchJob?.cancel()
+        stopImportPreview()
+        _spotifyImportState.value = SpotifyImportUiState(
+            isOpen = true,
+            sourceUrl = sourceUrl,
+            playlistTitle = playlist.name,
+            isFetchingPlaylist = true
+        )
+
+        spotifyAnalyzeJob = viewModelScope.launch(Dispatchers.IO) {
+            val fetched = app.spotifyImportRepo.fetchPublicPlaylistOrTrack(sourceUrl)
+            val remoteMeta = fetched.getOrElse { err ->
+                _spotifyImportState.update {
+                    it.copy(
+                        isFetchingPlaylist = false,
+                        errorMessage = err.message ?: "No se pudo sincronizar la playlist desde su enlace origen"
+                    )
+                }
+                return@launch
+            }
+
+            val itemsByPath = _libraryState.value.items.associateBy { it.path }
+            val localSnapshots = playlist.trackPaths.mapNotNull { path ->
+                val item = itemsByPath[path] ?: return@mapNotNull null
+                val cleaned = MetadataCleaner.clean(
+                    rawFileName = item.name,
+                    embeddedTitle = item.cleanTitle,
+                    embeddedArtist = item.artist,
+                    existingVariantTag = item.variantTag
+                )
+                LocalPlaylistTrackSnapshot(
+                    filePath = item.path,
+                    displayTitle = item.displayTitle,
+                    cleanTitle = cleaned.cleanTitle,
+                    artist = cleaned.artist ?: item.artist,
+                    variantTag = cleaned.variantTag ?: item.variantTag,
+                    durationMs = item.durationMs
+                )
+            }
+
+            val diff = PlaylistSyncDiffer.computeDiff(localSnapshots, remoteMeta.tracks)
+            val now = System.currentTimeMillis()
+            runCatching { app.database.userPlaylistDao().updateSyncSource(playlist.id, sourceUrl, now) }
+
+            if (diff.newTracks.isEmpty()) {
+                _spotifyImportState.value = SpotifyImportUiState(isOpen = false)
+                refreshLibraryInternal(skipIndexing = true)
+                _feedbackMessage.value = if (diff.missingOnRemote.isEmpty()) {
+                    "'${playlist.name}' ya está al día (sin canciones nuevas)"
+                } else {
+                    "Sin canciones nuevas • ${diff.missingOnRemote.size} pista(s) ya no están en origen pero siguen intactas en local"
+                }
+                return@launch
+            }
+
+            val missingNotice = if (diff.missingOnRemote.isNotEmpty()) {
+                " • ${diff.missingOnRemote.size} pista(s) desaparecieron en origen pero se conservan intactas en tu teléfono."
+            } else {
+                ""
+            }
+            val syncMeta = remoteMeta.copy(
+                title = playlist.name,
+                tracks = diff.newTracks.mapIndexed { idx, t -> t.copy(index = idx) },
+                note = "Sincronización: ${diff.newTracks.size} pista(s) nueva(s) encontrada(s)$missingNotice"
+            )
+            runPlaylistMatchingPipeline(syncMeta)
+        }
+    }
+
+    /**
+     * Reproduce un audio o video externo abierto desde otra app ("Abrir con YtDw") en modo
+     * efímero sin copiarlo, sin indexarlo en Room y sin ensuciar la Bóveda.
+     */
+    fun playEphemeralExternalUri(uri: Uri, isVideo: Boolean) {
+        val rawName = resolveDisplayNameForUri(uri).orEmpty()
+        val displayTitle = rawName.substringBeforeLast('.').ifBlank {
+            if (isVideo) "Video externo" else "Audio externo"
+        }
+        val track = PlayableTrack(
+            id = "ephemeral_${uri.toString().hashCode()}",
+            title = displayTitle,
+            subtitle = "Archivo externo • Sin guardar en Bóveda",
+            sourceUri = uri.toString(),
+            isLocal = true,
+            isVideo = isVideo,
+            isEphemeral = true
+        )
+        app.playerController.playOfflineQueue(
+            tracks = listOf(track),
+            startIndex = 0,
+            shuffle = false,
+            expandPlayer = true
+        )
+    }
+
+    /**
+     * Copia explícitamente a la Bóveda (carpeta General) un archivo externo que se está
+     * reproduciendo en modo efímero, únicamente si el usuario elige conservarlo.
+     */
+    fun saveEphemeralTrackToVault(track: PlayableTrack) {
+        if (!track.isEphemeral) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val uri = Uri.parse(track.sourceUri)
+            val mode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO
+            val displayName = resolveDisplayNameForUri(uri).orEmpty()
+            val ext = displayName.substringAfterLast('.', "").lowercase()
+                .takeIf { it.length in 2..5 }
+                ?: if (track.isVideo) "mp4" else "m4a"
+            val safeBase = VaultPathPolicy.sanitizeFolderName(track.title) ?: "archivo_${System.currentTimeMillis()}"
+            val targetDir = File(app.vaultPolicy.resolveFolder(mode, null)).apply { mkdirs() }
+            var dest = File(targetDir, "$safeBase.$ext")
+            var suffix = 2
+            while (dest.exists()) {
+                dest = File(targetDir, "${safeBase}_$suffix.$ext")
+                suffix++
+            }
+            val copied = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 32 * 1024)
+                    }
+                } ?: error("No se pudo abrir el archivo")
+                dest.isFile && dest.length() > 0L
+            }.getOrDefault(false)
+
+            if (copied) {
+                app.libraryRepo.scanFiles(listOf(dest.absolutePath))
+                refreshLibraryInternal(skipIndexing = false)
+                _feedbackMessage.value = "Guardado en Bóveda (${app.vaultPolicy.singlesFolderName})"
+            } else {
+                runCatching { if (dest.exists()) dest.delete() }
+                _feedbackMessage.value = "No se pudo guardar el archivo en la Bóveda"
+            }
         }
     }
 

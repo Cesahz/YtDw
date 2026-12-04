@@ -81,6 +81,8 @@ data class UserPlaylistEntity(
     val isFavorites: Boolean = false,
     val sortMode: String = SORT_CUSTOM,
     val coverPath: String? = null,
+    val sourceUrl: String? = null,
+    val lastSyncedAtMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -138,6 +140,29 @@ data class LyricsCacheEntity(
         const val SOURCE_MANUAL: String = "MANUAL"
     }
 }
+
+/**
+ * Historial perpetuo y compacto de escuchas reales (`v5`, migración estrictamente aditiva).
+ * Diseñado para acumular décadas de estadísticas personales sin degradar rendimiento ni depender de nube.
+ */
+@Entity(
+    tableName = "listening_events",
+    indices = [
+        Index(value = ["playedAtMillis"]),
+        Index(value = ["trackKey"])
+    ]
+)
+data class ListeningEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val trackKey: String,
+    val title: String,
+    val artist: String = "",
+    val album: String? = null,
+    val durationMs: Long = 0L,
+    val listenedMs: Long = 0L,
+    val isVideo: Boolean = false,
+    val playedAtMillis: Long
+)
 
 @Dao
 interface DownloadRecordDao {
@@ -226,6 +251,9 @@ interface UserPlaylistDao {
     @Query("UPDATE user_playlists SET updatedAtMillis = :updatedAt WHERE id = :playlistId")
     suspend fun touchPlaylist(playlistId: Long, updatedAt: Long)
 
+    @Query("UPDATE user_playlists SET sourceUrl = :sourceUrl, lastSyncedAtMillis = :syncedAt, updatedAtMillis = :syncedAt WHERE id = :playlistId")
+    suspend fun updateSyncSource(playlistId: Long, sourceUrl: String?, syncedAt: Long)
+
     @Query("DELETE FROM user_playlists WHERE id = :playlistId AND isFavorites = 0")
     suspend fun deletePlaylist(playlistId: Long)
 
@@ -311,6 +339,27 @@ interface LyricsCacheDao {
     suspend fun deleteByKey(cacheKey: String)
 }
 
+@Dao
+interface ListeningEventDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(event: ListeningEventEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(events: List<ListeningEventEntity>)
+
+    @Query("SELECT * FROM listening_events ORDER BY playedAtMillis DESC")
+    suspend fun getAllOnce(): List<ListeningEventEntity>
+
+    @Query("SELECT * FROM listening_events ORDER BY playedAtMillis DESC")
+    fun observeAll(): Flow<List<ListeningEventEntity>>
+
+    @Query("SELECT COUNT(*) FROM listening_events")
+    suspend fun countAll(): Int
+
+    @Query("DELETE FROM listening_events")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         DownloadRecordEntity::class,
@@ -319,9 +368,10 @@ interface LyricsCacheDao {
         UserPlaylistEntity::class,
         PlaylistEntryEntity::class,
         MappedFolderEntity::class,
-        LyricsCacheEntity::class
+        LyricsCacheEntity::class,
+        ListeningEventEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class VaultDatabase : RoomDatabase() {
@@ -331,6 +381,7 @@ abstract class VaultDatabase : RoomDatabase() {
     abstract fun userPlaylistDao(): UserPlaylistDao
     abstract fun mappedFolderDao(): MappedFolderDao
     abstract fun lyricsCacheDao(): LyricsCacheDao
+    abstract fun listeningEventDao(): ListeningEventDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -434,13 +485,37 @@ abstract class VaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `user_playlists` ADD COLUMN `sourceUrl` TEXT")
+                db.execSQL("ALTER TABLE `user_playlists` ADD COLUMN `lastSyncedAtMillis` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `listening_events` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `trackKey` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT,
+                        `durationMs` INTEGER NOT NULL,
+                        `listenedMs` INTEGER NOT NULL,
+                        `isVideo` INTEGER NOT NULL,
+                        `playedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_listening_events_playedAtMillis` ON `listening_events` (`playedAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_listening_events_trackKey` ON `listening_events` (`trackKey`)")
+            }
+        }
+
         fun build(context: Context): VaultDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 VaultDatabase::class.java,
                 "media_vault.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }
