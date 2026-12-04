@@ -8,6 +8,7 @@ import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.DownloadRecordEntity
 import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.data.LocalMetadataIndexer
+import com.mediavault.app.data.LyricsRepository
 import com.mediavault.app.data.UserPlaylistEntity
 import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
@@ -69,6 +70,8 @@ class MediaVaultApp : Application() {
         private set
     lateinit var metadataIndexer: LocalMetadataIndexer
         private set
+    lateinit var lyricsRepo: LyricsRepository
+        private set
     lateinit var engineBridge: AndroidEngineBridge
         private set
     lateinit var searchRepo: YouTubeSearchRepository
@@ -102,6 +105,7 @@ class MediaVaultApp : Application() {
         coverArtStore = LocalCoverArtStore(this, vaultPolicy.coversDir())
         libraryRepo = VaultLibraryRepository(this, vaultPolicy)
         metadataIndexer = LocalMetadataIndexer(database.localMediaMetadataDao())
+        lyricsRepo = LyricsRepository(database.lyricsCacheDao())
         engineBridge = AndroidEngineBridge(
             context = this,
             policy = vaultPolicy,

@@ -31,12 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -97,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.data.VaultSortOrder
+import com.mediavault.app.ui.MetadataCleanProposal
 import com.mediavault.app.ui.UserPlaylistUi
 import com.mediavault.app.ui.VaultLibraryUiState
 import com.mediavault.app.ui.VaultSubTab
@@ -166,6 +170,7 @@ fun VaultScreen(
     onTogglePinFolder: (String) -> Unit = {},
     onChangeSortOrder: (VaultSortOrder) -> Unit = {},
     onCreateFolder: (MediaMode, String) -> Unit,
+    onRenameFolder: (oldName: String, newName: String) -> Unit = { _, _ -> },
     onDeleteFolder: (folderName: String, moveContentsToGeneral: Boolean) -> Unit = { _, _ -> },
     onMoveItem: (VaultMediaItem, String) -> Unit,
     onMoveItems: (List<VaultMediaItem>, String) -> Unit = { items, folder ->
@@ -197,7 +202,9 @@ fun VaultScreen(
     onUnlinkLocalFolder: (String) -> Unit = {},
     onSetMinMappedAudioDurationSec: (Int) -> Unit = {},
     onSetExcludeNoisyFolders: (Boolean) -> Unit = {},
-    onUpdateTrackMetadata: (VaultMediaItem, String, String) -> Unit = { _, _, _ -> }
+    onUpdateTrackMetadata: (VaultMediaItem, String, String) -> Unit = { _, _, _ -> },
+    onPreviewMetadataCleanup: () -> List<MetadataCleanProposal> = { emptyList() },
+    onApplyMetadataCleanup: (List<MetadataCleanProposal>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -224,10 +231,15 @@ fun VaultScreen(
     }
 
     var openedArtist by remember { mutableStateOf<String?>(null) }
+    var folderMediaFilter by remember(openedFolder) { mutableStateOf<MediaMode?>(null) }
     var durationFilter by remember { mutableStateOf(DurationFilter.ALL) }
     var onlyDuplicatesFilter by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showSortSheet by remember { mutableStateOf(false) }
+    var folderToRename by remember { mutableStateOf<AggregatedVaultFolder?>(null) }
+    var renameFolderDraft by remember { mutableStateOf("") }
+    var metadataCleanupPreview by remember { mutableStateOf<List<MetadataCleanProposal>?>(null) }
+    var showUnidentifiedSheet by remember { mutableStateOf(false) }
     var showAddMenuSheet by remember { mutableStateOf(false) }
     var showLocalExplorer by remember { mutableStateOf(false) }
     var explorerTargetFolder by remember { mutableStateOf<String?>(null) }
@@ -383,6 +395,7 @@ fun VaultScreen(
         libraryState.items,
         activeSubTab,
         openedFolder,
+        folderMediaFilter,
         openedArtist,
         query,
         durationFilter,
@@ -400,6 +413,8 @@ fun VaultScreen(
                 VaultSubTab.ARTISTS -> item.mode == MediaMode.AUDIO
             }
             val folderOk = openedFolder == null || activeSubTab != VaultSubTab.FOLDERS || item.folderName == openedFolder
+            val folderMediaOk = openedFolder == null || activeSubTab != VaultSubTab.FOLDERS ||
+                folderMediaFilter == null || item.mode == folderMediaFilter
             val artistOk = openedArtist == null || activeSubTab != VaultSubTab.ARTISTS ||
                 (item.artist?.takeIf { it.isNotBlank() } ?: "Artista desconocido") == openedArtist
             val queryOk = query.isBlank() ||
@@ -409,7 +424,7 @@ fun VaultScreen(
                 item.folderName.contains(query, ignoreCase = true)
             val durationOk = durationFilter.matches(item.durationMs)
             val dupOk = !onlyDuplicatesFilter || item.path in activeDuplicateReport.allDuplicatePaths
-            tabOk && folderOk && artistOk && queryOk && durationOk && dupOk
+            tabOk && folderOk && folderMediaOk && artistOk && queryOk && durationOk && dupOk
         }
         if (onlyDuplicatesFilter && !activeDuplicateReport.isEmpty) {
             val orderByPath = HashMap<String, Int>()
@@ -782,6 +797,60 @@ fun VaultScreen(
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
+        }
+
+        // Switch limpio Todo / Canciones / Videos dentro de carpetas abiertas para separar audio y video sin mezclarlos
+        if (openedFolder != null && activeSubTab == VaultSubTab.FOLDERS && !isSelectionMode) {
+            val folderItemsAll = remember(libraryState.items, openedFolder) {
+                libraryState.items.filter { it.folderName == openedFolder }
+            }
+            val audioCount = remember(folderItemsAll) { folderItemsAll.count { it.mode == MediaMode.AUDIO } }
+            val videoCount = remember(folderItemsAll) { folderItemsAll.count { it.mode == MediaMode.VIDEO } }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val options = listOf(
+                        Triple<MediaMode?, String, Int>(null, "Todo", folderItemsAll.size),
+                        Triple<MediaMode?, String, Int>(MediaMode.AUDIO, "Canciones", audioCount),
+                        Triple<MediaMode?, String, Int>(MediaMode.VIDEO, "Videos", videoCount)
+                    )
+                    options.forEach { (modeOption, label, count) ->
+                        val selected = folderMediaFilter == modeOption
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    folderMediaFilter = modeOption
+                                    selectedPaths = emptySet()
+                                },
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent
+                        ) {
+                            Text(
+                                text = "$label ($count)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Indicadores discretos SOLO cuando hay filtro activo (duración o duplicados)
@@ -1521,6 +1590,42 @@ fun VaultScreen(
                     }
                 }
 
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SheetActionRow(
+                            title = "Limpiar títulos y metadatos",
+                            subtitle = "Quita ruido como (Official Video), y2mate e IDs con vista previa Antes → Después",
+                            icon = Icons.Rounded.AutoFixHigh,
+                            tint = MaterialTheme.colorScheme.primary,
+                            onClick = {
+                                showSortSheet = false
+                                metadataCleanupPreview = onPreviewMetadataCleanup()
+                            }
+                        )
+                        if (libraryState.unidentifiedItems.isNotEmpty()) {
+                            SheetActionRow(
+                                title = "Archivos sin identificar (${libraryState.unidentifiedItems.size})",
+                                subtitle = "Nombres crudos como AUD-... sin etiquetas internas; edítalos rápido",
+                                icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                onClick = {
+                                    showSortSheet = false
+                                    showUnidentifiedSheet = true
+                                }
+                            )
+                        }
+                    }
+                }
+
                 Text(
                     text = "Los filtros permanentes anti-basura de carpetas locales se configuran en Ajustes → Almacenamiento o directamente al importar.",
                     style = MaterialTheme.typography.labelSmall,
@@ -2116,6 +2221,248 @@ fun VaultScreen(
         )
     }
 
+    // Diálogo para renombrar carpeta de la Bóveda
+    folderToRename?.let { folder ->
+        val trimmed = renameFolderDraft.trim()
+        val canSave = trimmed.isNotEmpty() &&
+            !trimmed.equals(folder.name, ignoreCase = false) &&
+            !trimmed.equals("General", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { folderToRename = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = {
+                Text(
+                    text = "Renombrar carpeta",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Todos los archivos, metadatos y playlists virtuales que apuntan a «${folder.name}» se actualizarán automáticamente.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = renameFolderDraft,
+                        onValueChange = { renameFolderDraft = it },
+                        singleLine = true,
+                        label = { Text("Nuevo nombre") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = canSave,
+                    onClick = {
+                        val oldName = folder.name
+                        folderToRename = null
+                        onRenameFolder(oldName, trimmed)
+                    }
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderToRename = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    // Vista previa no destructiva "Antes → Después" del limpiador de metadatos
+    metadataCleanupPreview?.let { proposals ->
+        AlertDialog(
+            onDismissRequest = { metadataCleanupPreview = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = {
+                Text(
+                    text = "Limpiador de títulos y metadatos",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                if (proposals.isEmpty()) {
+                    Text(
+                        text = "Tu biblioteca ya tiene títulos y metadatos limpios. No se detectaron nombres con ruido pendiente.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Se actualizarán ${proposals.size} pista(s) únicamente en el índice de Bóveda (no se renombran archivos ni se rompen playlists).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        proposals.take(40).forEach { p ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = p.currentTitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "→ ${p.proposedTitle}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sub = buildList {
+                                        p.proposedArtist?.let { add("Artista: $it") }
+                                        p.proposedVariantTag?.let { add("Variante: $it") }
+                                    }.joinToString(" • ")
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (proposals.size > 40) {
+                            Text(
+                                text = "… y ${proposals.size - 40} pista(s) más.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (proposals.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            metadataCleanupPreview = null
+                            onApplyMetadataCleanup(proposals)
+                        }
+                    ) {
+                        Text("Aplicar (${proposals.size})")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { metadataCleanupPreview = null }) {
+                    Text(if (proposals.isEmpty()) "Entendido" else "Cancelar")
+                }
+            }
+        )
+    }
+
+    // Hoja de rescate de archivos locales con nombres crudos sin etiquetas embebidas
+    if (showUnidentifiedSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showUnidentifiedSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Archivos sin identificar (${libraryState.unidentifiedItems.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Estos archivos tienen nombres crudos y no traían etiquetas ID3/MP4. Toca reproducir para identificarlos o editar para asignarles título y artista.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(libraryState.unidentifiedItems, key = { it.path }) { rawItem ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rawItem.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${rawItem.folderName} • ${formatBytes(rawItem.sizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onPlayItem(rawItem, listOf(rawItem)) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Escuchar ${rawItem.name}",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        showUnidentifiedSheet = false
+                                        selectedItemForSheet = rawItem
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Editar ${rawItem.name}",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Menú ⋮ de opciones de carpeta (Fijar, Importar, Filtrar/Limpiar duplicados, Eliminar o Desvincular)
     folderForOptionsSheet?.let { folder ->
         val folderDupReport = libraryState.duplicateReportByFolder[folder.name] ?: FolderDuplicateReport()
@@ -2204,6 +2551,16 @@ fun VaultScreen(
                         }
                     )
                 } else if (!folder.isMappedExternal && !folder.name.equals("General", ignoreCase = true)) {
+                    SheetActionRow(
+                        title = "Renombrar carpeta",
+                        subtitle = "Cambia el nombre sin perder archivos ni playlists virtuales",
+                        icon = Icons.Rounded.DriveFileRenameOutline,
+                        onClick = {
+                            folderForOptionsSheet = null
+                            renameFolderDraft = folder.name
+                            folderToRename = folder
+                        }
+                    )
                     SheetActionRow(
                         title = "Eliminar carpeta",
                         subtitle = if (folder.itemCount > 0) {
@@ -2721,6 +3078,20 @@ private fun VaultItemCard(
                             color = badgeColor,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                         )
+                    }
+                    item.variantTag?.takeIf { it.isNotBlank() }?.let { variant ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = variant,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                     val metaLine = buildString {
                         append(item.artist?.takeIf { it.isNotBlank() } ?: item.folderName)

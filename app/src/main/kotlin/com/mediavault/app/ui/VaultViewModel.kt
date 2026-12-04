@@ -14,6 +14,7 @@ import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.LocalFileTransferSummary
 import com.mediavault.app.data.LocalMediaMetadataEntity
+import com.mediavault.app.data.LoadedLyrics
 import com.mediavault.app.data.MappedFolderEntity
 import com.mediavault.app.data.PlaylistEntryEntity
 import com.mediavault.app.data.ThemeMode
@@ -29,7 +30,11 @@ import com.mediavault.core.library.FolderDuplicatePolicy
 import com.mediavault.core.library.FolderDuplicateReport
 import com.mediavault.core.library.FolderFileCandidate
 import com.mediavault.core.library.MappedFolderNoiseFilter
+import com.mediavault.core.library.MetadataCleaner
 import com.mediavault.core.library.PlaylistOrderHelper
+import com.mediavault.core.library.SemanticCandidate
+import com.mediavault.core.library.SemanticDuplicateGroup
+import com.mediavault.core.library.SemanticDuplicatePolicy
 import com.mediavault.core.library.SessionSnapshot
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
@@ -102,16 +107,35 @@ enum class SettingsSection(val title: String) {
     CHANGELOGS("Historial de cambios")
 }
 
+data class MetadataCleanProposal(
+    val filePath: String,
+    val currentTitle: String,
+    val currentArtist: String?,
+    val proposedTitle: String,
+    val proposedArtist: String?,
+    val proposedVariantTag: String?
+)
+
+data class TrackLyricsUiState(
+    val trackId: String = "",
+    val isLoading: Boolean = false,
+    val loaded: LoadedLyrics? = null,
+    val errorMessage: String? = null
+)
+
 data class VaultLibraryUiState(
     val audioFolders: List<VaultFolderInfo> = emptyList(),
     val videoFolders: List<VaultFolderInfo> = emptyList(),
     val items: List<VaultMediaItem> = emptyList(),
+    val unidentifiedItems: List<VaultMediaItem> = emptyList(),
     val mappedFolders: List<MappedFolderEntity> = emptyList(),
     val playlists: List<UserPlaylistUi> = emptyList(),
     val favoritePaths: Set<String> = emptySet(),
     val duplicateReportByFolder: Map<String, FolderDuplicateReport> = emptyMap(),
     val globalDuplicateReport: FolderDuplicateReport = FolderDuplicateReport(),
     val isCleaningDuplicates: Boolean = false,
+    val semanticDuplicateGroups: List<SemanticDuplicateGroup> = emptyList(),
+    val isScanningSemanticDuplicates: Boolean = false,
     val hiddenByNoiseShieldCount: Int = 0,
     val isIndexingMetadata: Boolean = false,
     val freeStorageGb: Double = 0.0,
@@ -549,9 +573,89 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun receiveSharedText(sharedText: String) {
         val extracted = UrlExtractor.extract(sharedText)
         if (extracted.isNotEmpty()) {
+            val firstUrl = extracted.first()
+            if (extracted.size == 1 && UrlExtractor.isTikTokUrl(firstUrl)) {
+                _quickShareDownloadUrl.value = firstUrl
+                return
+            }
             _urlInput.value = extracted.joinToString("\n")
             _selectedTab.value = VaultTab.HOME
-            _feedbackMessage.value = "${extracted.size} enlace(s) capturado(s) desde Compartir"
+            val twitchNotice = if (extracted.size == 1) UrlExtractor.detectTwitchNotice(firstUrl) else null
+            _feedbackMessage.value = twitchNotice ?: "${extracted.size} enlace(s) capturado(s) desde Compartir"
+        }
+    }
+
+    private val _quickShareDownloadUrl = MutableStateFlow<String?>(null)
+    val quickShareDownloadUrl: StateFlow<String?> = _quickShareDownloadUrl.asStateFlow()
+
+    fun dismissQuickShareSheet() {
+        _quickShareDownloadUrl.value = null
+    }
+
+    fun enqueueQuickShareDownload(url: String, mode: MediaMode, folderName: String) {
+        _quickShareDownloadUrl.value = null
+        val safeFolder = VaultPathPolicy.sanitizeFolderName(folderName)
+        val overrideConfig = config.value.copy(
+            mode = mode,
+            customFolder = safeFolder?.takeUnless { it.equals(app.vaultPolicy.singlesFolderName, ignoreCase = true) }
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            app.enqueueDownloads(listOf(url), overrideConfig)
+        }
+        _selectedTab.value = VaultTab.QUEUE
+        _feedbackMessage.value = if (mode == MediaMode.AUDIO) {
+            "Audio de TikTok enviado a la cola"
+        } else {
+            "Video de TikTok enviado a la cola"
+        }
+    }
+
+    private val _lyricsState = MutableStateFlow(TrackLyricsUiState())
+    val lyricsState: StateFlow<TrackLyricsUiState> = _lyricsState.asStateFlow()
+    private var lyricsLoadJob: Job? = null
+
+    fun loadLyricsForTrack(track: PlayableTrack, allowOnline: Boolean = true) {
+        val localPath = track.sourceUri.takeIf { track.isLocal }
+        val trackKey = localPath ?: track.id
+        if (_lyricsState.value.trackId == trackKey && _lyricsState.value.loaded != null && !allowOnline) return
+        lyricsLoadJob?.cancel()
+        _lyricsState.value = TrackLyricsUiState(trackId = trackKey, isLoading = true)
+        lyricsLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            val loaded = runCatching {
+                app.lyricsRepo.loadLyrics(
+                    filePath = localPath,
+                    title = track.title,
+                    artist = track.subtitle.takeIf { it.isNotBlank() && it != track.folderName },
+                    durationMs = playerState.value.durationMs,
+                    allowOnlineLookup = allowOnline
+                )
+            }.getOrNull()
+            _lyricsState.value = TrackLyricsUiState(
+                trackId = trackKey,
+                isLoading = false,
+                loaded = loaded,
+                errorMessage = if (loaded == null) "Sin letra disponible todavía para esta pista" else null
+            )
+        }
+    }
+
+    fun saveManualLyricsForTrack(track: PlayableTrack, rawLyrics: String) {
+        val localPath = track.sourceUri.takeIf { track.isLocal }
+        val trackKey = localPath ?: track.id
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = app.lyricsRepo.saveManualLyrics(
+                filePath = localPath,
+                title = track.title,
+                artist = track.subtitle.takeIf { it.isNotBlank() && it != track.folderName },
+                rawLyrics = rawLyrics
+            )
+            _lyricsState.value = TrackLyricsUiState(
+                trackId = trackKey,
+                isLoading = false,
+                loaded = saved,
+                errorMessage = if (saved == null) "Letra eliminada" else null
+            )
+            _feedbackMessage.value = if (saved != null) "Letra guardada en caché local" else "Letra eliminada"
         }
     }
 
@@ -681,6 +785,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val urls = UrlExtractor.extract(_urlInput.value)
         if (urls.isEmpty()) {
             _feedbackMessage.value = "No se detectaron enlaces http/https válidos"
+            return
+        }
+        if (urls.size == 1 && UrlExtractor.isTwitchLiveChannelUrl(urls.first())) {
+            _feedbackMessage.value = UrlExtractor.detectTwitchNotice(urls.first())
+                ?: "Este enlace es un directo en vivo de Twitch."
             return
         }
         val activeConfig = config.value
@@ -1318,6 +1427,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 artist = meta?.artist?.takeIf { it.isNotBlank() } ?: item.artist,
                 album = meta?.album?.takeIf { it.isNotBlank() } ?: item.album,
                 cleanTitle = meta?.cleanTitle?.takeIf { it.isNotBlank() } ?: item.cleanTitle,
+                variantTag = meta?.variantTag?.takeIf { it.isNotBlank() } ?: item.variantTag,
                 coverPath = meta?.customCoverPath?.takeIf { File(it).isFile } ?: item.coverPath,
                 isFavorite = item.path in favoritePaths
             )
@@ -1402,15 +1512,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             .filterValues { !it.isEmpty }
         val globalDuplicateReport = FolderDuplicatePolicy.findDuplicates(duplicateCandidates)
 
+        val unidentifiedItems = finalItems.filter { item ->
+            item.cleanTitle.isNullOrBlank() &&
+                item.artist.isNullOrBlank() &&
+                MetadataCleaner.isRawOrUnidentifiedName(item.name.substringBeforeLast('.'))
+        }
+
+        val prevState = _libraryState.value
         _libraryState.value = VaultLibraryUiState(
             audioFolders = audioFolders,
             videoFolders = videoFolders,
             items = finalItems,
+            unidentifiedItems = unidentifiedItems,
             mappedFolders = mappedFolderEntities,
             playlists = playlistUis,
             favoritePaths = favoritePaths,
             duplicateReportByFolder = duplicateReportByFolder,
             globalDuplicateReport = globalDuplicateReport,
+            isCleaningDuplicates = prevState.isCleaningDuplicates,
+            semanticDuplicateGroups = prevState.semanticDuplicateGroups,
+            isScanningSemanticDuplicates = prevState.isScanningSemanticDuplicates,
             hiddenByNoiseShieldCount = hiddenByShield,
             isIndexingMetadata = needsIndexing,
             freeStorageGb = freeGb,
@@ -1923,6 +2044,169 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             )
             refreshLibraryInternal(skipIndexing = false)
             _feedbackMessage.value = formatTransferFeedback(summary, targetFolder, moveFiles = false)
+        }
+    }
+
+    fun renameVaultFolder(oldFolderName: String, newFolderName: String) {
+        val cleanOld = oldFolderName.trim()
+        val cleanNew = newFolderName.trim()
+        if (cleanOld.isEmpty() || cleanNew.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = app.libraryRepo.renameVaultFolder(cleanOld, cleanNew)
+            if (result.remappedPaths.isNotEmpty()) {
+                syncRoomAfterMove(
+                    LocalFileTransferSummary(transferredPaths = result.remappedPaths),
+                    targetFolder = result.newFolderName
+                )
+                val lyricsDao = app.database.lyricsCacheDao()
+                for ((oldPath, newPath) in result.remappedPaths) {
+                    runCatching { lyricsDao.updateFilePath(oldPath, newPath) }
+                }
+            }
+            if (result.renamed) {
+                val resolvedNew = result.newFolderName
+                if (cleanOld in pinnedFolders.value) {
+                    app.configRepo.togglePinnedFolder(cleanOld)
+                    if (resolvedNew !in pinnedFolders.value) {
+                        app.configRepo.togglePinnedFolder(resolvedNew)
+                    }
+                }
+                if (_vaultOpenFolder.value == cleanOld) {
+                    _vaultOpenFolder.value = resolvedNew
+                }
+                refreshLibraryInternal(skipIndexing = true)
+                _feedbackMessage.value = "Carpeta renombrada a \"$resolvedNew\""
+            } else {
+                _feedbackMessage.value = result.errorMessage ?: "No se pudo renombrar la carpeta"
+            }
+        }
+    }
+
+    fun previewMetadataCleanup(): List<MetadataCleanProposal> {
+        val items = _libraryState.value.items
+        val proposals = ArrayList<MetadataCleanProposal>()
+        for (item in items) {
+            val cleaned = MetadataCleaner.clean(
+                rawFileName = item.name,
+                embeddedTitle = item.cleanTitle,
+                embeddedArtist = item.artist,
+                existingVariantTag = item.variantTag
+            )
+            if (cleaned.isUnidentified) continue
+            val currentDisplay = item.displayTitle
+            val titleDiffers = cleaned.cleanTitle != currentDisplay
+            val artistDiffers = cleaned.artist != null && cleaned.artist != item.artist
+            val variantDiffers = cleaned.variantTag != null && cleaned.variantTag != item.variantTag
+            if (titleDiffers || artistDiffers || variantDiffers) {
+                proposals += MetadataCleanProposal(
+                    filePath = item.path,
+                    currentTitle = currentDisplay,
+                    currentArtist = item.artist,
+                    proposedTitle = cleaned.cleanTitle,
+                    proposedArtist = cleaned.artist ?: item.artist,
+                    proposedVariantTag = cleaned.variantTag ?: item.variantTag
+                )
+            }
+        }
+        return proposals
+    }
+
+    fun applyMetadataCleanup(proposals: List<MetadataCleanProposal>) {
+        if (proposals.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.localMediaMetadataDao()
+            val itemsByPath = _libraryState.value.items.associateBy { it.path }
+            val now = System.currentTimeMillis()
+            val batch = ArrayList<LocalMediaMetadataEntity>(proposals.size)
+            for (proposal in proposals) {
+                val item = itemsByPath[proposal.filePath] ?: continue
+                val existing = dao.getByPath(item.path)
+                batch += LocalMediaMetadataEntity(
+                    filePath = item.path,
+                    fileSizeBytes = item.sizeBytes,
+                    lastModifiedMillis = item.lastModified,
+                    durationMs = existing?.durationMs ?: item.durationMs,
+                    artist = proposal.proposedArtist,
+                    album = existing?.album ?: item.album,
+                    cleanTitle = proposal.proposedTitle,
+                    variantTag = proposal.proposedVariantTag,
+                    customCoverPath = existing?.customCoverPath,
+                    mimeType = existing?.mimeType,
+                    sourceType = existing?.sourceType ?: if (item.isMappedExternal) {
+                        LocalMediaMetadataEntity.SOURCE_MAPPED_EXTERNAL
+                    } else {
+                        LocalMediaMetadataEntity.SOURCE_VAULT
+                    },
+                    isHidden = existing?.isHidden ?: false,
+                    indexedAtMillis = existing?.indexedAtMillis?.takeIf { it > 0L } ?: now
+                )
+            }
+            if (batch.isNotEmpty()) {
+                dao.upsertAll(batch)
+            }
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = "${batch.size} pista(s) limpiadas en metadatos de Bóveda"
+        }
+    }
+
+    fun scanSemanticDuplicates() {
+        if (_libraryState.value.isScanningSemanticDuplicates) return
+        _libraryState.value = _libraryState.value.copy(isScanningSemanticDuplicates = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val state = _libraryState.value
+                val exactRedundant = state.globalDuplicateReport.redundantPaths
+                val candidates = state.items.map { item ->
+                    val cleaned = MetadataCleaner.clean(
+                        rawFileName = item.name,
+                        embeddedTitle = item.cleanTitle,
+                        embeddedArtist = item.artist,
+                        existingVariantTag = item.variantTag
+                    )
+                    SemanticCandidate(
+                        filePath = item.path,
+                        displayName = item.displayTitle,
+                        cleanTitle = cleaned.cleanTitle,
+                        artist = cleaned.artist ?: item.artist,
+                        variantTag = cleaned.variantTag ?: item.variantTag,
+                        durationMs = item.durationMs,
+                        sizeBytes = item.sizeBytes,
+                        folderName = item.folderName,
+                        isAudio = item.mode == MediaMode.AUDIO
+                    )
+                }
+                val groups = SemanticDuplicatePolicy.findSemanticDuplicates(
+                    candidates = candidates,
+                    exactDuplicatePathsToSkip = exactRedundant
+                )
+                _libraryState.value = _libraryState.value.copy(
+                    semanticDuplicateGroups = groups,
+                    isScanningSemanticDuplicates = false
+                )
+                _feedbackMessage.value = if (groups.isEmpty()) {
+                    "No se encontraron duplicados similares por título y duración"
+                } else {
+                    "${groups.size} grupo(s) de canciones similares detectado(s)"
+                }
+            } catch (_: Throwable) {
+                _libraryState.value = _libraryState.value.copy(isScanningSemanticDuplicates = false)
+            }
+        }
+    }
+
+    fun deleteSemanticDuplicateItem(item: VaultMediaItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = app.libraryRepo.deleteItem(item)
+            if (deleted) {
+                runCatching { app.database.downloadedMediaDao().deleteByPath(item.path) }
+                runCatching { app.database.localMediaMetadataDao().deleteByPath(item.path) }
+                runCatching { app.database.userPlaylistDao().deletePathFromAllPlaylists(item.path) }
+                refreshLibraryInternal(skipIndexing = true)
+                scanSemanticDuplicates()
+                _feedbackMessage.value = "Archivo eliminado: ${item.displayTitle}"
+            } else {
+                _feedbackMessage.value = "No se pudo eliminar el archivo"
+            }
         }
     }
 

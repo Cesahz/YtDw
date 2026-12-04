@@ -119,6 +119,26 @@ data class MappedFolderEntity(
     val addedAtMillis: Long
 )
 
+/**
+ * Caché local evolutiva de letras (`v4`, migración estrictamente aditiva).
+ * Guarda letras sincronizadas `.lrc` o texto plano asociadas a `cacheKey` y ruta opcional.
+ */
+@Entity(tableName = "lyrics_cache")
+data class LyricsCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val filePath: String? = null,
+    val plainLyrics: String = "",
+    val syncedLrc: String = "",
+    val source: String = SOURCE_LOCAL_LRC,
+    val updatedAtMillis: Long = 0L
+) {
+    companion object {
+        const val SOURCE_LOCAL_LRC: String = "LOCAL_LRC"
+        const val SOURCE_ONLINE_LRCLIB: String = "ONLINE_LRCLIB"
+        const val SOURCE_MANUAL: String = "MANUAL"
+    }
+}
+
 @Dao
 interface DownloadRecordDao {
     @Query("SELECT * FROM download_records ORDER BY updatedAtMillis DESC LIMIT 200")
@@ -270,6 +290,24 @@ interface MappedFolderDao {
     suspend fun deleteByPath(dirPath: String)
 }
 
+@Dao
+interface LyricsCacheDao {
+    @Query("SELECT * FROM lyrics_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getByKey(cacheKey: String): LyricsCacheEntity?
+
+    @Query("SELECT * FROM lyrics_cache WHERE filePath = :filePath LIMIT 1")
+    suspend fun getByFilePath(filePath: String): LyricsCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: LyricsCacheEntity)
+
+    @Query("UPDATE lyrics_cache SET filePath = :newPath WHERE filePath = :oldPath")
+    suspend fun updateFilePath(oldPath: String, newPath: String)
+
+    @Query("DELETE FROM lyrics_cache WHERE cacheKey = :cacheKey")
+    suspend fun deleteByKey(cacheKey: String)
+}
+
 @Database(
     entities = [
         DownloadRecordEntity::class,
@@ -277,9 +315,10 @@ interface MappedFolderDao {
         LocalMediaMetadataEntity::class,
         UserPlaylistEntity::class,
         PlaylistEntryEntity::class,
-        MappedFolderEntity::class
+        MappedFolderEntity::class,
+        LyricsCacheEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class VaultDatabase : RoomDatabase() {
@@ -288,6 +327,7 @@ abstract class VaultDatabase : RoomDatabase() {
     abstract fun localMediaMetadataDao(): LocalMediaMetadataDao
     abstract fun userPlaylistDao(): UserPlaylistDao
     abstract fun mappedFolderDao(): MappedFolderDao
+    abstract fun lyricsCacheDao(): LyricsCacheDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -373,13 +413,31 @@ abstract class VaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyrics_cache` (
+                        `cacheKey` TEXT NOT NULL,
+                        `filePath` TEXT,
+                        `plainLyrics` TEXT NOT NULL,
+                        `syncedLrc` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun build(context: Context): VaultDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 VaultDatabase::class.java,
                 "media_vault.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

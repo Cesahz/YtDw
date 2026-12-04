@@ -359,6 +359,10 @@ class AndroidEngineBridge(
                     throw CancellationException("Cancelado por el usuario")
                 }
                 diagnosticLogger?.log("DOWNLOAD", "Fallo descarga (${task.config.mode}): ${err.message}", err)
+                val twitchHint = UrlExtractor.detectTwitchNotice(task.url, err.message)
+                if (twitchHint != null) {
+                    throw IllegalStateException(twitchHint, err)
+                }
                 throw err
             } finally {
                 cancelledTaskIds.remove(task.id)

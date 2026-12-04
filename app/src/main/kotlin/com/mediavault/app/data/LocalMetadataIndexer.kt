@@ -1,6 +1,7 @@
 package com.mediavault.app.data
 
 import android.media.MediaMetadataRetriever
+import com.mediavault.core.library.MetadataCleaner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
@@ -48,16 +49,23 @@ class LocalMetadataIndexer(
             if (!file.isFile) continue
             val existing = existingByPath[item.path]
             val extracted = extractFileMetadata(file)
+            val cleaned = MetadataCleaner.clean(
+                rawFileName = file.name,
+                embeddedTitle = extracted.embeddedTitle,
+                embeddedArtist = extracted.artist,
+                existingVariantTag = existing?.variantTag
+            )
             val now = System.currentTimeMillis()
             val entity = LocalMediaMetadataEntity(
                 filePath = item.path,
                 fileSizeBytes = item.sizeBytes,
                 lastModifiedMillis = item.lastModified,
                 durationMs = extracted.durationMs.takeIf { it > 0L } ?: (existing?.durationMs ?: 0L),
-                artist = existing?.artist?.takeIf { it.isNotBlank() } ?: extracted.artist,
+                artist = existing?.artist?.takeIf { it.isNotBlank() } ?: cleaned.artist,
                 album = existing?.album?.takeIf { it.isNotBlank() } ?: extracted.album,
-                cleanTitle = existing?.cleanTitle?.takeIf { it.isNotBlank() } ?: extracted.embeddedTitle,
-                variantTag = existing?.variantTag,
+                cleanTitle = existing?.cleanTitle?.takeIf { it.isNotBlank() }
+                    ?: cleaned.cleanTitle.takeIf { !cleaned.isUnidentified && it.isNotBlank() },
+                variantTag = existing?.variantTag?.takeIf { it.isNotBlank() } ?: cleaned.variantTag,
                 customCoverPath = existing?.customCoverPath,
                 mimeType = extracted.mimeType ?: existing?.mimeType,
                 sourceType = if (item.isMappedExternal) {

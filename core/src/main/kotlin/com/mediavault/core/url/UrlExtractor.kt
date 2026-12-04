@@ -88,6 +88,55 @@ object UrlExtractor {
         }
     }
 
+    fun isTikTokUrl(url: String): Boolean {
+        return detectPlatformLabel(url) == "TikTok"
+    }
+
+    fun isTwitchUrl(url: String): Boolean {
+        return detectPlatformLabel(url) == "Twitch"
+    }
+
+    /**
+     * Detecta si un enlace de Twitch apunta a un canal en vivo (`twitch.tv/<canal>`)
+     * en lugar de un VOD (`/videos/...`) o un clip (`clips.twitch.tv/...`, `/clip/...`).
+     */
+    fun isTwitchLiveChannelUrl(url: String): Boolean {
+        return try {
+            val uri = URI(url.trim())
+            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+            if (host == "clips.twitch.tv") return false
+            if (host != "twitch.tv" && !host.endsWith(".twitch.tv")) return false
+            val segments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+            if (segments.isEmpty()) return false
+            val first = segments[0].lowercase()
+            if (first == "videos" || first == "clip" || first == "directory" || first == "downloads") return false
+            if (segments.size >= 2 && (segments[1].equals("clip", ignoreCase = true) || segments[1].equals("video", ignoreCase = true) || segments[1].equals("videos", ignoreCase = true))) {
+                return false
+            }
+            segments.size == 1
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Genera un aviso humano claro para escenarios frecuentes de Twitch (directo activo o
+     * tramos silenciados por derechos de autor en VODs).
+     */
+    fun detectTwitchNotice(url: String, engineOutput: String? = null): String? {
+        if (!isTwitchUrl(url)) return null
+        val lower = engineOutput.orEmpty().lowercase()
+        return when {
+            lower.contains("is offline") ->
+                "Este canal de Twitch está sin conexión en este momento. Comparte un VOD o un clip finalizado para descargarlo."
+            lower.contains("live stream") || lower.contains("is live") || isTwitchLiveChannelUrl(url) ->
+                "Este enlace es un directo en vivo de Twitch. Puedes reproducirlo o recortar clips cuando sea un VOD o clip disponible."
+            lower.contains("muted") || lower.contains("unmuted") || lower.contains("copyright") ->
+                "Este VOD de Twitch contiene tramos silenciados por derechos de autor en la plataforma."
+            else -> null
+        }
+    }
+
     fun isPlaylistUrl(url: String): Boolean {
         return try {
             val uri = URI(url.trim())

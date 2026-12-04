@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -97,7 +99,9 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -148,6 +152,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -162,7 +167,9 @@ import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
 import com.mediavault.app.player.SleepTimerMode
 import com.mediavault.app.player.SleepTimerState
+import com.mediavault.app.ui.TrackLyricsUiState
 import com.mediavault.app.ui.UserPlaylistUi
+import com.mediavault.core.library.LyricsParser
 import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.ClipTrimmerBottomSheet
 import com.mediavault.app.ui.components.LocalMediaThumbnail
@@ -398,6 +405,9 @@ fun PlayerOverlay(
     videoFolders: List<VaultFolderInfo> = emptyList(),
     favoritePaths: Set<String> = emptySet(),
     playlists: List<UserPlaylistUi> = emptyList(),
+    lyricsState: TrackLyricsUiState = TrackLyricsUiState(),
+    onLoadLyrics: (PlayableTrack, Boolean) -> Unit = { _, _ -> },
+    onSaveManualLyrics: (PlayableTrack, String) -> Unit = { _, _ -> },
     onCollapse: () -> Unit,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -525,6 +535,9 @@ fun PlayerOverlay(
                     playerState = playerState,
                     positionMs = livePositionMs,
                     isFavorite = track.isLocal && track.sourceUri in favoritePaths,
+                    lyricsState = lyricsState,
+                    onLoadLyrics = { allowOnline -> onLoadLyrics(track, allowOnline) },
+                    onSaveManualLyrics = { raw -> onSaveManualLyrics(track, raw) },
                     backgroundPaused = showClipTrimmerSheet,
                     reduceAnimations = reduceAnimations,
                     onCollapse = onCollapse,
@@ -1606,6 +1619,9 @@ private fun AudioMusicPlayerStage(
     playerState: PlayerUiState,
     positionMs: Long,
     isFavorite: Boolean,
+    lyricsState: TrackLyricsUiState,
+    onLoadLyrics: (Boolean) -> Unit,
+    onSaveManualLyrics: (String) -> Unit,
     backgroundPaused: Boolean,
     reduceAnimations: Boolean,
     onCollapse: () -> Unit,
@@ -1638,6 +1654,15 @@ private fun AudioMusicPlayerStage(
     var coverAccent by remember(track.id) { mutableStateOf<Color?>(null) }
     var coverDragX by remember(track.id) { mutableFloatStateOf(0f) }
     var stageDragDownY by remember(track.id) { mutableFloatStateOf(0f) }
+    var showLyricsView by remember(track.id) { mutableStateOf(false) }
+    var showEditLyricsDialog by remember(track.id) { mutableStateOf(false) }
+    var editLyricsDraft by remember(track.id) { mutableStateOf("") }
+
+    LaunchedEffect(showLyricsView, track.id) {
+        if (showLyricsView) {
+            onLoadLyrics(true)
+        }
+    }
 
     val animatedCoverDragX by animateFloatAsState(
         targetValue = coverDragX,
@@ -1735,6 +1760,18 @@ private fun AudioMusicPlayerStage(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showLyricsView = !showLyricsView }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = if (showLyricsView) "Ver portada" else "Ver letras",
+                                tint = if (showLyricsView) {
+                                    coverAccent ?: MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         if (playerState.sleepTimer.isActive) {
                             Surface(
                                 modifier = Modifier
@@ -1796,13 +1833,14 @@ private fun AudioMusicPlayerStage(
                     }
                 }
 
-                // Portada protagonista con proporciones estilo Spotify, aura dinámica y gesto lateral de cambio de pista
+                // Portada protagonista o vista inmersiva de Letras sincronizadas (.lrc / texto plano)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                         .padding(vertical = 12.dp)
-                        .pointerInput(track.id) {
+                        .pointerInput(track.id, showLyricsView) {
+                            if (showLyricsView) return@pointerInput
                             detectHorizontalDragGestures(
                                 onDragEnd = {
                                     when {
@@ -1826,6 +1864,19 @@ private fun AudioMusicPlayerStage(
                         },
                     contentAlignment = Alignment.Center
                 ) {
+                    if (showLyricsView) {
+                        ImmersiveLyricsStage(
+                            lyricsState = lyricsState,
+                            positionMs = positionMs,
+                            accentColor = coverAccent ?: MaterialTheme.colorScheme.primary,
+                            onSeekTo = onSeekTo,
+                            onRetryOnline = { onLoadLyrics(true) },
+                            onEditLyrics = {
+                                editLyricsDraft = lyricsState.loaded?.rawText.orEmpty()
+                                showEditLyricsDialog = true
+                            }
+                        )
+                    } else {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.94f)
@@ -1899,6 +1950,53 @@ private fun AudioMusicPlayerStage(
                             }
                         }
                     }
+                    }
+                }
+
+                if (showEditLyricsDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showEditLyricsDialog = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        title = {
+                            Text(
+                                text = "Editar o pegar letra",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Compatible con texto plano o formato sincronizado .lrc ([mm:ss.xx] línea). Se guarda en caché offline.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = editLyricsDraft,
+                                    onValueChange = { editLyricsDraft = it },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(220.dp),
+                                    placeholder = { Text("[00:12.00] Escribe o pega la letra aquí...") }
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showEditLyricsDialog = false
+                                    onSaveManualLyrics(editLyricsDraft)
+                                }
+                            ) {
+                                Text("Guardar")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showEditLyricsDialog = false }) {
+                                Text("Cancelar")
+                            }
+                        }
+                    )
                 }
 
                 // Título alineado a la izquierda (proporción Spotify) + acceso rápido a la cola
@@ -3675,5 +3773,166 @@ private fun shareLocalPlayerTrack(context: Context, track: PlayableTrack) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Compartir archivo"))
+    }
+}
+
+@Composable
+private fun ImmersiveLyricsStage(
+    lyricsState: TrackLyricsUiState,
+    positionMs: Long,
+    accentColor: Color,
+    onSeekTo: (Long) -> Unit,
+    onRetryOnline: () -> Unit,
+    onEditLyrics: () -> Unit
+) {
+    val loaded = lyricsState.loaded
+    val listState = rememberLazyListState()
+    val activeIdx = remember(loaded, positionMs) {
+        val lines = loaded?.parsed?.syncedLines.orEmpty()
+        if (lines.isEmpty()) -1 else LyricsParser.findActiveLineIndex(lines, positionMs)
+    }
+
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0) {
+            runCatching {
+                listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+            }
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = loaded?.sourceLabel ?: "Letras",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(onClick = onRetryOnline, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Buscar letra",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onEditLyrics, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Editar letra",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            when {
+                lyricsState.isLoading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp)
+                            Text(
+                                text = "Buscando letras...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                loaded != null && loaded.parsed.isSynced -> {
+                    val lines = loaded.parsed.syncedLines
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 24.dp)
+                    ) {
+                        itemsIndexed(lines, key = { idx, line -> "${idx}_${line.timestampMs}" }) { idx, line ->
+                            val isActive = idx == activeIdx
+                            val displayText = line.text.ifBlank { "•••" }
+                            Text(
+                                text = displayText,
+                                style = if (isActive) {
+                                    MaterialTheme.typography.titleLarge
+                                } else {
+                                    MaterialTheme.typography.bodyLarge
+                                },
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    isActive -> accentColor
+                                    idx < activeIdx -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSeekTo(line.timestampMs) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                loaded != null && loaded.parsed.plainText.isNotBlank() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = loaded.parsed.plainText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                            lineHeight = 26.sp
+                        )
+                    }
+                }
+                else -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Text(
+                                text = lyricsState.errorMessage ?: "Sin letra disponible",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(onClick = onRetryOnline) {
+                                    Text("Reintentar")
+                                }
+                                FilledTonalButton(onClick = onEditLyrics) {
+                                    Text("Pegar letra")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

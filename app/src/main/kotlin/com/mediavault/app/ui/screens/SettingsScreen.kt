@@ -34,12 +34,15 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
@@ -52,6 +55,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -94,6 +98,7 @@ import com.mediavault.app.ui.theme.StatusSuccess
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.AudioBitrate
+import com.mediavault.core.library.SemanticDuplicateGroup
 import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
@@ -123,6 +128,11 @@ fun SettingsScreen(
     globalDuplicateCount: Int = 0,
     globalDuplicateBytes: Long = 0L,
     isCleaningDuplicates: Boolean = false,
+    semanticDuplicateGroups: List<SemanticDuplicateGroup> = emptyList(),
+    isScanningSemanticDuplicates: Boolean = false,
+    onScanSemanticDuplicates: () -> Unit = {},
+    onPreviewSemanticPath: (String) -> Unit = {},
+    onDeleteSemanticPath: (String) -> Unit = {},
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -206,6 +216,11 @@ fun SettingsScreen(
                     globalDuplicateCount = globalDuplicateCount,
                     globalDuplicateBytes = globalDuplicateBytes,
                     isCleaningDuplicates = isCleaningDuplicates,
+                    semanticDuplicateGroups = semanticDuplicateGroups,
+                    isScanningSemanticDuplicates = isScanningSemanticDuplicates,
+                    onScanSemanticDuplicates = onScanSemanticDuplicates,
+                    onPreviewSemanticPath = onPreviewSemanticPath,
+                    onDeleteSemanticPath = onDeleteSemanticPath,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onRepairSplitVideos = onRepairSplitVideos,
                     onClearCache = onClearCache,
@@ -446,6 +461,11 @@ private fun StorageSubScreen(
     globalDuplicateCount: Int,
     globalDuplicateBytes: Long,
     isCleaningDuplicates: Boolean,
+    semanticDuplicateGroups: List<SemanticDuplicateGroup>,
+    isScanningSemanticDuplicates: Boolean,
+    onScanSemanticDuplicates: () -> Unit,
+    onPreviewSemanticPath: (String) -> Unit,
+    onDeleteSemanticPath: (String) -> Unit,
     onBack: () -> Unit,
     onRepairSplitVideos: () -> Unit,
     onClearCache: () -> Unit,
@@ -567,6 +587,101 @@ private fun StorageSubScreen(
                         "Limpiar $globalDuplicateCount duplicado(s) sin riesgo"
                     }
                 )
+            }
+        }
+    }
+
+    SectionCard(
+        title = "Canciones similares (distinta calidad o formato)",
+        icon = Icons.Rounded.Search
+    ) {
+        Text(
+            text = "Escáner bajo demanda que compara título limpio, artista, variante y duración (±2,5 s) para encontrar copias repetidas en distinto formato o bitrate.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isScanningSemanticDuplicates) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onScanSemanticDuplicates,
+            enabled = !isScanningSemanticDuplicates,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (isScanningSemanticDuplicates) "Analizando biblioteca..."
+                else "Buscar canciones similares"
+            )
+        }
+        if (semanticDuplicateGroups.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                semanticDuplicateGroups.take(20).forEach { group ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = buildString {
+                                    append(group.displayTitle)
+                                    group.variantTag?.let { append(" ($it)") }
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            group.items.forEachIndexed { idx, candidate ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (idx == 0) {
+                                                "${candidate.folderName} • Recomendado"
+                                            } else {
+                                                candidate.folderName
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (idx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${formatBytes(candidate.sizeBytes)} • ${candidate.filePath.substringAfterLast('/')}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    IconButton(onClick = { onPreviewSemanticPath(candidate.filePath) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Preescuchar",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteSemanticPath(candidate.filePath) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Delete,
+                                            contentDescription = "Eliminar copia similar",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

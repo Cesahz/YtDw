@@ -59,12 +59,20 @@ data class VaultMediaItem(
     val artist: String? = null,
     val album: String? = null,
     val cleanTitle: String? = null,
+    val variantTag: String? = null,
     val isMappedExternal: Boolean = false,
     val isFavorite: Boolean = false
 ) {
     val displayTitle: String
         get() = cleanTitle?.takeIf { it.isNotBlank() } ?: name.substringBeforeLast('.').ifBlank { name }
 }
+
+data class FolderRenameResult(
+    val renamed: Boolean = false,
+    val newFolderName: String = "",
+    val remappedPaths: Map<String, String> = emptyMap(),
+    val errorMessage: String? = null
+)
 
 class VaultLibraryRepository(
     private val context: Context,
@@ -797,6 +805,127 @@ class VaultLibraryRepository(
         targetFolderName: String,
         moveFiles: Boolean = true
     ): Int = transferLocalFiles(sourcePaths, targetFolderName, moveFiles).totalHandledCount
+
+    /**
+     * Renombra una carpeta de la Bóveda (Audio y/o Video) conservando intactos todos sus archivos
+     * y devolviendo el mapa exacto `rutaAnterior -> rutaNueva` para actualizar Room y playlists.
+     * Protege siempre `General` y rechaza colisiones con carpetas existentes.
+     */
+    fun renameVaultFolder(
+        oldFolderName: String,
+        newFolderName: String
+    ): FolderRenameResult {
+        val safeOld = VaultPathPolicy.sanitizeFolderName(oldFolderName)
+            ?: return FolderRenameResult(errorMessage = "Nombre de carpeta origen inválido")
+        val safeNew = VaultPathPolicy.sanitizeFolderName(newFolderName)
+            ?: return FolderRenameResult(errorMessage = "Escribe un nombre válido para la carpeta")
+        if (safeOld.equals(policy.singlesFolderName, ignoreCase = true)) {
+            return FolderRenameResult(errorMessage = "La carpeta General está protegida y no se puede renombrar")
+        }
+        if (safeNew.equals(policy.singlesFolderName, ignoreCase = true)) {
+            return FolderRenameResult(errorMessage = "Ya existe la carpeta predeterminada General")
+        }
+        if (safeOld == safeNew) {
+            return FolderRenameResult(errorMessage = "El nuevo nombre es igual al actual")
+        }
+
+        val audioOld = File(policy.mediaRoot(MediaMode.AUDIO), safeOld)
+        val videoOld = File(policy.mediaRoot(MediaMode.VIDEO), safeOld)
+        val audioNew = File(policy.mediaRoot(MediaMode.AUDIO), safeNew)
+        val videoNew = File(policy.mediaRoot(MediaMode.VIDEO), safeNew)
+
+        if (!audioOld.isDirectory && !videoOld.isDirectory) {
+            return FolderRenameResult(errorMessage = "No se encontró la carpeta en la Bóveda")
+        }
+        val isCaseOnlyChange = safeOld.equals(safeNew, ignoreCase = true)
+        if (!isCaseOnlyChange && (audioNew.exists() || videoNew.exists())) {
+            return FolderRenameResult(errorMessage = "Ya existe una carpeta llamada \"$safeNew\"")
+        }
+
+        val remapped = linkedMapOf<String, String>()
+        val scanned = mutableListOf<String>()
+
+        fun renameModeDir(mode: MediaMode, srcDir: File, dstDir: File): Boolean {
+            if (!srcDir.isDirectory) return true
+            val previousFiles = srcDir.listFiles()?.filter { it.isFile }.orEmpty()
+            val directSuccess = if (isCaseOnlyChange) {
+                val tmp = File(srcDir.parentFile, ".ytdw_rename_${System.currentTimeMillis()}")
+                srcDir.renameTo(tmp) && tmp.renameTo(dstDir)
+            } else {
+                srcDir.renameTo(dstDir)
+            }
+
+            if (directSuccess) {
+                for (oldFile in previousFiles) {
+                    val newFile = File(dstDir, oldFile.name)
+                    if (isMediaFile(newFile, mode)) {
+                        remapped[oldFile.absolutePath] = newFile.absolutePath
+                        scanned += oldFile.absolutePath
+                        scanned += newFile.absolutePath
+                    }
+                }
+                if (mode == MediaMode.AUDIO) {
+                    rebuildAllAudioPlaylists()
+                }
+                return true
+            }
+
+            // Respaldo archivo por archivo si renameTo directo falla entre volúmenes
+            dstDir.mkdirs()
+            var allMoved = true
+            for (oldFile in previousFiles) {
+                if (oldFile.name == "playlist.m3u8") {
+                    oldFile.delete()
+                    continue
+                }
+                val newFile = File(dstDir, oldFile.name)
+                val moved = oldFile.renameTo(newFile) || runCatching {
+                    oldFile.copyTo(newFile, overwrite = false)
+                    if (newFile.isFile && newFile.length() == oldFile.length()) {
+                        oldFile.delete()
+                    } else {
+                        newFile.delete()
+                        false
+                    }
+                }.getOrDefault(false)
+                if (moved) {
+                    if (isMediaFile(newFile, mode)) {
+                        remapped[oldFile.absolutePath] = newFile.absolutePath
+                        scanned += oldFile.absolutePath
+                        scanned += newFile.absolutePath
+                    }
+                } else {
+                    allMoved = false
+                }
+            }
+            if (mode == MediaMode.AUDIO) {
+                rebuildAllAudioPlaylists()
+            }
+            if (allMoved) {
+                srcDir.deleteRecursively()
+            }
+            return allMoved
+        }
+
+        val audioOk = renameModeDir(MediaMode.AUDIO, audioOld, audioNew)
+        val videoOk = renameModeDir(MediaMode.VIDEO, videoOld, videoNew)
+        if (scanned.isNotEmpty()) scanFiles(scanned.distinct())
+
+        return if (audioOk && videoOk) {
+            FolderRenameResult(
+                renamed = true,
+                newFolderName = safeNew,
+                remappedPaths = remapped
+            )
+        } else {
+            FolderRenameResult(
+                renamed = remapped.isNotEmpty(),
+                newFolderName = safeNew,
+                remappedPaths = remapped,
+                errorMessage = "No se pudieron mover todos los archivos de la carpeta"
+            )
+        }
+    }
 
     /**
      * Elimina una carpeta de la Bóveda (Audio y/o Video) de forma segura:
