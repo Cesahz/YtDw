@@ -6,13 +6,14 @@
 
 **Aplicación Android de código abierto para buscar, reproducir, recortar, descargar y organizar audio y video directamente en el dispositivo.**
 
+[![Latest Release](https://img.shields.io/github/v/release/Cesahz/YtDw?style=for-the-badge&color=FF3B4E&label=Release)](https://github.com/Cesahz/YtDw/releases/latest)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://developer.android.com)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Obtainium](https://img.shields.io/badge/Obtainium-GitHub%20Releases-6C47FF?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Cesahz/YtDw)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión (v0.4.0)](docs/releases/v0.4.0.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar última versión (Releases)](https://github.com/Cesahz/YtDw/releases/latest) · [Historial de versiones](docs/releases/) · [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -72,7 +73,7 @@ Download/YtDw/
 
 ## Instalación
 
-1. Abrir la sección [**Releases**](https://github.com/Cesahz/YtDw/releases) y descargar `YtDw-v0.4.0-arm64-v8a.apk` (Android 8.0 o superior, arquitectura `arm64-v8a`), o añadir el repositorio directamente en **Obtainium**.
+1. Abrir el [**último lanzamiento estable**](https://github.com/Cesahz/YtDw/releases/latest) y descargar el APK `arm64-v8a` (Android 8.0 o superior), o añadir el repositorio directamente en **Obtainium**.
 2. Instalar el APK en el dispositivo y conceder el permiso de almacenamiento cuando se solicite.
 3. Para actualizaciones futuras, abrir **Ajustes → Actualizaciones → Buscar actualización** (descarga automática de parche delta reducido cuando esté disponible).
 
