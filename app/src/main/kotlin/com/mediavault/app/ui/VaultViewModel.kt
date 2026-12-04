@@ -111,6 +111,7 @@ data class VaultLibraryUiState(
     val favoritePaths: Set<String> = emptySet(),
     val duplicateReportByFolder: Map<String, FolderDuplicateReport> = emptyMap(),
     val globalDuplicateReport: FolderDuplicateReport = FolderDuplicateReport(),
+    val isCleaningDuplicates: Boolean = false,
     val hiddenByNoiseShieldCount: Int = 0,
     val isIndexingMetadata: Boolean = false,
     val freeStorageGb: Double = 0.0,
@@ -1244,12 +1245,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val mappedRawItems = mutableListOf<VaultMediaItem>()
         val extraAudioFolders = mutableListOf<VaultFolderInfo>()
         val extraVideoFolders = mutableListOf<VaultFolderInfo>()
-        val seenPaths = HashSet<String>(vaultItems.size + 64)
-        vaultItems.forEach { seenPaths.add(it.path) }
+        val seenCanonicalPaths = HashSet<String>(vaultItems.size + 64)
+        vaultItems.forEach { item ->
+            val can = runCatching { File(item.path).canonicalPath }.getOrDefault(item.path)
+            seenCanonicalPaths.add(can)
+        }
 
         for (mapped in mappedFolderEntities) {
             val scanned = app.libraryRepo.scanMappedFolder(mapped, excludeNoisy)
-                .filter { seenPaths.add(it.path) }
+                .filter { item ->
+                    val can = runCatching { File(item.path).canonicalPath }.getOrDefault(item.path)
+                    seenCanonicalPaths.add(can)
+                }
             mappedRawItems += scanned
             val audioInMapped = scanned.filter { it.mode == MediaMode.AUDIO }
             val videoInMapped = scanned.filter { it.mode == MediaMode.VIDEO }
@@ -1978,6 +1985,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var duplicateCleanJob: Job? = null
+
     fun cleanDuplicatesInFolder(folderName: String) {
         val report = _libraryState.value.duplicateReportByFolder[folderName] ?: return
         cleanDuplicateReport(report, scopeLabel = folderName)
@@ -1989,11 +1998,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun cleanDuplicateReport(report: FolderDuplicateReport, scopeLabel: String) {
+        if (duplicateCleanJob?.isActive == true) return
         if (report.isEmpty) {
             _feedbackMessage.value = "No hay duplicados por limpiar en $scopeLabel"
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        _libraryState.value = _libraryState.value.copy(isCleaningDuplicates = true)
+        _feedbackMessage.value = "Limpiando ${report.redundantCount} duplicado(s)..."
+
+        duplicateCleanJob = viewModelScope.launch(Dispatchers.IO) {
             val mediaDao = app.database.downloadedMediaDao()
             val metaDao = app.database.localMediaMetadataDao()
             val playlistDao = app.database.userPlaylistDao()
@@ -2001,28 +2014,38 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             var deletedCount = 0
             var reclaimedBytes = 0L
 
-            for (group in report.groups) {
-                val keeperPath = group.keeper.path
-                for (copy in group.redundantCopies) {
-                    // Reapuntar playlists antes de borrar la copia redundante para no perder pistas
-                    playlistDao.updateFilePathInEntries(copy.path, keeperPath)
-                    playlistDao.deletePathFromAllPlaylists(copy.path)
-                    if (app.libraryRepo.deleteRedundantDuplicateFile(copy.path, keeperPath)) {
-                        mediaDao.deleteByPath(copy.path)
-                        metaDao.deleteByPath(copy.path)
+            try {
+                for (group in report.groups) {
+                    val keeperPath = group.keeper.path
+                    val sizeByPath = group.redundantCopies.associate { it.path to it.sizeBytes }
+                    val deletedInGroup = runCatching {
+                        app.libraryRepo.deleteRedundantDuplicateGroup(
+                            keeperPath = keeperPath,
+                            redundantPaths = group.redundantCopies.map { it.path }
+                        )
+                    }.getOrDefault(emptyList())
+
+                    for (deletedPath in deletedInGroup) {
+                        runCatching {
+                            playlistDao.updateFilePathInEntries(deletedPath, keeperPath)
+                            playlistDao.deletePathFromAllPlaylists(deletedPath)
+                            mediaDao.deleteByPath(deletedPath)
+                            metaDao.deleteByPath(deletedPath)
+                        }
                         deletedCount++
-                        reclaimedBytes += copy.sizeBytes
+                        reclaimedBytes += sizeByPath[deletedPath] ?: group.sizeBytes
                     }
                 }
-            }
-
-            refreshLibraryInternal(skipIndexing = true)
-            _feedbackMessage.value = if (deletedCount > 0) {
-                val mb = reclaimedBytes / (1024.0 * 1024.0)
-                val sizeLabel = if (mb >= 1.0) "%.1f MB".format(mb) else "${reclaimedBytes / 1024L} KB"
-                "$deletedCount copia(s) duplicada(s) eliminada(s) ($sizeLabel liberados • originales intactos)"
-            } else {
-                "No se eliminó ningún archivo duplicado"
+            } finally {
+                refreshLibraryInternal(skipIndexing = true)
+                _libraryState.value = _libraryState.value.copy(isCleaningDuplicates = false)
+                _feedbackMessage.value = if (deletedCount > 0) {
+                    val mb = reclaimedBytes / (1024.0 * 1024.0)
+                    val sizeLabel = if (mb >= 1.0) "%.1f MB".format(mb) else "${reclaimedBytes / 1024L} KB"
+                    "$deletedCount copia(s) duplicada(s) eliminada(s) ($sizeLabel liberados • originales intactos)"
+                } else {
+                    "No se encontraron copias eliminables en $scopeLabel"
+                }
             }
         }
     }

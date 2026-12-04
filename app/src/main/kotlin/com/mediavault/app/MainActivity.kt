@@ -549,6 +549,7 @@ private fun YtDwRoot(
                                             hiddenByNoiseShieldCount = libraryState.hiddenByNoiseShieldCount,
                                             globalDuplicateCount = libraryState.globalDuplicateReport.redundantCount,
                                             globalDuplicateBytes = libraryState.globalDuplicateReport.totalReclaimableBytes,
+                                            isCleaningDuplicates = libraryState.isCleaningDuplicates,
                                             onSelectSection = viewModel::setSettingsSection,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onThemeChange = viewModel::setThemeMode,

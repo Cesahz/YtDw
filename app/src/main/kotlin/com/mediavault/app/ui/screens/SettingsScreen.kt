@@ -122,6 +122,7 @@ fun SettingsScreen(
     hiddenByNoiseShieldCount: Int = 0,
     globalDuplicateCount: Int = 0,
     globalDuplicateBytes: Long = 0L,
+    isCleaningDuplicates: Boolean = false,
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -204,6 +205,7 @@ fun SettingsScreen(
                     hiddenByNoiseShieldCount = hiddenByNoiseShieldCount,
                     globalDuplicateCount = globalDuplicateCount,
                     globalDuplicateBytes = globalDuplicateBytes,
+                    isCleaningDuplicates = isCleaningDuplicates,
                     onBack = { onSelectSection(SettingsSection.HUB) },
                     onRepairSplitVideos = onRepairSplitVideos,
                     onClearCache = onClearCache,
@@ -443,6 +445,7 @@ private fun StorageSubScreen(
     hiddenByNoiseShieldCount: Int,
     globalDuplicateCount: Int,
     globalDuplicateBytes: Long,
+    isCleaningDuplicates: Boolean,
     onBack: () -> Unit,
     onRepairSplitVideos: () -> Unit,
     onClearCache: () -> Unit,
@@ -546,13 +549,24 @@ private fun StorageSubScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (globalDuplicateCount > 0) {
+        if (isCleaningDuplicates) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        if (globalDuplicateCount > 0 || isCleaningDuplicates) {
             Spacer(Modifier.height(12.dp))
             FilledTonalButton(
                 onClick = { confirmGlobalClean = true },
+                enabled = !isCleaningDuplicates && globalDuplicateCount > 0,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Limpiar $globalDuplicateCount duplicado(s) sin riesgo")
+                Text(
+                    if (isCleaningDuplicates) {
+                        "Limpiando duplicados..."
+                    } else {
+                        "Limpiar $globalDuplicateCount duplicado(s) sin riesgo"
+                    }
+                )
             }
         }
     }

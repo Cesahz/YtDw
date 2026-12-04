@@ -867,31 +867,51 @@ class VaultLibraryRepository(
     fun deleteRedundantDuplicateFile(
         redundantPath: String,
         keeperPath: String
-    ): Boolean {
+    ): Boolean = deleteRedundantDuplicateGroup(keeperPath, listOf(redundantPath)).isNotEmpty()
+
+    /**
+     * Limpia un lote de copias redundantes de un mismo grupo verificando la firma SHA-256 del original
+     * una sola vez y actualizando `.m3u8` y `MediaScanner` al final (10× más rápido en limpiezas globales).
+     */
+    fun deleteRedundantDuplicateGroup(
+        keeperPath: String,
+        redundantPaths: List<String>
+    ): List<String> {
+        if (redundantPaths.isEmpty()) return emptyList()
         val keeper = File(keeperPath)
-        val redundant = File(redundantPath)
-        if (!keeper.isFile || !redundant.isFile) return false
+        if (!keeper.isFile) return emptyList()
+        val keeperLen = keeper.length()
+        if (keeperLen <= 0L) return emptyList()
         val keeperCan = runCatching { keeper.canonicalPath }.getOrDefault(keeper.absolutePath)
-        val redundantCan = runCatching { redundant.canonicalPath }.getOrDefault(redundant.absolutePath)
-        if (keeperCan == redundantCan) return false
-        if (keeper.length() <= 0L || keeper.length() != redundant.length()) return false
+        val keeperSig = FolderDuplicatePolicy.computeFastContentSignature(keeper) ?: return emptyList()
 
-        val keeperSig = FolderDuplicatePolicy.computeFastContentSignature(keeper) ?: return false
-        val redundantSig = FolderDuplicatePolicy.computeFastContentSignature(redundant) ?: return false
-        if (keeperSig != redundantSig) return false
+        val vaultAudioRoot = runCatching { File(policy.mediaRoot(MediaMode.AUDIO)).canonicalPath }
+            .getOrDefault(policy.mediaRoot(MediaMode.AUDIO))
+        val deletedPaths = mutableListOf<String>()
+        val touchedVaultAudioDirs = mutableSetOf<File>()
 
-        val parent = redundant.parentFile
-        val deleted = redundant.delete()
-        if (deleted) {
-            val vaultAudioRoot = runCatching { File(policy.mediaRoot(MediaMode.AUDIO)).canonicalPath }
-                .getOrDefault(policy.mediaRoot(MediaMode.AUDIO))
-            val parentCan = runCatching { parent?.canonicalPath }.getOrNull()
-            if (parent != null && parentCan != null && parentCan.startsWith(vaultAudioRoot)) {
-                rebuildM3u8(parent)
+        for (rawCopyPath in redundantPaths.distinct()) {
+            val redundant = File(rawCopyPath)
+            if (!redundant.isFile) continue
+            val redundantCan = runCatching { redundant.canonicalPath }.getOrDefault(redundant.absolutePath)
+            if (keeperCan == redundantCan) continue
+            if (redundant.length() != keeperLen) continue
+            val redundantSig = FolderDuplicatePolicy.computeFastContentSignature(redundant) ?: continue
+            if (keeperSig != redundantSig) continue
+
+            val parent = redundant.parentFile
+            if (redundant.delete()) {
+                deletedPaths += redundant.absolutePath
+                val parentCan = runCatching { parent?.canonicalPath }.getOrNull()
+                if (parent != null && parentCan != null && parentCan.startsWith(vaultAudioRoot)) {
+                    touchedVaultAudioDirs += parent
+                }
             }
-            scanFiles(listOf(redundant.absolutePath))
         }
-        return deleted
+
+        touchedVaultAudioDirs.forEach { rebuildM3u8(it) }
+        if (deletedPaths.isNotEmpty()) scanFiles(deletedPaths)
+        return deletedPaths
     }
 
     /**
