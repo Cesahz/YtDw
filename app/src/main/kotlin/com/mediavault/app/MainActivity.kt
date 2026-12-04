@@ -165,13 +165,44 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshStoragePermission()
+        if (viewModel.spotifyImportState.value.isOpen) {
+            viewModel.scanRecentExportedCsv()
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
-            if (!shared.isNullOrBlank()) {
-                viewModel.receiveSharedText(shared)
+        if (intent == null) return
+        val action = intent.action
+        val mime = intent.type.orEmpty().lowercase()
+
+        if (action == Intent.ACTION_VIEW && intent.data != null) {
+            val uri = intent.data!!
+            val looksCsv = mime.contains("csv") ||
+                uri.toString().lowercase().contains(".csv")
+            if (looksCsv) {
+                viewModel.importPlaylistFromCsvUri(uri)
+                return
+            }
+        }
+
+        if (action == Intent.ACTION_SEND) {
+            if (mime.contains("csv")) {
+                val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (streamUri != null) {
+                    viewModel.importPlaylistFromCsvUri(streamUri)
+                    return
+                }
+            }
+            if (mime == "text/plain") {
+                val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!shared.isNullOrBlank()) {
+                    viewModel.receiveSharedText(shared)
+                }
             }
         }
     }
@@ -279,6 +310,11 @@ private fun YtDwRoot(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importVaultBackup(uri)
+    }
+    val importCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importPlaylistFromCsvUri(uri)
     }
 
     // Orientación adaptativa (vertical inmersivo para Shorts/TikTok, horizontal para panorámicos)
@@ -738,6 +774,25 @@ private fun YtDwRoot(
                     vaultFolders = libraryState.audioFolders,
                     onDismiss = viewModel::dismissSpotifyImporter,
                     onAnalyzeUrl = viewModel::analyzeSpotifyPlaylistUrl,
+                    onOpenExportify = {
+                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://exportify.net/"))
+                        runCatching { context.startActivity(browserIntent) }.onFailure {
+                            Toast.makeText(context, "No se pudo abrir el navegador", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onPickCsvFile = {
+                        importCsvLauncher.launch(
+                            arrayOf(
+                                "text/csv",
+                                "text/comma-separated-values",
+                                "application/csv",
+                                "text/plain",
+                                "*/*"
+                            )
+                        )
+                    },
+                    onImportDetectedCsv = viewModel::importPlaylistFromDetectedCsv,
+                    onDismissDetectedCsv = viewModel::dismissDetectedCsv,
                     onToggleSelectItem = viewModel::toggleSpotifyImportItem,
                     onSelectAllSuggestedReview = viewModel::selectAllSuggestedSpotifyReviewItems,
                     onSelectCandidateForItem = viewModel::selectSpotifyCandidateForItem,

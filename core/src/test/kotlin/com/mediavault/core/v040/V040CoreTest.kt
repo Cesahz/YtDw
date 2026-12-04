@@ -215,4 +215,38 @@ class V040CoreTest {
         assertTrue(com.mediavault.core.engine.EngineDiagnostics.isYouTubeBotOrRateLimitError(rateErr))
         assertTrue(com.mediavault.core.engine.EngineDiagnostics.summarizeError(rateErr).contains("429"))
     }
+
+    @Test
+    fun playlistCsvParserParsesExportifyAndTxtBeyond100TracksAndRejectsNonPlaylistCsv() {
+        val exportifyCsv = buildString {
+            appendLine("Track URI,Track Name,Artist Name(s),Album Name,Duration (ms)")
+            appendLine("spotify:track:4uLU6hMCjMI75M1A2tKUQC,\"Never Gonna Give You Up, Remastered\",Rick Astley,Whenever You Need Somebody,213573")
+            appendLine("spotify:track:60a0Rd6pjrkxjPbaKzXjfq,In the End,\"Linkin Park;Mike Shinoda\",Hybrid Theory,216880")
+            for (i in 3..135) {
+                appendLine(",Canción $i,Artista $i,Álbum $i,180000")
+            }
+        }
+
+        assertTrue(com.mediavault.core.importer.PlaylistCsvParser.looksLikePlaylistCsv(exportifyCsv))
+        assertFalse(com.mediavault.core.importer.PlaylistCsvParser.looksLikePlaylistCsv("Date,Description,Amount,Balance\n2026-01-01,Coffee,-5.00,100.00"))
+
+        val parsed = com.mediavault.core.importer.PlaylistCsvParser.parse(exportifyCsv, "Cesah_2k23.csv").getOrThrow()
+        assertEquals("Cesah 2k23", parsed.title)
+        assertEquals(135, parsed.tracks.size)
+        assertEquals("4uLU6hMCjMI75M1A2tKUQC", parsed.tracks[0].sourceId)
+        assertTrue(com.mediavault.core.importer.PlaylistCsvParser.isValidSpotifyTrackId(parsed.tracks[0].sourceId))
+        assertEquals("Linkin Park, Mike Shinoda", parsed.tracks[1].artists)
+        assertEquals(216880L, parsed.tracks[1].durationMs)
+        assertEquals(null, parsed.tracks[0].coverUrl)
+
+        val txt = """
+            # mi lista
+            Zoé - Labios Rotos
+            Guns N' Roses - November Rain
+        """.trimIndent()
+        val parsedTxt = com.mediavault.core.importer.PlaylistCsvParser.parse(txt, "favoritas.txt").getOrThrow()
+        assertEquals(2, parsedTxt.tracks.size)
+        assertEquals("Zoé", parsedTxt.tracks[0].primaryArtist)
+        assertEquals("Labios Rotos", parsedTxt.tracks[0].cleanTitle)
+    }
 }

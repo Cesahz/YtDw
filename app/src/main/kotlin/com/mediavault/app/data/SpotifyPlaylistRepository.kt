@@ -62,10 +62,13 @@ class SpotifyPlaylistRepository {
                 val tracks = ArrayList<ImportedSourceTrack>()
 
                 val trackList = entity.optJSONArray("trackList")
+                // Solo en álbumes las pistas comparten la misma portada; en playlists nunca propagar
+                // el collage 2x2 de la playlist como portada individual de cada canción.
+                val perTrackFallbackCover = if (urlInfo.kind == SpotifyEntityKind.ALBUM) coverUrl else null
                 if (trackList != null && trackList.length() > 0) {
                     for (i in 0 until trackList.length()) {
                         val obj = trackList.optJSONObject(i) ?: continue
-                        val parsed = parseTrackObject(obj, index = i, fallbackCover = coverUrl)
+                        val parsed = parseTrackObject(obj, index = i, fallbackCover = perTrackFallbackCover)
                         if (parsed != null) tracks += parsed
                     }
                 } else if (urlInfo.kind == SpotifyEntityKind.TRACK) {
@@ -98,7 +101,7 @@ class SpotifyPlaylistRepository {
                 }
 
                 val note = if (urlInfo.kind == SpotifyEntityKind.PLAYLIST && tracks.size >= 100) {
-                    "Spotify público expone hasta 100 pistas por vista embebida sin iniciar sesión."
+                    "Spotify limita los enlaces públicos a 100 pistas. Si tu playlist tiene más, impórtala completa vía Exportify (.csv)."
                 } else {
                     null
                 }
