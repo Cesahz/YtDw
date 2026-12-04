@@ -11,7 +11,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión (v0.3.0)](docs/releases/v0.3.0.md) · [Contribuir](CONTRIBUTING.md)
+[Descargar APK (Releases)](https://github.com/Cesahz/YtDw/releases) · [Notas de versión (v0.3.1)](docs/releases/v0.3.1.md) · [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -38,8 +38,10 @@
 - **Descarga flexible y protección contra duplicados**:
   - Extracción de audio (`M4A`, `OPUS`, `MP3` de `128` a `320 kbps`) y video `MP4` (`360p` hasta máxima resolución) configurable globalmente en **Ajustes → Descargas** o por elemento individual.
   - Detección previa de duplicados con opciones de omitir, copiar o mover localmente sin volver a descargar, cancelación nativa instantánea y progreso en MB reales en **Cola** y notificaciones.
-- **Bóveda local organizada (`Download/YtDw/`)**:
-  - Organización en carpetas (`audio/`, `video/`, `clips/`, `.meta/covers/`), filtro directo de **Clips**, selección múltiple por pulsación larga, acciones de cola (**Reproducir a continuación**, **Añadir a la cola**), listas `.m3u8` automáticas y reparación de videos incompletos.
+- **Bóveda inteligente y playlists virtuales (`Download/YtDw/`)**:
+  - Organización por pestañas (**Carpetas**, **Canciones**, **Playlists**, **Videos**, **Clips**) con insignias explícitas de audio y video, playlists virtuales con 0 bytes duplicados, orden manual persistente por arrastre, **Favoritas** y continuidad automática de sesión.
+  - Explorador local OLED integrado para importar o vincular carpetas existentes del teléfono con escudo anti-basura configurable (duración mínima y exclusión de carpetas ruidosas) en **Ajustes → Almacenamiento** y en vivo al importar.
+  - Movimiento físico real separado de **Copiar**, gestión completa de carpetas (fijar, eliminar de forma segura o desvincular), editor rápido de metadatos y detector/limpieza segura de duplicados por SHA-256 por carpeta y global.
 - **Personalización OLED y eficiencia energética**:
   - Base Negro OLED puro (`#000000`), 7 presets de acento + esfera de color HSV libre y 4 estilos de fondo animado (**Cintas OLED**, **Burbujas**, **Aurora** y **Constelación**).
   - La interfaz, desplazamientos y video corren a la tasa nativa del dispositivo (60 / 90 / 120 Hz), mientras el fondo decorativo se adapta a `<= 30 FPS` en fase de dibujo y se pausa automáticamente al abrir el reproductor, apagar la pantalla o activar el modo **Ahorro de batería**.
@@ -67,7 +69,7 @@ Download/YtDw/
 
 ## Instalación
 
-1. Abrir la sección [**Releases**](https://github.com/Cesahz/YtDw/releases) y descargar `YtDw-v0.3.0-arm64-v8a.apk` (Android 8.0 o superior, arquitectura `arm64-v8a`).
+1. Abrir la sección [**Releases**](https://github.com/Cesahz/YtDw/releases) y descargar `YtDw-v0.3.1-arm64-v8a.apk` (Android 8.0 o superior, arquitectura `arm64-v8a`).
 2. Instalar el APK en el dispositivo y conceder el permiso de almacenamiento cuando se solicite.
 3. Para actualizaciones futuras, abrir **Ajustes → Actualizaciones → Buscar actualización** (descarga automática de parche delta reducido cuando esté disponible).
 
@@ -105,6 +107,7 @@ gradlew.bat :core:test :app:testDebugUnitTest :app:assembleDebug
 
 | Versión | Notas |
 | :--- | :--- |
+| `v0.3.1` | [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md) |
 | `v0.3.0` | [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md) |
 | `v0.2.3` | [docs/releases/v0.2.3.md](docs/releases/v0.2.3.md) |
 | `v0.2.2` | [docs/releases/v0.2.2.md](docs/releases/v0.2.2.md) |
