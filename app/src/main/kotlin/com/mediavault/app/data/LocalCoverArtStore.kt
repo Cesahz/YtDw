@@ -14,6 +14,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Almacén ligero de portadas locales en `filesDir/covers/` (~15-30 KB por pista):
@@ -31,6 +32,7 @@ class LocalCoverArtStore(
     private val internalCoversDir: File by lazy {
         File(context.filesDir, "covers").apply { mkdirs() }
     }
+    private val embeddedArtworkCache = ConcurrentHashMap<String, Boolean>()
 
     private fun resolveExternalCoversDir(): File? {
         val raw = externalCoversDirPath?.takeIf { it.isNotBlank() } ?: return null
@@ -114,13 +116,17 @@ class LocalCoverArtStore(
         }
 
     /**
-     * Indica rápidamente si un archivo de audio local trae portada embebida (ID3/MP4/FLAC).
+     * Indica rápidamente si un archivo de audio local trae portada embebida (ID3/MP4/FLAC),
+     * con caché en memoria por `(ruta, tamaño, fecha)` para evitar abrir `MediaMetadataRetriever`
+     * repetidamente en cada refresco de Bóveda.
      */
     fun hasEmbeddedArtwork(localFilePath: String): Boolean {
         val file = File(localFilePath)
         if (!file.isFile) return false
+        val cacheKey = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        embeddedArtworkCache[cacheKey]?.let { return it }
         val retriever = MediaMetadataRetriever()
-        return try {
+        val result = try {
             retriever.setDataSource(file.absolutePath)
             val pic = retriever.embeddedPicture
             pic != null && pic.size > 512
@@ -129,6 +135,11 @@ class LocalCoverArtStore(
         } finally {
             runCatching { retriever.release() }
         }
+        if (embeddedArtworkCache.size > 2_500) {
+            embeddedArtworkCache.clear()
+        }
+        embeddedArtworkCache[cacheKey] = result
+        return result
     }
 
     private fun writeCoverBytes(key: String, bytes: ByteArray): File? {

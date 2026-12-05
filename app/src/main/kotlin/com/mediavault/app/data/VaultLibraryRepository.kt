@@ -726,6 +726,23 @@ class VaultLibraryRepository(
     }
 
     /**
+     * Accesos rápidos instantáneos (< 1 ms, sin recorrido recursivo de disco) a carpetas estándar
+     * del teléfono para inicializar la UI sin bloquear el arranque de la Bóveda.
+     */
+    fun quickDefaultSuggestedLocalFolders(): List<Pair<String, String>> {
+        val extRoot = Environment.getExternalStorageDirectory() ?: return emptyList()
+        val candidates = listOf(
+            "Music" to File(extRoot, Environment.DIRECTORY_MUSIC),
+            "Download" to File(extRoot, Environment.DIRECTORY_DOWNLOADS),
+            "Movies" to File(extRoot, Environment.DIRECTORY_MOVIES),
+            "Podcasts" to File(extRoot, Environment.DIRECTORY_PODCASTS)
+        )
+        return candidates
+            .filter { (_, dir) -> dir.isDirectory }
+            .map { (label, dir) -> label to dir.absolutePath }
+    }
+
+    /**
      * Descubre carpetas locales con música real en el teléfono para acceso rápido en 1 toque.
      */
     fun discoverSuggestedLocalFolders(
@@ -740,16 +757,7 @@ class VaultLibraryRepository(
         if (detected.isNotEmpty()) {
             return detected.take(8).map { "${it.displayName} (${it.audioCount})" to it.dirPath }
         }
-        val extRoot = Environment.getExternalStorageDirectory() ?: return emptyList()
-        val candidates = listOf(
-            "Music" to File(extRoot, Environment.DIRECTORY_MUSIC),
-            "Download" to File(extRoot, Environment.DIRECTORY_DOWNLOADS),
-            "Movies" to File(extRoot, Environment.DIRECTORY_MOVIES),
-            "Podcasts" to File(extRoot, Environment.DIRECTORY_PODCASTS)
-        )
-        return candidates
-            .filter { (_, dir) -> dir.isDirectory }
-            .map { (label, dir) -> label to dir.absolutePath }
+        return quickDefaultSuggestedLocalFolders()
     }
 
     /**

@@ -79,11 +79,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -730,8 +730,12 @@ fun VaultScreen(
                 verticalAlignment = Alignment.Top
             ) {
                 val subtitleText = buildString {
-                    append("${libraryState.items.size} archivo(s) • %.1f GB libres".format(libraryState.freeStorageGb))
-                    if (libraryState.isIndexingMetadata) append(" • Indexando...")
+                    if (libraryState.isLoading && libraryState.items.isEmpty()) {
+                        append("Cargando biblioteca...")
+                    } else {
+                        append("${libraryState.items.size} archivo(s) • %.1f GB libres".format(libraryState.freeStorageGb))
+                        if (libraryState.isIndexingMetadata) append(" • Indexando...")
+                    }
                 }
                 ScreenTitle(
                     title = "Bóveda",
@@ -1025,6 +1029,14 @@ fun VaultScreen(
         }
 
         when {
+            libraryState.isLoading && libraryState.items.isEmpty() -> {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                )
+            }
+
             showingPlaylistsLevel -> {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

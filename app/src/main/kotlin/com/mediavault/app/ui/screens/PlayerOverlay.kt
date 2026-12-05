@@ -2046,7 +2046,10 @@ private fun AudioMusicPlayerStage(
                     ) {
                         if (track.isLocal && !track.isEphemeral) {
                             IconButton(
-                                onClick = onToggleFavorite,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleFavorite()
+                                },
                                 modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(

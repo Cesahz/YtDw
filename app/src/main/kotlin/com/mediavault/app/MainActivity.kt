@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -58,6 +59,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -383,8 +385,9 @@ private fun YtDwRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedback) {
         val msg = feedback ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        snackbarHostState.currentSnackbarData?.dismiss()
         viewModel.clearFeedback()
+        snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
     }
 
     val activeTasks = remember(tasks) {
@@ -412,7 +415,11 @@ private fun YtDwRoot(
 
             Scaffold(
                 containerColor = Color.Transparent,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
+                snackbarHost = {
+                    if (!playerState.isExpanded) {
+                        SnackbarHost(snackbarHostState)
+                    }
+                },
                 bottomBar = {
                     if (!useRail) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1015,6 +1022,17 @@ private fun YtDwRoot(
                         }
                     }
                 }
+            }
+
+            // Confirmaciones visibles también encima del reproductor expandido (ej. Favoritas, Playlists)
+            if (playerState.isExpanded) {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
             }
         }
     }
