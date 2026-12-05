@@ -83,7 +83,7 @@ internal fun ListeningStatsSubScreen(
     }
 
     Text(
-        text = "Cada pista se suma en vivo al superar 30 s (o la mitad en pistas cortas), incluyendo repeticiones en bucle. Los archivos externos sin guardar no se cuentan.",
+        text = "Solo registra música reproducida 30 s o más (o ≥ 70 % en pistas de 25–60 s), incluyendo repeticiones en bucle. Videos, clips cortos y archivos externos sin guardar no se cuentan.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

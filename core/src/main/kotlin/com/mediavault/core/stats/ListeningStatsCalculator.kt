@@ -61,22 +61,82 @@ data class ListeningStatsSummary(
 object ListeningStatsCalculator {
 
     private val NON_ALNUM = Regex("[^\\p{L}\\p{Nd}]+")
+    private val CLIP_RANGE_SUFFIX = Regex("""\(\d{2}-\d{2}-\d{2}-\d{2}\)\s*$""")
+    private val SUBTITLE_BULLET_DURATION = Regex("""•\s*\d+:\d{2}""")
+
+    const val MIN_SONG_DURATION_MS = 25_000L
+    const val MIN_QUALIFYING_LISTEN_MS = 20_000L
+
+    private val NON_ARTIST_LABELS = setOf(
+        "clips",
+        "general",
+        "bóveda",
+        "boveda",
+        "descargas",
+        "downloads",
+        "audio",
+        "video",
+        "videos",
+        "music",
+        "música",
+        "musica",
+        "sin artista",
+        "desconocido",
+        "artista desconocido",
+        "unknown",
+        "archivo externo"
+    )
 
     /**
-     * Umbral mínimo de reproducción continua para considerar una escucha real:
-     * 30 s estándar, o la mitad de la duración en pistas cortas (5–60 s).
+     * Umbral mínimo de reproducción continua para considerar una escucha musical real:
+     * - Pistas menores a 25 s (clips/memes/efectos) no califican.
+     * - Pistas de 25–60 s requieren al menos el 70 % (mínimo 20 s).
+     * - Pistas de 60 s o más (o duración desconocida) requieren al menos 30 s.
      */
     fun realListenThresholdMs(durationMs: Long): Long = when {
-        durationMs in 5_000L..60_000L -> (durationMs / 2L).coerceAtLeast(2_500L)
+        durationMs in 1L until MIN_SONG_DURATION_MS -> Long.MAX_VALUE
+        durationMs in MIN_SONG_DURATION_MS..60_000L ->
+            ((durationMs * 70L) / 100L).coerceAtLeast(MIN_QUALIFYING_LISTEN_MS)
         else -> 30_000L
     }
 
     /**
-     * Determina si una reproducción cuenta como escucha real (evitando inflar el historial al saltar
-     * canciones en pocos segundos): mínimo 30 s escuchados o >= 50 % en pistas cortas (5–60 s).
+     * Determina si una reproducción cuenta como escucha real de música (evitando inflar el historial
+     * al saltar canciones rápido o ver clips cortos/memes).
      */
     fun qualifiesAsRealListen(listenedMs: Long, durationMs: Long): Boolean {
+        if (durationMs in 1L until MIN_SONG_DURATION_MS) return false
         return listenedMs >= realListenThresholdMs(durationMs)
+    }
+
+    fun isClipLikeTitle(title: String): Boolean =
+        CLIP_RANGE_SUFFIX.containsMatchIn(title.trim())
+
+    fun isValidArtistLabel(
+        raw: String,
+        excludedFolderNamesLower: Set<String> = emptySet()
+    ): Boolean {
+        val clean = raw.trim()
+        if (clean.isBlank()) return false
+        val lower = clean.lowercase()
+        if (lower in NON_ARTIST_LABELS) return false
+        if (lower in excludedFolderNamesLower) return false
+        if (SUBTITLE_BULLET_DURATION.containsMatchIn(clean)) return false
+        if (lower.contains("sin guardar en bóveda") || lower.contains("archivo externo")) return false
+        return true
+    }
+
+    /**
+     * Filtra eventos históricos y nuevos para conservar únicamente escuchas reales de música,
+     * excluyendo videos, clips recortados y fragmentos cortos menores a 25 s.
+     */
+    fun isMusicListenEvent(ev: ListeningEventRecord): Boolean {
+        if (ev.isVideo) return false
+        if (ev.durationMs in 1L until MIN_SONG_DURATION_MS) return false
+        if (ev.listenedMs < MIN_QUALIFYING_LISTEN_MS) return false
+        if (isClipLikeTitle(ev.title)) return false
+        if (ev.artist.trim().equals("Clips", ignoreCase = true)) return false
+        return true
     }
 
     /**
@@ -124,10 +184,14 @@ object ListeningStatsCalculator {
         window: StatsTimeWindow,
         nowMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-        topLimit: Int = 10
+        topLimit: Int = 10,
+        excludedFolderNames: Set<String> = emptySet()
     ): ListeningStatsSummary {
         val cutoff = windowStartMillis(window, nowMillis, zoneId)
-        val filtered = if (cutoff <= 0L) events else events.filter { it.playedAtMillis >= cutoff }
+        val excludedLower = excludedFolderNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val filtered = events.filter { ev ->
+            (cutoff <= 0L || ev.playedAtMillis >= cutoff) && isMusicListenEvent(ev)
+        }
         if (filtered.isEmpty()) return ListeningStatsSummary(window = window)
 
         var totalMs = 0L
@@ -142,23 +206,24 @@ object ListeningStatsCalculator {
             totalMs += dur
             if (ev.isVideo) videoPlays++ else audioPlays++
 
+            val validArtist = ev.artist.trim().takeIf { isValidArtistLabel(it, excludedLower) }.orEmpty()
+
             val tAcc = byTrack.getOrPut(ev.trackKey) {
                 MutableTrackAcc(
                     trackKey = ev.trackKey,
                     title = ev.title.ifBlank { "Sin título" },
-                    artist = ev.artist.trim()
+                    artist = validArtist
                 )
             }
             tAcc.plays++
             tAcc.ms += dur
-            if (tAcc.artist.isBlank() && ev.artist.isNotBlank()) {
-                tAcc.artist = ev.artist.trim()
+            if (tAcc.artist.isBlank() && validArtist.isNotBlank()) {
+                tAcc.artist = validArtist
             }
 
-            val cleanArtist = ev.artist.trim()
-            if (cleanArtist.isNotBlank() && !cleanArtist.equals("Desconocido", ignoreCase = true)) {
-                val aKey = normalizeToken(cleanArtist).ifEmpty { cleanArtist.lowercase() }
-                val aAcc = byArtist.getOrPut(aKey) { MutableArtistAcc(cleanArtist) }
+            if (validArtist.isNotBlank()) {
+                val aKey = normalizeToken(validArtist).ifEmpty { validArtist.lowercase() }
+                val aAcc = byArtist.getOrPut(aKey) { MutableArtistAcc(validArtist) }
                 aAcc.plays++
                 aAcc.ms += dur
             }

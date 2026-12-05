@@ -20,10 +20,12 @@ class V050CoreTest {
     fun listeningStatsCalculatorEnforcesRealListenThresholdAndAggregatesAcrossYears() {
         assertEquals(30_000L, ListeningStatsCalculator.realListenThresholdMs(durationMs = 210_000L))
         assertEquals(30_000L, ListeningStatsCalculator.realListenThresholdMs(durationMs = 0L))
-        assertEquals(15_000L, ListeningStatsCalculator.realListenThresholdMs(durationMs = 30_000L))
+        assertEquals(21_000L, ListeningStatsCalculator.realListenThresholdMs(durationMs = 30_000L))
+        assertEquals(Long.MAX_VALUE, ListeningStatsCalculator.realListenThresholdMs(durationMs = 12_000L))
         assertFalse(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 8_000L, durationMs = 210_000L))
+        assertFalse(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 9_000L, durationMs = 12_000L))
         assertTrue(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 30_000L, durationMs = 210_000L))
-        assertTrue(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 16_000L, durationMs = 30_000L))
+        assertTrue(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 22_000L, durationMs = 30_000L))
 
         val zone = ZoneOffset.UTC
         val now = LocalDateTime.of(2026, 12, 4, 12, 0).toInstant(zone).toEpochMilli()
@@ -37,16 +39,34 @@ class V050CoreTest {
         val events = listOf(
             ListeningEventRecord(keyNumb, "Numb", "Linkin Park", null, 185_000L, 185_000L, false, twoDaysAgo),
             ListeningEventRecord(keyNumb, "Numb", "Linkin Park", null, 185_000L, 180_000L, false, twentyDaysAgo),
-            ListeningEventRecord(keyRain, "November Rain", "Guns N' Roses", null, 537_000L, 420_000L, false, lastYear)
+            ListeningEventRecord(keyRain, "November Rain", "Guns N' Roses", null, 537_000L, 420_000L, false, lastYear),
+            // Ruido histórico que debe excluirse: clip corto, video meme y carpeta usada como artista
+            ListeningEventRecord("clips::meme", "Gohan y su machete (00-04-00-13)", "Clips", null, 9_000L, 9_000L, false, twoDaysAgo),
+            ListeningEventRecord("vid::meme2", "Gohan y su machete", "My_ Drawings • 0:24", null, 24_000L, 21_000L, true, twoDaysAgo),
+            ListeningEventRecord("folder::track", "Tema Sin Tag", "MiCarpeta", null, 200_000L, 60_000L, false, twoDaysAgo)
         )
 
-        val week = ListeningStatsCalculator.compute(events, StatsTimeWindow.WEEK, nowMillis = now, zoneId = zone)
-        assertEquals(1, week.totalPlays)
-        assertEquals(1, week.uniqueTracks)
+        val week = ListeningStatsCalculator.compute(
+            events = events,
+            window = StatsTimeWindow.WEEK,
+            nowMillis = now,
+            zoneId = zone,
+            excludedFolderNames = setOf("MiCarpeta")
+        )
+        assertEquals(2, week.totalPlays)
+        assertEquals(2, week.uniqueTracks)
+        assertEquals(1, week.uniqueArtists)
+        assertEquals(listOf("Linkin Park"), week.topArtists.map { it.artist })
 
-        val allTime = ListeningStatsCalculator.compute(events, StatsTimeWindow.ALL_TIME, nowMillis = now, zoneId = zone)
-        assertEquals(3, allTime.totalPlays)
-        assertEquals(2, allTime.uniqueTracks)
+        val allTime = ListeningStatsCalculator.compute(
+            events = events,
+            window = StatsTimeWindow.ALL_TIME,
+            nowMillis = now,
+            zoneId = zone,
+            excludedFolderNames = setOf("MiCarpeta")
+        )
+        assertEquals(4, allTime.totalPlays)
+        assertEquals(3, allTime.uniqueTracks)
         assertEquals(2, allTime.uniqueArtists)
         assertEquals("Numb", allTime.topTracks.first().title)
         assertEquals(2, allTime.topTracks.first().playCount)

@@ -13,8 +13,8 @@ android {
         applicationId = "com.ytdw.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 503
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.0-rc.4"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 504
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.0"
 
         val defaultGithubRepo = System.getenv("GITHUB_REPO")?.takeIf { it.isNotBlank() } ?: "Cesahz/YtDw"
         buildConfigField("String", "GITHUB_REPO", "\"$defaultGithubRepo\"")

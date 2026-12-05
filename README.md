@@ -4,7 +4,7 @@
 
 # YtDw
 
-**Reproductor multimedia OLED sin conexión, Clip Studio y gestor local de descargas para Android.**  
+**Reproductor multimedia sin conexión, Clip Studio y gestor local de descargas para Android.**  
 *100 % en el dispositivo. Sin cuentas obligatorias. Sin telemetría. Sin anuncios.*
 
 [![Latest Release](https://img.shields.io/github/v/release/Cesahz/YtDw?style=for-the-badge&color=FF3B4E&label=Release)](https://github.com/Cesahz/YtDw/releases/latest)
@@ -14,7 +14,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v0.4.0.md) · [**Contribuir**](CONTRIBUTING.md)
+[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v0.5.0.md) · [**Privacidad**](docs/PRIVACY_POLICY.md) · [**Contribuir**](CONTRIBUTING.md)
 
 </div>
 
@@ -22,16 +22,17 @@
 
 ## Por qué YtDw
 
-La mayoría de las aplicaciones se limitan a descargar archivos sueltos o dependen de servicios en la nube que limitan el uso diario. **YtDw** reúne en una sola aplicación nativa, rápida y de diseño Negro OLED puro (`#000000`) todo el ciclo completo: buscar, reproducir, recortar clips, importar playlists completas y organizar toda la música y videos locales del teléfono sin duplicar archivos.
+La mayoría de las aplicaciones se limitan a descargar archivos sueltos o dependen de servicios en la nube que limitan el uso diario. **YtDw** reúne en una sola aplicación nativa, rápida y de diseño oscuro minimalista todo el ciclo completo: buscar, reproducir, recortar clips, importar y sincronizar playlists completas, llevar estadísticas personales de escucha y organizar toda la música y videos locales del teléfono sin duplicar archivos.
 
 | Área | Qué ofrece YtDw |
 | :--- | :--- |
-| **Reproductor diario** | Audio y video nativo con Media3/ExoPlayer, letras sincronizadas `.lrc`, ecualizador + refuerzo de graves, `crossfade`, velocidad `0.75x–2x`, temporizador de apagado y pantalla completa vertical para Shorts/TikTok. |
-| **Bóveda inteligente** | Carpetas físicas reales separadas de playlists virtuales (0 bytes duplicados), descubrimiento automático de toda la música local, escudo anti-basura (WhatsApp/tonos), limpiador no destructivo de metadatos y detector de duplicados exactos (SHA-256) y semánticos. |
-| **Importador de playlists** | Importa enlaces públicos de playlists (Spotify) o archivos `.csv`/`.txt` sin límite de 100 canciones (autodetección de Exportify), busca primero en tu Bóveda offline (0 datos), respeta artista/variante (`slowed`, `cover`, `live`) y ofrece preescucha rápida e iterador de versiones. |
+| **Reproductor diario** | Audio y video nativo con Media3/ExoPlayer, modo efímero *Abrir con YtDw* para archivos externos (con guardado opcional en Bóveda), letras sincronizadas `.lrc`, ecualizador + refuerzo de graves, `crossfade`, velocidad `0.75x–2x`, temporizador de apagado y pantalla completa vertical para Shorts/TikTok. |
+| **Bóveda inteligente** | Arranque instantáneo leyendo únicamente la Bóveda y carpetas vinculadas, carpetas físicas separadas de playlists virtuales (0 bytes duplicados), escudo anti-basura (WhatsApp/tonos), limpiador no destructivo de metadatos y detector de duplicados exactos (SHA-256) y semánticos. |
+| **Importador y sincronización** | Importa enlaces públicos de playlists o archivos `.csv`/`.txt` sin límite de 100 canciones (autodetección de Exportify), sincroniza novedades sin borrar tus pistas locales, respeta artista/variante (`slowed`, `cover`, `live`) y ofrece preescucha rápida e iterador de versiones. |
+| **Estadísticas de por vida** | Historial musical 100 % local en el dispositivo (7 días, 30 días, este año o de por vida) con registro en vivo, canciones más escuchadas, artistas principales y evolución anual, excluyendo clips cortos, videos y archivos externos. |
 | **Clip Studio** | Recorte en línea y local a pantalla completa con línea de tiempo interactiva, manijas arrastrables, vista previa en bucle y corte rápido sin recodificar o corte exacto. |
 | **Motor y Complementos** | `yt-dlp` + `FFmpeg` embebidos, hasta 4 descargas simultáneas, SponsorBlock opcional, normalización de volumen (`loudnorm` EBU R128) y escáner bajo demanda de portadas HD. |
-| **Portabilidad y OTA** | Respaldo portable `.ytdw-backup` (playlists, orden manual, favoritas, metadatos, letras y ajustes) y actualizaciones firmadas con parches delta `.ydelta` de pocos MB. |
+| **Respaldo, nube opcional y OTA** | Respaldo portable `.ytdw-backup` v2, sincronización opcional y privada con Google Drive (`appDataFolder`, invisible en Mi unidad y aislada de YouTube), aviso global de nuevas versiones y actualizaciones firmadas con parches delta `.ydelta`. |
 
 ---
 
@@ -52,10 +53,10 @@ La mayoría de las aplicaciones se limitan a descargar archivos sueltos o depend
 - Protección previa contra duplicados (omitir, copiar o mover localmente sin descargar de nuevo), deduplicación en vuelo en Cola, reintento masivo de tareas fallidas y cancelación instantánea de subprocesos.
 - Apartado **Ajustes → Complementos** (todos apagados por defecto): **SponsorBlock**, **Normalización de audio (`loudnorm`)** y **Escáner bajo demanda de portadas HD**.
 
-### Reproductor OLED y Clip Studio
+### Reproductor y Clip Studio
 - **Video unificado (`TextureView`):** cambio fluido a pantalla completa sin recrear la superficie, pantalla completa vertical para formatos `9:16`, gesto de deslizar hacia abajo para minimizar y doble toque lateral acumulativo (`-10 s` / `+10 s`).
-- **Audio de alta fidelidad:** carátulas HD con opción de **portada original sin recorte**, toque directo sobre la portada para alternar **Letras** sincronizadas, cola reordenable por arrastre, menú offline `⋮` (Recortar clip, Compartir, Mover, Detalles) y controles nativos en notificación y pantalla de bloqueo.
-- **Personalización y batería:** Negro OLED puro (`#000000`), 7 acentos curados (Rojo Carmesí predeterminado) + esfera HSV libre y 4 fondos animados (**Cintas OLED**, **Burbujas**, **Aurora**, **Constelación**). La UI y el video corren a 60/90/120 Hz nativos mientras el fondo decorativo se limita a `<= 30 FPS` y se congela a 0 % CPU cuando el reproductor está abierto, con pantalla apagada o en **Ahorro de batería**.
+- **Audio de alta fidelidad y reproducción efímera:** carátulas HD con opción de **portada original sin recorte**, toque directo sobre la portada para alternar **Letras** sincronizadas, cola reordenable por arrastre, **Favoritas** instantáneas, soporte *Abrir con YtDw* para audios/videos externos sin ensuciar la Bóveda y controles nativos en notificación y pantalla de bloqueo.
+- **Personalización y batería:** tema **Negro puro** (`#000000`, ideal para pantallas OLED), modo **Claro** y **Dinámico**, 7 acentos curados (Rojo Carmesí predeterminado) + esfera HSV libre y 4 fondos animados (**Cintas**, **Burbujas**, **Aurora**, **Constelación**). La UI y el video corren a 60/90/120 Hz nativos mientras el fondo decorativo se limita a `<= 30 FPS` y se congela a 0 % CPU cuando el reproductor está abierto, con pantalla apagada o en **Ahorro de batería**.
 
 ### Organización de almacenamiento
 
@@ -98,6 +99,7 @@ gradlew.bat :core:test :app:testDebugUnitTest :app:assembleDebug
 
 | Versión | Notas de versión |
 | :--- | :--- |
+| `v0.5.0` | [docs/releases/v0.5.0.md](docs/releases/v0.5.0.md) |
 | `v0.4.0` | [docs/releases/v0.4.0.md](docs/releases/v0.4.0.md) |
 | `v0.3.2` | [docs/releases/v0.3.2.md](docs/releases/v0.3.2.md) |
 | `v0.3.1` | [docs/releases/v0.3.1.md](docs/releases/v0.3.1.md) |

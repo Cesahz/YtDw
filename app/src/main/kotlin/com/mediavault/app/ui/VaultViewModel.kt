@@ -429,6 +429,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
             // 3. Cargar inmediatamente la Bóveda para que aparezca al instante al abrir la app
             refreshLibraryInternal()
+            refreshListeningStatsInternal()
 
             // 4. Restaurar cola en pausa lista para reproducir en 1 toque
             if (snapshot != null && snapshot.queueTrackPaths.isNotEmpty() && playerState.value.currentTrack == null) {
@@ -3622,7 +3623,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 connectTimeout = 6_000
                 readTimeout = 6_000
-                setRequestProperty("User-Agent", "YtDw/0.4.0")
+                setRequestProperty("User-Agent", "YtDw/${BuildConfig.VERSION_NAME}")
             }
             if (conn.responseCode !in 200..299) return null
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -3746,15 +3747,29 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 playedAtMillis = it.playedAtMillis
             )
         }
+        val lib = _libraryState.value
+        val knownFolderNames = (lib.audioFolders + lib.videoFolders).map { it.name }.toSet()
         _listeningStats.value = ListeningStatsCalculator.compute(
             events = records,
-            window = _statsWindow.value
+            window = _statsWindow.value,
+            excludedFolderNames = knownFolderNames
         )
+    }
+
+    private fun isTrackEligibleForMusicStats(track: PlayableTrack, vaultMatch: VaultMediaItem?): Boolean {
+        if (track.isEphemeral || track.isVideo) return false
+        if (vaultMatch?.isClip == true) return false
+        if (track.folderName.equals("Clips", ignoreCase = true)) return false
+        val uriLower = track.sourceUri.lowercase()
+        if (uriLower.contains("/clips/") || uriLower.contains("\\clips\\")) return false
+        if (ListeningStatsCalculator.isClipLikeTitle(track.title)) return false
+        return true
     }
 
     private suspend fun persistCurrentListenLocked(totalListenedMs: Long): Boolean {
         val track = statsTrackedTrack ?: return false
-        if (track.isEphemeral) return false
+        val vaultMatch = _libraryState.value.items.firstOrNull { it.path == track.sourceUri }
+        if (!isTrackEligibleForMusicStats(track, vaultMatch)) return false
         val safeListened = totalListenedMs.coerceAtLeast(0L)
         val existingId = statsActiveRowId
         if (existingId != null && existingId > 0L) {
@@ -3766,12 +3781,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (!ListeningStatsCalculator.qualifiesAsRealListen(safeListened, statsTrackedDurationMs)) {
             return false
         }
-        val vaultMatch = _libraryState.value.items.firstOrNull { it.path == track.sourceUri }
+        val knownFoldersLower = (_libraryState.value.audioFolders + _libraryState.value.videoFolders)
+            .map { it.name.trim().lowercase() }
+            .toSet()
         val cleanTitle = vaultMatch?.displayTitle?.takeIf { it.isNotBlank() } ?: track.title
-        val cleanArtist = vaultMatch?.artist?.takeIf { it.isNotBlank() }
-            ?: track.subtitle.takeUnless {
-                it.isBlank() || it.equals("Bóveda", ignoreCase = true) || it.equals("General", ignoreCase = true)
-            }.orEmpty()
+        val rawArtistCandidate = vaultMatch?.artist?.takeIf { it.isNotBlank() }
+            ?: if (track.isLocal) {
+                MetadataCleaner.clean(rawFileName = track.title).artist.orEmpty()
+            } else {
+                track.subtitle.substringBefore("•").trim()
+            }
+        val cleanArtist = rawArtistCandidate.takeIf {
+            ListeningStatsCalculator.isValidArtistLabel(it, knownFoldersLower)
+        }.orEmpty()
         val trackKey = ListeningStatsCalculator.buildTrackKey(
             title = cleanTitle,
             artist = cleanArtist,
@@ -3787,7 +3809,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     album = vaultMatch?.album,
                     durationMs = statsTrackedDurationMs.coerceAtLeast(0L),
                     listenedMs = safeListened,
-                    isVideo = track.isVideo,
+                    isVideo = false,
                     playedAtMillis = System.currentTimeMillis()
                 )
             )
@@ -3802,11 +3824,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private fun scheduleLiveListenCommitLocked() {
         liveListenCommitJob?.cancel()
         val track = statsTrackedTrack ?: return
-        if (track.isEphemeral || statsActiveRowId != null) return
+        val vaultMatch = _libraryState.value.items.firstOrNull { it.path == track.sourceUri }
+        if (!isTrackEligibleForMusicStats(track, vaultMatch) || statsActiveRowId != null) return
         val startedAt = statsPlayingSinceElapsedMs ?: return
         val expectedTrackId = track.id
         val expectedSessionToken = statsTrackedSessionToken
         val threshold = ListeningStatsCalculator.realListenThresholdMs(statsTrackedDurationMs)
+        if (threshold == Long.MAX_VALUE) return
         val elapsedNow = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
         val remainingMs = (threshold - (statsAccumulatedMs + elapsedNow)).coerceAtLeast(0L)
         liveListenCommitJob = viewModelScope.launch(Dispatchers.IO) {

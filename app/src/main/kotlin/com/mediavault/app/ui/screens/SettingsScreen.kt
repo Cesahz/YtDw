@@ -1507,9 +1507,9 @@ private fun AppearanceSubScreen(
         }
     }
 
-    // Estilo del fondo OLED animado (con vista previa en vivo)
+    // Estilo del fondo animado (con vista previa en vivo)
     SectionCard(
-        title = "Estilo de fondo OLED",
+        title = "Estilo de fondo",
         icon = Icons.Rounded.AutoAwesome
     ) {
         val styleRows = BackgroundStyle.entries.chunked(2)
@@ -1581,7 +1581,7 @@ private fun AppearanceSubScreen(
     ) {
         ToggleRow(
             title = "Reducir animaciones",
-            subtitle = "Desactiva los efectos de fondo OLED para ahorrar batería",
+            subtitle = "Desactiva los efectos de fondo animados para ahorrar batería",
             checked = reduceAnimations,
             onCheckedChange = onToggleReduceAnimations
         )
@@ -1594,7 +1594,7 @@ private fun AppearanceSubScreen(
     }
 
     val descriptions = mapOf(
-        ThemeMode.OLED_DARK to "Negro puro de alto contraste ideal para pantallas OLED",
+        ThemeMode.OLED_DARK to "Negro puro de alto contraste que ahorra batería en pantallas OLED",
         ThemeMode.LIGHT to "Superficies claras adaptadas a tu color de acento",
         ThemeMode.DYNAMIC to "Colores adaptados al fondo de pantalla del sistema"
     )
@@ -1693,7 +1693,7 @@ private fun AboutSubScreen(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Gestor local de descargas y reproductor nativo de audio y video con interfaz OLED Material 3, recorte de clips, búsqueda integrada, protección contra duplicados y actualizaciones firmadas desde GitHub Releases.",
+            text = "Gestor local de descargas y reproductor nativo de audio y video con interfaz Material 3, recorte de clips, búsqueda integrada, protección contra duplicados y actualizaciones firmadas desde GitHub Releases.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

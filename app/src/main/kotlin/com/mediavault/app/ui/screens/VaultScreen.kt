@@ -2573,7 +2573,7 @@ fun VaultScreen(
                 if (!folder.isMappedExternal) {
                     SheetActionRow(
                         title = "Importar archivos aquí",
-                        subtitle = "Abre el explorador OLED apuntando a «${folder.name}»",
+                        subtitle = "Abre el explorador local apuntando a «${folder.name}»",
                         icon = Icons.Rounded.Add,
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = {

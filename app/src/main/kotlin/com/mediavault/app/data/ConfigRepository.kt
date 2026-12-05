@@ -21,13 +21,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 enum class ThemeMode(val label: String) {
-    OLED_DARK("Negro OLED"),
+    OLED_DARK("Negro puro"),
     LIGHT("Claro"),
     DYNAMIC("Dinámico")
 }
 
 enum class BackgroundStyle(val label: String, val subtitle: String) {
-    RIBBONS("Cintas OLED", "Velo diagonal de seda luminosa y partículas"),
+    RIBBONS("Cintas", "Velo diagonal de seda luminosa y partículas"),
     BUBBLES("Burbujas", "Esferas translúcidas con halo flotando"),
     AURORA("Aurora", "Ondas difusas de nebulosa en capas suaves"),
     CONSTELLATION("Constelación", "Destellos estelares con enlaces geométricos")
