@@ -82,6 +82,12 @@ internal fun ListeningStatsSubScreen(
         }
     }
 
+    Text(
+        text = "Cada pista se suma en vivo al superar 30 s (o la mitad en pistas cortas), incluyendo repeticiones en bucle. Los archivos externos sin guardar no se cuentan.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
     if (summary.totalPlays == 0) {
         Spacer(Modifier.height(12.dp))
         EmptyState(

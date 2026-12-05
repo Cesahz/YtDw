@@ -2159,4 +2159,106 @@ class YtDwUiTest {
         composeRule.waitForIdle()
         assertEquals(7L, addedPlaylistId)
     }
+
+    @Test
+    fun ephemeralTrackHidesVaultOnlyActionsAndExposesSaveToVault() {
+        var savedTrackId: String? = null
+        val ephemeralTrack = PlayableTrack(
+            id = "ephemeral_1",
+            title = "Audio WhatsApp",
+            subtitle = "Archivo externo • Sin guardar en Bóveda",
+            sourceUri = "content://com.whatsapp.provider/audio/123",
+            isLocal = true,
+            isVideo = false,
+            isEphemeral = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = PlayerUiState(
+                        queueState = PlaybackQueueState.fromTracks(listOf(ephemeralTrack)),
+                        currentTrack = ephemeralTrack,
+                        isPlaying = false,
+                        durationMs = 45_000L,
+                        isExpanded = true
+                    ),
+                    exoPlayer = null,
+                    reduceAnimations = true,
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {},
+                    onSaveEphemeralToVault = { savedTrackId = it.id }
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Añadir a Favoritas").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Más opciones de pista").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Guardar en Bóveda").assertIsDisplayed()
+        composeRule.onNodeWithText("Compartir archivo").assertIsDisplayed()
+        composeRule.onNodeWithText("Detalles del archivo").assertIsDisplayed()
+        composeRule.onNodeWithText("Recortar clip").assertDoesNotExist()
+        composeRule.onNodeWithText("Mover a otra carpeta").assertDoesNotExist()
+        composeRule.onNodeWithText("Añadir a playlist").assertDoesNotExist()
+
+        composeRule.onNode(hasText("Guardar en Bóveda") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("ephemeral_1", savedTrackId)
+    }
+
+    @Test
+    fun storageSettingsDisplaysDriveErrorAndSha1SetupHelper() {
+        var syncTriggered = false
+        val fakeSha1 = "A9:53:00:EC:CA:42:33:68:26:9A:72:E4:D1:4C:82:AD:72:C8:41:58"
+        val errorText = "Cliente OAuth no reconocido por Google (código 10)."
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                SettingsScreen(
+                    section = SettingsSection.STORAGE,
+                    config = DownloadConfig(),
+                    themeMode = ThemeMode.OLED_DARK,
+                    engineState = EngineState(phase = EnginePhase.READY),
+                    appUpdateState = AppUpdateState(),
+                    githubRepo = "Cesahz/YtDw",
+                    includePrereleases = true,
+                    vaultRootPath = "/storage/emulated/0/Download/YtDw",
+                    freeStorageGb = 25.0,
+                    hasStoragePermission = true,
+                    cloudSyncEnabled = false,
+                    cloudSyncLastError = errorText,
+                    installedSigningSha1 = fakeSha1,
+                    onSyncGoogleDrive = { syncTriggered = true },
+                    onSelectSection = {},
+                    onUpdateConfig = {},
+                    onThemeChange = {},
+                    onCheckAppUpdate = {},
+                    onDownloadAndInstallAppUpdate = {},
+                    onInstallDownloadedApk = {},
+                    onSaveGithubRepo = {},
+                    onTogglePrereleases = {},
+                    onUpdateYtDlp = {},
+                    onRepairSplitVideos = {},
+                    onRequestStoragePermission = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Nube privada (Google Drive)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(errorText).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Copiar SHA-1 instalado").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Conectar y sincronizar").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(syncTriggered)
+    }
 }

@@ -1,5 +1,9 @@
 package com.mediavault.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -78,6 +83,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -146,6 +153,8 @@ fun SettingsScreen(
     cloudSyncEnabled: Boolean = false,
     lastCloudSyncMillis: Long = 0L,
     isSyncingCloud: Boolean = false,
+    cloudSyncLastError: String? = null,
+    installedSigningSha1: String = "",
     onSyncGoogleDrive: () -> Unit = {},
     onDisconnectGoogleDrive: () -> Unit = {},
     isScanningMissingCovers: Boolean = false,
@@ -266,6 +275,8 @@ fun SettingsScreen(
                     cloudSyncEnabled = cloudSyncEnabled,
                     lastCloudSyncMillis = lastCloudSyncMillis,
                     isSyncingCloud = isSyncingCloud,
+                    cloudSyncLastError = cloudSyncLastError,
+                    installedSigningSha1 = installedSigningSha1,
                     onSyncGoogleDrive = onSyncGoogleDrive,
                     onDisconnectGoogleDrive = onDisconnectGoogleDrive,
                     onBack = { onSelectSection(SettingsSection.HUB) },
@@ -700,6 +711,8 @@ private fun StorageSubScreen(
     cloudSyncEnabled: Boolean,
     lastCloudSyncMillis: Long,
     isSyncingCloud: Boolean,
+    cloudSyncLastError: String?,
+    installedSigningSha1: String,
     onSyncGoogleDrive: () -> Unit,
     onDisconnectGoogleDrive: () -> Unit,
     onBack: () -> Unit,
@@ -955,6 +968,10 @@ private fun StorageSubScreen(
         title = "Nube privada (Google Drive)",
         icon = Icons.Rounded.CloudDone
     ) {
+        val context = LocalContext.current
+        var showDriveSetupInfo by remember(cloudSyncLastError) {
+            mutableStateOf(!cloudSyncLastError.isNullOrBlank())
+        }
         val syncStatusText = remember(cloudSyncEnabled, lastCloudSyncMillis) {
             when {
                 !cloudSyncEnabled && lastCloudSyncMillis <= 0L -> "Sin vincular (100 % opcional)"
@@ -977,6 +994,22 @@ private fun StorageSubScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (!cloudSyncLastError.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = cloudSyncLastError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
         if (isSyncingCloud) {
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -1006,6 +1039,78 @@ private fun StorageSubScreen(
                     enabled = !isSyncingCloud
                 ) {
                     Text("Desconectar")
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { showDriveSetupInfo = !showDriveSetupInfo }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Datos de firma y configuración (Google Cloud)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Icon(
+                imageVector = if (showDriveSetupInfo) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (showDriveSetupInfo) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Paquete Android: ${BuildConfig.APPLICATION_ID}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (installedSigningSha1.isNotBlank()) {
+                        Text(
+                            text = "SHA-1 instalado:\n$installedSigningSha1",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("SHA-1 YtDw", installedSigningSha1))
+                                Toast.makeText(context, "Huella SHA-1 copiada", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            Text("Copiar SHA-1 instalado")
+                        }
+                    }
+                    Text(
+                        text = "Requisitos en Google Cloud Console (costo \$0): 1) Habilitar Google Drive API, 2) Crear cliente OAuth Android con este paquete y SHA-1, 3) Agregar tu Gmail en Usuarios de prueba (o publicar la app con scope drive.appdata).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

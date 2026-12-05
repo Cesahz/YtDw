@@ -1,5 +1,6 @@
 package com.mediavault.app.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.IntentSender
@@ -34,6 +35,7 @@ import com.mediavault.app.data.VaultSortOrder
 import com.mediavault.app.engine.EngineState
 import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
+import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.importer.ImportMatchConfidence
 import com.mediavault.core.importer.ImportedPlaylistMetadata
@@ -93,6 +95,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -242,7 +245,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BuildConfig.GITHUB_REPO)
 
     val includePrereleases: StateFlow<Boolean> = app.configRepo.includePrereleasesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BuildConfig.VERSION_NAME.contains('-'))
 
     val reduceAnimations: StateFlow<Boolean> = app.configRepo.reduceAnimationsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
@@ -280,6 +283,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingDriveConsentIntent = MutableStateFlow<IntentSender?>(null)
     val pendingDriveConsentIntent: StateFlow<IntentSender?> = _pendingDriveConsentIntent.asStateFlow()
+
+    val installedSigningSha1: String = app.driveSyncManager.getInstalledSigningSha1().orEmpty()
+
+    private val _cloudSyncLastError = MutableStateFlow<String?>(null)
+    val cloudSyncLastError: StateFlow<String?> = _cloudSyncLastError.asStateFlow()
+
+    private val _dismissedUpdateTag = MutableStateFlow<String?>(null)
+    val dismissedUpdateTag: StateFlow<String?> = _dismissedUpdateTag.asStateFlow()
+
+    @Volatile
+    private var lastUpdateCheckElapsedMs: Long = 0L
+
+    private val listeningStatsMutex = Mutex()
+    private var statsTrackedTrack: PlayableTrack? = null
+    private var statsTrackedSessionToken: Long = -1L
+    private var statsTrackedDurationMs: Long = 0L
+    private var statsPlayingSinceElapsedMs: Long? = null
+    private var statsAccumulatedMs: Long = 0L
+    private var statsActiveRowId: Long? = null
+    private var liveListenCommitJob: Job? = null
 
     private val requestedCoverBackfills = Collections.synchronizedSet(HashSet<String>())
     private val libraryRefreshMutex = Mutex()
@@ -442,6 +465,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             playerState.collect { st ->
                 if (!sessionRestored) return@collect
+                if (st.currentTrack?.isEphemeral == true) return@collect
                 val trackId = st.currentTrack?.id
                 val trackChanged = trackId != null && trackId != lastTrackId
                 val pausedJustNow = lastPlaying && !st.isPlaying && trackId != null
@@ -455,6 +479,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun persistSessionSnapshot() {
+        syncLiveListeningStatsNow()
         viewModelScope.launch(Dispatchers.IO) {
             persistSessionSnapshotNow()
         }
@@ -463,8 +488,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun persistSessionSnapshotNow() {
         val st = playerState.value
         val track = st.currentTrack
+        if (track?.isEphemeral == true) return
         val queuePaths = if (track != null && track.isLocal) {
-            st.queueState.orderedTracks.filter { it.isLocal }.map { it.sourceUri }
+            st.queueState.orderedTracks.filter { it.isLocal && !it.isEphemeral }.map { it.sourceUri }
         } else {
             emptyList()
         }
@@ -558,6 +584,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (tab == VaultTab.VAULT || tab == VaultTab.SETTINGS) {
             refreshLibrary()
         }
+        if (tab == VaultTab.SETTINGS) {
+            syncLiveListeningStatsNow()
+        }
         if (sessionRestored) persistSessionSnapshot()
     }
 
@@ -601,10 +630,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _settingsSection.value = section
         _selectedTab.value = VaultTab.SETTINGS
         refreshLibrary()
+        if (section == SettingsSection.STATS) {
+            syncLiveListeningStatsNow()
+        }
     }
 
     fun setSettingsSection(section: SettingsSection) {
         _settingsSection.value = section
+        if (section == SettingsSection.STATS) {
+            syncLiveListeningStatsNow()
+        }
     }
 
     fun updateUrlInput(value: String) {
@@ -897,6 +932,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkAppUpdate(silent: Boolean = false) {
+        lastUpdateCheckElapsedMs = SystemClock.elapsedRealtime()
+        if (!silent) {
+            _dismissedUpdateTag.value = null
+        }
         viewModelScope.launch {
             val repo = app.configRepo.githubRepoFlow.first()
             val pre = app.configRepo.includePrereleasesFlow.first()
@@ -909,6 +948,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackMessage.value = result.message
             }
         }
+    }
+
+    fun checkAppUpdateIfStale() {
+        val phase = appUpdateState.value.phase
+        if (phase == AppUpdatePhase.DOWNLOADING || phase == AppUpdatePhase.READY_TO_INSTALL) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastUpdateCheckElapsedMs > 0L && now - lastUpdateCheckElapsedMs < UPDATE_RECHECK_COOLDOWN_MS) return
+        checkAppUpdate(silent = true)
+    }
+
+    fun dismissUpdatePrompt(tagName: String) {
+        _dismissedUpdateTag.value = tagName
     }
 
     fun downloadAndInstallAppUpdate() {
@@ -3527,104 +3578,188 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setStatsWindow(window: StatsTimeWindow) {
         _statsWindow.value = window
-        refreshListeningStats()
+        syncLiveListeningStatsNow()
     }
 
     fun refreshListeningStats() {
         viewModelScope.launch(Dispatchers.IO) {
-            val rows = runCatching { app.database.listeningEventDao().getAllOnce() }.getOrDefault(emptyList())
-            val records = rows.map {
-                ListeningEventRecord(
-                    trackKey = it.trackKey,
-                    title = it.title,
-                    artist = it.artist,
-                    album = it.album,
-                    durationMs = it.durationMs,
-                    listenedMs = it.listenedMs,
-                    isVideo = it.isVideo,
-                    playedAtMillis = it.playedAtMillis
-                )
+            refreshListeningStatsInternal()
+        }
+    }
+
+    fun syncLiveListeningStatsNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            listeningStatsMutex.withLock {
+                val playingStart = statsPlayingSinceElapsedMs
+                val liveTotal = statsAccumulatedMs + if (playingStart != null) {
+                    (SystemClock.elapsedRealtime() - playingStart).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                persistCurrentListenLocked(liveTotal)
             }
-            _listeningStats.value = ListeningStatsCalculator.compute(
-                events = records,
-                window = _statsWindow.value
+            refreshListeningStatsInternal()
+        }
+    }
+
+    private suspend fun refreshListeningStatsInternal() {
+        val rows = runCatching { app.database.listeningEventDao().getAllOnce() }.getOrDefault(emptyList())
+        val records = rows.map {
+            ListeningEventRecord(
+                trackKey = it.trackKey,
+                title = it.title,
+                artist = it.artist,
+                album = it.album,
+                durationMs = it.durationMs,
+                listenedMs = it.listenedMs,
+                isVideo = it.isVideo,
+                playedAtMillis = it.playedAtMillis
             )
+        }
+        _listeningStats.value = ListeningStatsCalculator.compute(
+            events = records,
+            window = _statsWindow.value
+        )
+    }
+
+    private suspend fun persistCurrentListenLocked(totalListenedMs: Long): Boolean {
+        val track = statsTrackedTrack ?: return false
+        if (track.isEphemeral) return false
+        val safeListened = totalListenedMs.coerceAtLeast(0L)
+        val existingId = statsActiveRowId
+        if (existingId != null && existingId > 0L) {
+            runCatching {
+                app.database.listeningEventDao().updateListenedMs(existingId, safeListened)
+            }
+            return true
+        }
+        if (!ListeningStatsCalculator.qualifiesAsRealListen(safeListened, statsTrackedDurationMs)) {
+            return false
+        }
+        val vaultMatch = _libraryState.value.items.firstOrNull { it.path == track.sourceUri }
+        val cleanTitle = vaultMatch?.displayTitle?.takeIf { it.isNotBlank() } ?: track.title
+        val cleanArtist = vaultMatch?.artist?.takeIf { it.isNotBlank() }
+            ?: track.subtitle.takeUnless {
+                it.isBlank() || it.equals("Bóveda", ignoreCase = true) || it.equals("General", ignoreCase = true)
+            }.orEmpty()
+        val trackKey = ListeningStatsCalculator.buildTrackKey(
+            title = cleanTitle,
+            artist = cleanArtist,
+            videoId = track.videoId,
+            fallbackPath = track.sourceUri
+        )
+        val insertedId = runCatching {
+            app.database.listeningEventDao().insert(
+                ListeningEventEntity(
+                    trackKey = trackKey,
+                    title = cleanTitle,
+                    artist = cleanArtist,
+                    album = vaultMatch?.album,
+                    durationMs = statsTrackedDurationMs.coerceAtLeast(0L),
+                    listenedMs = safeListened,
+                    isVideo = track.isVideo,
+                    playedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }.getOrDefault(-1L)
+        if (insertedId > 0L) {
+            statsActiveRowId = insertedId
+            return true
+        }
+        return false
+    }
+
+    private fun scheduleLiveListenCommitLocked() {
+        liveListenCommitJob?.cancel()
+        val track = statsTrackedTrack ?: return
+        if (track.isEphemeral || statsActiveRowId != null) return
+        val startedAt = statsPlayingSinceElapsedMs ?: return
+        val expectedTrackId = track.id
+        val expectedSessionToken = statsTrackedSessionToken
+        val threshold = ListeningStatsCalculator.realListenThresholdMs(statsTrackedDurationMs)
+        val elapsedNow = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+        val remainingMs = (threshold - (statsAccumulatedMs + elapsedNow)).coerceAtLeast(0L)
+        liveListenCommitJob = viewModelScope.launch(Dispatchers.IO) {
+            if (remainingMs > 0L) delay(remainingMs)
+            val changed = listeningStatsMutex.withLock {
+                val playingStart = statsPlayingSinceElapsedMs
+                if (statsTrackedTrack?.id != expectedTrackId ||
+                    statsTrackedSessionToken != expectedSessionToken ||
+                    statsActiveRowId != null ||
+                    playingStart == null
+                ) {
+                    false
+                } else {
+                    val liveTotal = statsAccumulatedMs + (SystemClock.elapsedRealtime() - playingStart).coerceAtLeast(0L)
+                    persistCurrentListenLocked(liveTotal)
+                }
+            }
+            if (changed) {
+                refreshListeningStatsInternal()
+            }
         }
     }
 
     /**
-     * Registra escuchas reales (>= 30 s o >= 50 % en pistas cortas) usando reloj monotónico
-     * sin polling ni despertar CPU con pantalla apagada. Nunca registra pistas efímeras.
+     * Registra escuchas reales (>= 30 s o >= 50 % en pistas cortas) en vivo usando reloj monotónico
+     * y un único temporizador exacto (sin polling continuo). También registra repeticiones en bucle
+     * (`RepeatMode.ONE`) y actualiza la duración exacta al pausar, cambiar de pista o abrir Estadísticas.
      */
     private fun observeListeningEvents() {
-        var trackedTrack: PlayableTrack? = null
-        var trackedDurationMs = 0L
-        var playingSinceElapsedMs: Long? = null
-        var accumulatedMs = 0L
-        var recordedCurrent = false
-
-        suspend fun flushIfQualified(track: PlayableTrack?, listenedMs: Long, durationMs: Long) {
-            if (track == null || track.isEphemeral || recordedCurrent) return
-            if (!ListeningStatsCalculator.qualifiesAsRealListen(listenedMs, durationMs)) return
-            recordedCurrent = true
-            val vaultMatch = _libraryState.value.items.firstOrNull { it.path == track.sourceUri }
-            val cleanTitle = vaultMatch?.displayTitle?.takeIf { it.isNotBlank() } ?: track.title
-            val cleanArtist = vaultMatch?.artist?.takeIf { it.isNotBlank() }
-                ?: track.subtitle.takeUnless {
-                    it.isBlank() || it.equals("Bóveda", ignoreCase = true) || it.equals("General", ignoreCase = true)
-                }.orEmpty()
-            val trackKey = ListeningStatsCalculator.buildTrackKey(
-                title = cleanTitle,
-                artist = cleanArtist,
-                videoId = track.videoId,
-                fallbackPath = track.sourceUri
-            )
-            runCatching {
-                app.database.listeningEventDao().insert(
-                    ListeningEventEntity(
-                        trackKey = trackKey,
-                        title = cleanTitle,
-                        artist = cleanArtist,
-                        album = vaultMatch?.album,
-                        durationMs = durationMs.coerceAtLeast(0L),
-                        listenedMs = listenedMs.coerceAtLeast(0L),
-                        isVideo = track.isVideo,
-                        playedAtMillis = System.currentTimeMillis()
-                    )
-                )
-            }
-            refreshListeningStats()
-        }
-
         viewModelScope.launch(Dispatchers.IO) {
-            playerState.collect { st ->
+            combine(playerState, app.playerController.playbackSessionToken) { st, token ->
+                st to token
+            }.collect { (st, token) ->
                 val nowElapsed = SystemClock.elapsedRealtime()
-                val current = st.currentTrack
-                if (current?.id != trackedTrack?.id) {
-                    val prevPlayingSince = playingSinceElapsedMs
-                    if (prevPlayingSince != null) {
-                        accumulatedMs += (nowElapsed - prevPlayingSince).coerceAtLeast(0L)
-                    }
-                    flushIfQualified(trackedTrack, accumulatedMs, trackedDurationMs)
-                    trackedTrack = current
-                    trackedDurationMs = st.durationMs
-                    accumulatedMs = 0L
-                    recordedCurrent = false
-                    playingSinceElapsedMs = if (st.isPlaying && current != null) nowElapsed else null
-                } else if (current != null) {
-                    if (st.durationMs > 0L) trackedDurationMs = st.durationMs
-                    if (st.isPlaying) {
-                        if (playingSinceElapsedMs == null) {
-                            playingSinceElapsedMs = nowElapsed
+                var shouldRefresh = false
+                listeningStatsMutex.withLock {
+                    val current = st.currentTrack
+                    val isNewSession = current?.id != statsTrackedTrack?.id || token != statsTrackedSessionToken
+                    if (isNewSession) {
+                        liveListenCommitJob?.cancel()
+                        liveListenCommitJob = null
+                        val prevStart = statsPlayingSinceElapsedMs
+                        if (prevStart != null) {
+                            statsAccumulatedMs += (nowElapsed - prevStart).coerceAtLeast(0L)
                         }
-                    } else {
-                        val started = playingSinceElapsedMs
-                        if (started != null) {
-                            accumulatedMs += (nowElapsed - started).coerceAtLeast(0L)
-                            playingSinceElapsedMs = null
+                        if (persistCurrentListenLocked(statsAccumulatedMs)) {
+                            shouldRefresh = true
                         }
-                        flushIfQualified(trackedTrack, accumulatedMs, trackedDurationMs)
+                        statsTrackedTrack = current
+                        statsTrackedSessionToken = token
+                        statsTrackedDurationMs = st.durationMs
+                        statsAccumulatedMs = 0L
+                        statsActiveRowId = null
+                        statsPlayingSinceElapsedMs = if (st.isPlaying && current != null) nowElapsed else null
+                        if (st.isPlaying && current != null) {
+                            scheduleLiveListenCommitLocked()
+                        }
+                    } else if (current != null) {
+                        val durationJustKnown = statsTrackedDurationMs <= 0L && st.durationMs > 0L
+                        if (st.durationMs > 0L) statsTrackedDurationMs = st.durationMs
+                        if (st.isPlaying) {
+                            if (statsPlayingSinceElapsedMs == null) {
+                                statsPlayingSinceElapsedMs = nowElapsed
+                                scheduleLiveListenCommitLocked()
+                            } else if (durationJustKnown && statsActiveRowId == null) {
+                                scheduleLiveListenCommitLocked()
+                            }
+                        } else {
+                            liveListenCommitJob?.cancel()
+                            liveListenCommitJob = null
+                            val started = statsPlayingSinceElapsedMs
+                            if (started != null) {
+                                statsAccumulatedMs += (nowElapsed - started).coerceAtLeast(0L)
+                                statsPlayingSinceElapsedMs = null
+                            }
+                            if (persistCurrentListenLocked(statsAccumulatedMs)) {
+                                shouldRefresh = true
+                            }
+                        }
                     }
+                }
+                if (shouldRefresh) {
+                    refreshListeningStatsInternal()
                 }
             }
         }
@@ -3782,11 +3917,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Sincronización opcional en Google Drive appDataFolder (v0.5.0 Bloque B) ---
 
-    fun startGoogleDriveSync() {
+    fun startGoogleDriveSync(activity: Activity? = null) {
         if (_isSyncingCloud.value) return
+        _cloudSyncLastError.value = null
         viewModelScope.launch(Dispatchers.IO) {
             _isSyncingCloud.value = true
-            when (val auth = app.driveSyncManager.authorizeDriveAppData()) {
+            when (val auth = app.driveSyncManager.authorizeDriveAppData(activity)) {
                 is DriveAuthOutcome.Authorized -> {
                     performGoogleDriveSyncWithToken(auth.accessToken)
                 }
@@ -3796,35 +3932,43 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is DriveAuthOutcome.Failed -> {
                     _isSyncingCloud.value = false
+                    _cloudSyncLastError.value = auth.message
                     _feedbackMessage.value = auth.message
                 }
             }
         }
     }
 
-    fun onGoogleDriveConsentResult(data: Intent?) {
+    fun onGoogleDriveConsentResult(activity: Activity?, resultCode: Int, data: Intent?) {
         _pendingDriveConsentIntent.value = null
-        if (data == null) {
-            _feedbackMessage.value = "Autorización de Google Drive cancelada"
-            return
-        }
         viewModelScope.launch(Dispatchers.IO) {
             _isSyncingCloud.value = true
-            app.driveSyncManager.extractTokenFromConsentResult(data)
+            app.driveSyncManager.extractTokenFromConsentResult(activity, resultCode, data)
                 .onSuccess { token ->
                     performGoogleDriveSyncWithToken(token)
                 }
                 .onFailure { err ->
                     _isSyncingCloud.value = false
-                    _feedbackMessage.value = err.message ?: "No se pudo completar el acceso a Google Drive"
+                    val msg = err.message ?: "No se pudo completar el acceso a Google Drive"
+                    _cloudSyncLastError.value = msg
+                    _feedbackMessage.value = msg
                 }
         }
+    }
+
+    fun onGoogleDriveConsentLaunchError(err: Throwable) {
+        _pendingDriveConsentIntent.value = null
+        val msg = "No se pudo abrir el diálogo de Google: ${err.message ?: "revisa Google Play Services"}"
+        app.diagnosticLogger.log("CLOUD_SYNC", msg, err)
+        _cloudSyncLastError.value = msg
+        _feedbackMessage.value = msg
     }
 
     private suspend fun performGoogleDriveSyncWithToken(accessToken: String) {
         try {
             app.driveSyncManager.syncWithToken(accessToken, BuildConfig.VERSION_NAME)
                 .onSuccess { summary ->
+                    _cloudSyncLastError.value = null
                     refreshLibraryInternal(skipIndexing = true)
                     refreshListeningStats()
                     val actionWord = if (summary.wasFirstUpload) "Respaldo inicial subido" else "Sincronizado con Drive"
@@ -3832,7 +3976,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         "$actionWord: ${summary.playlistCount} playlist(s), ${summary.listeningEventsCount} escuchas y ${summary.lyricsCount} letra(s)"
                 }
                 .onFailure { err ->
-                    _feedbackMessage.value = err.message ?: "Error al sincronizar con Google Drive"
+                    val msg = err.message ?: "Error al sincronizar con Google Drive"
+                    _cloudSyncLastError.value = msg
+                    _feedbackMessage.value = msg
                 }
         } finally {
             _isSyncingCloud.value = false
@@ -3842,6 +3988,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnectGoogleDriveSync() {
         viewModelScope.launch(Dispatchers.IO) {
             app.driveSyncManager.disconnectLocalCloudState()
+            _cloudSyncLastError.value = null
             _feedbackMessage.value = "Cuenta de Google Drive desvinculada de este dispositivo"
         }
     }
@@ -3866,6 +4013,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             app.backupRepo.importFromUri(uri)
                 .onSuccess { summary ->
                     refreshLibraryInternal(skipIndexing = true)
+                    refreshListeningStats()
                     _feedbackMessage.value =
                         "Respaldo restaurado: ${summary.playlistsRestored} playlist(s), ${summary.metadataRestored} metadatos y ${summary.lyricsRestored} letra(s)"
                 }
@@ -3890,5 +4038,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             true
         }
+    }
+
+    companion object {
+        private const val UPDATE_RECHECK_COOLDOWN_MS = 4L * 60L * 60L * 1000L
     }
 }

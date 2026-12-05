@@ -63,13 +63,20 @@ object ListeningStatsCalculator {
     private val NON_ALNUM = Regex("[^\\p{L}\\p{Nd}]+")
 
     /**
+     * Umbral mínimo de reproducción continua para considerar una escucha real:
+     * 30 s estándar, o la mitad de la duración en pistas cortas (5–60 s).
+     */
+    fun realListenThresholdMs(durationMs: Long): Long = when {
+        durationMs in 5_000L..60_000L -> (durationMs / 2L).coerceAtLeast(2_500L)
+        else -> 30_000L
+    }
+
+    /**
      * Determina si una reproducción cuenta como escucha real (evitando inflar el historial al saltar
      * canciones en pocos segundos): mínimo 30 s escuchados o >= 50 % en pistas cortas (5–60 s).
      */
     fun qualifiesAsRealListen(listenedMs: Long, durationMs: Long): Boolean {
-        if (listenedMs >= 30_000L) return true
-        if (durationMs in 5_000L..60_000L && listenedMs >= durationMs / 2L) return true
-        return false
+        return listenedMs >= realListenThresholdMs(durationMs)
     }
 
     /**

@@ -138,7 +138,7 @@ class ConfigRepository(private val context: Context) {
     }
 
     val includePrereleasesFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
-        prefs[Keys.INCLUDE_PRERELEASES] ?: false
+        prefs[Keys.INCLUDE_PRERELEASES] ?: BuildConfig.VERSION_NAME.contains('-')
     }
 
     val reduceAnimationsFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->

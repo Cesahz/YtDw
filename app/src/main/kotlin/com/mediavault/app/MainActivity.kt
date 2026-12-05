@@ -25,6 +25,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,12 +36,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -56,6 +61,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -66,6 +72,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -94,6 +101,7 @@ import com.mediavault.app.ui.screens.SettingsScreen
 import com.mediavault.app.ui.screens.SpotifyPlaylistImporterDialog
 import com.mediavault.app.ui.screens.VaultScreen
 import com.mediavault.app.ui.theme.MediaVaultTheme
+import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadStatus
 import java.io.File
@@ -166,6 +174,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshStoragePermission()
+        viewModel.checkAppUpdateIfStale()
         if (viewModel.spotifyImportState.value.isOpen) {
             viewModel.scanRecentExportedCsv()
         }
@@ -310,7 +319,11 @@ private fun YtDwRoot(
     val cloudSyncEnabled by viewModel.cloudSyncEnabled.collectAsStateWithLifecycle()
     val lastCloudSyncMillis by viewModel.lastCloudSyncMillis.collectAsStateWithLifecycle()
     val isSyncingCloud by viewModel.isSyncingCloud.collectAsStateWithLifecycle()
+    val cloudSyncLastError by viewModel.cloudSyncLastError.collectAsStateWithLifecycle()
     val pendingDriveConsent by viewModel.pendingDriveConsentIntent.collectAsStateWithLifecycle()
+    val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsStateWithLifecycle()
+    val hasAvailableUpdate = appUpdateState.phase == AppUpdatePhase.UPDATE_AVAILABLE ||
+        appUpdateState.phase == AppUpdatePhase.READY_TO_INSTALL
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -330,16 +343,15 @@ private fun YtDwRoot(
     val driveConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        val data = if (result.resultCode == Activity.RESULT_OK) result.data else null
-        viewModel.onGoogleDriveConsentResult(data)
+        viewModel.onGoogleDriveConsentResult(activity, result.resultCode, result.data)
     }
 
     LaunchedEffect(pendingDriveConsent) {
         val sender = pendingDriveConsent ?: return@LaunchedEffect
         runCatching {
             driveConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
-        }.onFailure {
-            viewModel.onGoogleDriveConsentResult(null)
+        }.onFailure { err ->
+            viewModel.onGoogleDriveConsentLaunchError(err)
         }
     }
 
@@ -428,7 +440,20 @@ private fun YtDwRoot(
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { viewModel.selectTab(tab) },
-                                        icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                        icon = {
+                                            Box {
+                                                Icon(tab.icon(), contentDescription = tab.label)
+                                                if (tab == VaultTab.SETTINGS && hasAvailableUpdate) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(8.dp)
+                                                            .align(Alignment.TopEnd)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.primary)
+                                                    )
+                                                }
+                                            }
+                                        },
                                         label = { Text(tab.label) },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -456,7 +481,20 @@ private fun YtDwRoot(
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(tab) },
-                                    icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                                    icon = {
+                                        Box {
+                                            Icon(tab.icon(), contentDescription = tab.label)
+                                            if (tab == VaultTab.SETTINGS && hasAvailableUpdate) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .align(Alignment.TopEnd)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary)
+                                                )
+                                            }
+                                        }
+                                    },
                                     label = { Text(tab.label) },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -676,7 +714,9 @@ private fun YtDwRoot(
                                             cloudSyncEnabled = cloudSyncEnabled,
                                             lastCloudSyncMillis = lastCloudSyncMillis,
                                             isSyncingCloud = isSyncingCloud,
-                                            onSyncGoogleDrive = viewModel::startGoogleDriveSync,
+                                            cloudSyncLastError = cloudSyncLastError,
+                                            installedSigningSha1 = viewModel.installedSigningSha1,
+                                            onSyncGoogleDrive = { viewModel.startGoogleDriveSync(activity) },
                                             onDisconnectGoogleDrive = viewModel::disconnectGoogleDriveSync,
                                             isScanningMissingCovers = isScanningMissingCovers,
                                             coverScanProgress = coverScanProgress,
@@ -800,6 +840,88 @@ private fun YtDwRoot(
                     totalRemaining = pendingConflicts.size,
                     onResolve = viewModel::resolveDuplicateConflict,
                     onDismiss = viewModel::dismissAllDuplicateConflicts
+                )
+            }
+
+            // Aviso global de nueva versión (visible aunque la app abra directo en Bóveda)
+            val availableRelease = appUpdateState.release
+            val showGlobalUpdatePopup = availableRelease != null &&
+                hasAvailableUpdate &&
+                dismissedUpdateTag != availableRelease.tagName &&
+                !(selectedTab == VaultTab.SETTINGS && settingsSection == SettingsSection.UPDATES) &&
+                !playerState.isFullscreenVideo &&
+                !spotifyImportState.isOpen &&
+                pendingConflicts.isEmpty()
+
+            if (showGlobalUpdatePopup) {
+                val release = requireNotNull(availableRelease)
+                val readyToInstall = appUpdateState.phase == AppUpdatePhase.READY_TO_INSTALL
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissUpdatePrompt(release.tagName) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdateAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = if (readyToInstall) {
+                                "Actualización ${release.tagName} lista"
+                            } else {
+                                "Nueva versión ${release.tagName}"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Tienes instalada la v${BuildConfig.VERSION_NAME}. Ya está disponible ${release.tagName} con mejoras y correcciones.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val previewNotes = remember(release.tagName, release.releaseNotes) {
+                                release.releaseNotes
+                                    .lineSequence()
+                                    .map { it.trim() }
+                                    .filter { it.isNotBlank() && !it.startsWith("#") }
+                                    .take(4)
+                                    .joinToString("\n")
+                            }
+                            if (previewNotes.isNotBlank()) {
+                                Text(
+                                    text = previewNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                viewModel.dismissUpdatePrompt(release.tagName)
+                                if (readyToInstall) {
+                                    viewModel.triggerInstallDownloadedApk()
+                                } else {
+                                    viewModel.openSettingsSection(SettingsSection.UPDATES)
+                                }
+                            }
+                        ) {
+                            Text(if (readyToInstall) "Instalar ahora" else "Actualizar")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { viewModel.dismissUpdatePrompt(release.tagName) }
+                        ) {
+                            Text("Más tarde")
+                        }
+                    }
                 )
             }
 

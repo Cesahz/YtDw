@@ -3,6 +3,7 @@ package com.mediavault.app.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
+import android.net.Uri
 import android.view.LayoutInflater
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
@@ -294,7 +295,7 @@ fun MiniPlayerBar(
                             .size(width = if (track.isVideo) 56.dp else 44.dp, height = 44.dp)
                             .clip(RoundedCornerShape(10.dp))
                         val thumbMode = if (track.isVideo) MediaMode.VIDEO else MediaMode.AUDIO
-                        if (track.isLocal) {
+                        if (track.isLocal && !track.isEphemeral) {
                             LocalMediaThumbnail(
                                 filePath = track.sourceUri,
                                 mode = thumbMode,
@@ -536,7 +537,7 @@ fun PlayerOverlay(
                     track = track,
                     playerState = playerState,
                     positionMs = livePositionMs,
-                    isFavorite = track.isLocal && track.sourceUri in favoritePaths,
+                    isFavorite = track.isLocal && !track.isEphemeral && track.sourceUri in favoritePaths,
                     lyricsState = lyricsState,
                     onLoadLyrics = { allowOnline -> onLoadLyrics(track, allowOnline) },
                     onSaveManualLyrics = { raw -> onSaveManualLyrics(track, raw) },
@@ -1924,7 +1925,7 @@ private fun AudioMusicPlayerStage(
                             )
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (track.isLocal) {
+                                if (track.isLocal && !track.isEphemeral) {
                                     LocalMediaThumbnail(
                                         filePath = track.sourceUri,
                                         mode = MediaMode.AUDIO,
@@ -2043,7 +2044,7 @@ private fun AudioMusicPlayerStage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (track.isLocal) {
+                        if (track.isLocal && !track.isEphemeral) {
                             IconButton(
                                 onClick = onToggleFavorite,
                                 modifier = Modifier.size(38.dp)
@@ -3547,95 +3548,95 @@ private fun OfflineTrackOptionsSheet(
                         onDismiss()
                     }
                 )
-            }
 
-            SheetActionRow(
-                title = "Añadir a playlist",
-                subtitle = "Incluir en varias playlists sin copiar el archivo",
-                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                onClick = { showPlaylistPicker = !showPlaylistPicker }
-            )
+                SheetActionRow(
+                    title = "Añadir a playlist",
+                    subtitle = "Incluir en varias playlists sin copiar el archivo",
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    onClick = { showPlaylistPicker = !showPlaylistPicker }
+                )
 
-            AnimatedVisibility(visible = showPlaylistPicker) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                AnimatedVisibility(visible = showPlaylistPicker) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Elegir playlist virtual",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            TextButton(onClick = { showCreatePlaylist = !showCreatePlaylist }) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(if (showCreatePlaylist) "Cerrar" else "Nueva")
-                            }
-                        }
-                        AnimatedVisibility(visible = showCreatePlaylist) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedTextField(
-                                    value = newPlaylistName,
-                                    onValueChange = { newPlaylistName = it },
-                                    singleLine = true,
-                                    placeholder = { Text("Nombre de la playlist") },
-                                    modifier = Modifier.weight(1f)
+                                Text(
+                                    text = "Elegir playlist virtual",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                FilledTonalButton(
-                                    onClick = {
-                                        val trimmed = newPlaylistName.trim()
-                                        if (trimmed.isNotEmpty()) {
-                                            newPlaylistName = ""
-                                            showCreatePlaylist = false
-                                            onCreatePlaylist(trimmed)
-                                        }
-                                    },
-                                    enabled = newPlaylistName.trim().isNotEmpty()
-                                ) {
-                                    Text("Crear")
+                                TextButton(onClick = { showCreatePlaylist = !showCreatePlaylist }) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(if (showCreatePlaylist) "Cerrar" else "Nueva")
                                 }
                             }
-                        }
-                        if (playlists.isEmpty()) {
-                            Text(
-                                text = "Crea tu primera playlist virtual arriba.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            ChipRow<UserPlaylistUi?>(
-                                items = playlists,
-                                selected = null,
-                                labelOf = { it?.name.orEmpty() },
-                                onSelect = { chosen -> if (chosen != null) onAddToPlaylist(chosen.id) }
-                            )
+                            AnimatedVisibility(visible = showCreatePlaylist) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = newPlaylistName,
+                                        onValueChange = { newPlaylistName = it },
+                                        singleLine = true,
+                                        placeholder = { Text("Nombre de la playlist") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val trimmed = newPlaylistName.trim()
+                                            if (trimmed.isNotEmpty()) {
+                                                newPlaylistName = ""
+                                                showCreatePlaylist = false
+                                                onCreatePlaylist(trimmed)
+                                            }
+                                        },
+                                        enabled = newPlaylistName.trim().isNotEmpty()
+                                    ) {
+                                        Text("Crear")
+                                    }
+                                }
+                            }
+                            if (playlists.isEmpty()) {
+                                Text(
+                                    text = "Crea tu primera playlist virtual arriba.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                ChipRow<UserPlaylistUi?>(
+                                    items = playlists,
+                                    selected = null,
+                                    labelOf = { it?.name.orEmpty() },
+                                    onSelect = { chosen -> if (chosen != null) onAddToPlaylist(chosen.id) }
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            SheetActionRow(
-                title = "Recortar clip",
-                subtitle = "Abrir editor visual sin tapar la vista previa",
-                icon = Icons.Rounded.ContentCut,
-                onClick = onOpenClipTrimmer
-            )
+                SheetActionRow(
+                    title = "Recortar clip",
+                    subtitle = "Abrir editor visual sin tapar la vista previa",
+                    icon = Icons.Rounded.ContentCut,
+                    onClick = onOpenClipTrimmer
+                )
+            }
 
             SheetActionRow(
                 title = "Compartir archivo",
@@ -3647,89 +3648,91 @@ private fun OfflineTrackOptionsSheet(
                 }
             )
 
-            SheetActionRow(
-                title = "Mover a otra carpeta",
-                subtitle = track.folderName?.takeIf { it.isNotBlank() }?.let { "Actual: $it" } ?: "Elegir carpeta destino",
-                icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                onClick = { showMovePicker = !showMovePicker }
-            )
+            if (!track.isEphemeral) {
+                SheetActionRow(
+                    title = "Mover a otra carpeta",
+                    subtitle = track.folderName?.takeIf { it.isNotBlank() }?.let { "Actual: $it" } ?: "Elegir carpeta destino",
+                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                    onClick = { showMovePicker = !showMovePicker }
+                )
 
-            AnimatedVisibility(visible = showMovePicker) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                AnimatedVisibility(visible = showMovePicker) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Selecciona carpeta destino",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            TextButton(onClick = { showCreateFolder = !showCreateFolder }) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(if (showCreateFolder) "Cerrar" else "Nueva")
-                            }
-                        }
-                        AnimatedVisibility(visible = showCreateFolder) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedTextField(
-                                    value = newFolderName,
-                                    onValueChange = { newFolderName = it },
-                                    singleLine = true,
-                                    placeholder = { Text("Nombre de la nueva carpeta") },
-                                    modifier = Modifier.weight(1f)
+                                Text(
+                                    text = "Selecciona carpeta destino",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                FilledTonalButton(
-                                    onClick = {
-                                        val trimmed = newFolderName.trim()
-                                        if (trimmed.isNotEmpty()) {
-                                            onCreateFolder(trimmed)
-                                            createdFolders = (createdFolders + trimmed).distinct()
-                                            newFolderName = ""
-                                            showCreateFolder = false
-                                            onMoveToFolder(trimmed)
-                                        }
-                                    },
-                                    enabled = newFolderName.trim().isNotEmpty()
-                                ) {
-                                    Text("Mover")
+                                TextButton(onClick = { showCreateFolder = !showCreateFolder }) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(if (showCreateFolder) "Cerrar" else "Nueva")
                                 }
                             }
-                        }
-                        val allFolders = remember(folders, createdFolders) {
-                            (folders.map { it.name } + createdFolders)
-                                .distinct()
-                                .filter { it.isNotBlank() && it != track.folderName }
-                        }
-                        if (allFolders.isEmpty()) {
-                            Text(
-                                text = "Crea una nueva carpeta para mover este archivo.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            ChipRow(
-                                items = allFolders,
-                                selected = "",
-                                labelOf = { it },
-                                onSelect = { target -> onMoveToFolder(target) }
-                            )
+                            AnimatedVisibility(visible = showCreateFolder) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = newFolderName,
+                                        onValueChange = { newFolderName = it },
+                                        singleLine = true,
+                                        placeholder = { Text("Nombre de la nueva carpeta") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val trimmed = newFolderName.trim()
+                                            if (trimmed.isNotEmpty()) {
+                                                onCreateFolder(trimmed)
+                                                createdFolders = (createdFolders + trimmed).distinct()
+                                                newFolderName = ""
+                                                showCreateFolder = false
+                                                onMoveToFolder(trimmed)
+                                            }
+                                        },
+                                        enabled = newFolderName.trim().isNotEmpty()
+                                    ) {
+                                        Text("Mover")
+                                    }
+                                }
+                            }
+                            val allFolders = remember(folders, createdFolders) {
+                                (folders.map { it.name } + createdFolders)
+                                    .distinct()
+                                    .filter { it.isNotBlank() && it != track.folderName }
+                            }
+                            if (allFolders.isEmpty()) {
+                                Text(
+                                    text = "Crea una nueva carpeta para mover este archivo.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                ChipRow(
+                                    items = allFolders,
+                                    selected = "",
+                                    labelOf = { it },
+                                    onSelect = { target -> onMoveToFolder(target) }
+                                )
+                            }
                         }
                     }
                 }
@@ -3737,7 +3740,7 @@ private fun OfflineTrackOptionsSheet(
 
             SheetActionRow(
                 title = "Detalles del archivo",
-                subtitle = "Tamaño, duración y ubicación en Bóveda",
+                subtitle = if (track.isEphemeral) "Duración y origen externo" else "Tamaño, duración y ubicación en Bóveda",
                 icon = Icons.Rounded.Info,
                 onClick = { showDetails = !showDetails }
             )
@@ -3756,20 +3759,26 @@ private fun OfflineTrackOptionsSheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Archivo: ${file.name.ifBlank { track.title }}",
+                            text = "Archivo: ${if (track.isEphemeral) track.title else file.name.ifBlank { track.title }}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Carpeta: ${track.folderName?.ifBlank { "Raíz" } ?: "Raíz"}",
+                            text = if (track.isEphemeral) {
+                                "Origen: Archivo externo (sin guardar en Bóveda)"
+                            } else {
+                                "Carpeta: ${track.folderName?.ifBlank { "Raíz" } ?: "Raíz"}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = "Tamaño: ${if (file.isFile) formatBytes(file.length()) else "No disponible"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        if (!track.isEphemeral) {
+                            Text(
+                                text = "Tamaño: ${if (file.isFile) formatBytes(file.length()) else "No disponible"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         Text(
                             text = "Duración: ${if (durationMs > 0L) formatEta(durationMs / 1000L) else "No disponible"}",
                             style = MaterialTheme.typography.bodySmall,
@@ -3789,12 +3798,20 @@ private fun OfflineTrackOptionsSheet(
 
 private fun shareLocalPlayerTrack(context: Context, track: PlayableTrack) {
     runCatching {
-        val file = File(track.sourceUri)
-        if (!file.isFile) return
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val ext = file.extension.lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: if (track.isVideo) "video/*" else "audio/*"
+        val (uri, mime) = if (track.isEphemeral || track.sourceUri.startsWith("content://")) {
+            val parsed = Uri.parse(track.sourceUri)
+            val resolvedMime = context.contentResolver.getType(parsed)
+                ?: if (track.isVideo) "video/*" else "audio/*"
+            parsed to resolvedMime
+        } else {
+            val file = File(track.sourceUri)
+            if (!file.isFile) return
+            val providerUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val ext = file.extension.lowercase()
+            val resolvedMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                ?: if (track.isVideo) "video/*" else "audio/*"
+            providerUri to resolvedMime
+        }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)

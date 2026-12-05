@@ -1,11 +1,17 @@
 package com.mediavault.app.data
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.os.Build
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.mediavault.core.backup.CloudSyncMerger
 import com.mediavault.core.backup.VaultBackupCodec
@@ -16,12 +22,13 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import kotlin.coroutines.resume
 
 sealed interface DriveAuthOutcome {
     data class Authorized(val accessToken: String) : DriveAuthOutcome
     data class NeedsConsent(val intentSender: IntentSender) : DriveAuthOutcome
-    data class Failed(val message: String) : DriveAuthOutcome
+    data class Failed(val message: String, val diagnosticCode: String? = null) : DriveAuthOutcome
 }
 
 data class CloudSyncSummary(
@@ -47,14 +54,56 @@ class GoogleDriveSyncManager(
     private val diagnosticLogger: DiagnosticLogger? = null
 ) {
 
-    suspend fun authorizeDriveAppData(): DriveAuthOutcome = withContext(Dispatchers.IO) {
-        suspendCancellableCoroutine { cont ->
+    /**
+     * Calcula en tiempo real la huella SHA-1 del certificado con el que está firmado este APK,
+     * útil para verificar coincidencia exacta con el cliente OAuth Android en Google Cloud Console.
+     */
+    fun getInstalledSigningSha1(): String? = runCatching {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val pkgInfo = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+            pkgInfo.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            val pkgInfo = context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNATURES
+            )
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures
+        }
+        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching null
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    }.getOrNull()
+
+    /**
+     * Inicia la autorización OAuth usando el contexto de la [Activity] cuando está disponible
+     * (recomendado por Google Identity Services, evita rechazos silenciosos en HyperOS/MIUI).
+     */
+    suspend fun authorizeDriveAppData(activity: Activity? = null): DriveAuthOutcome = withContext(Dispatchers.IO) {
+        val gmsStatus = runCatching {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+        }.getOrDefault(ConnectionResult.SERVICE_MISSING)
+        if (gmsStatus != ConnectionResult.SUCCESS) {
+            val msg = "Google Play Services no está disponible o necesita actualización en este dispositivo (código $gmsStatus)."
+            diagnosticLogger?.log("CLOUD_SYNC", msg)
+            return@withContext DriveAuthOutcome.Failed(msg, "GMS_$gmsStatus")
+        }
+
+        suspendCancellableCoroutine<DriveAuthOutcome> { cont ->
             try {
                 val request = AuthorizationRequest.builder()
                     .setRequestedScopes(listOf(Scope(DRIVE_APPDATA_SCOPE)))
                     .build()
-                Identity.getAuthorizationClient(context)
-                    .authorize(request)
+                val client = if (activity != null) {
+                    Identity.getAuthorizationClient(activity)
+                } else {
+                    Identity.getAuthorizationClient(context)
+                }
+                client.authorize(request)
                     .addOnSuccessListener { result ->
                         if (!cont.isActive) return@addOnSuccessListener
                         val pending = result.pendingIntent
@@ -64,33 +113,77 @@ class GoogleDriveSyncManager(
                                 cont.resume(DriveAuthOutcome.NeedsConsent(pending.intentSender))
                             !token.isNullOrBlank() ->
                                 cont.resume(DriveAuthOutcome.Authorized(token))
-                            else ->
-                                cont.resume(DriveAuthOutcome.Failed("Google no devolvió un token de acceso válido."))
+                            else -> {
+                                diagnosticLogger?.log("CLOUD_SYNC", "authorize() completó sin pendingIntent ni accessToken")
+                                cont.resume(
+                                    DriveAuthOutcome.Failed(
+                                        "Google no devolvió permiso de acceso. Revisa el cliente OAuth Android y los usuarios de prueba en Google Cloud Console.",
+                                        "EMPTY_TOKEN"
+                                    )
+                                )
+                            }
                         }
                     }
                     .addOnFailureListener { err ->
                         if (!cont.isActive) return@addOnFailureListener
-                        val msg = mapAuthError(err)
-                        diagnosticLogger?.log("CLOUD_SYNC", "Error autorizando Google Drive: ${err.message}", err)
-                        cont.resume(DriveAuthOutcome.Failed(msg))
+                        val (msg, codeLabel) = mapAuthError(err)
+                        diagnosticLogger?.log("CLOUD_SYNC", "Error autorizando Google Drive ($codeLabel): ${err.message}", err)
+                        cont.resume(DriveAuthOutcome.Failed(msg, codeLabel))
                     }
             } catch (ex: Throwable) {
                 if (cont.isActive) {
-                    diagnosticLogger?.log("CLOUD_SYNC", "Excepción iniciando autorización Drive: ${ex.message}", ex)
-                    cont.resume(DriveAuthOutcome.Failed(mapAuthError(ex)))
+                    val (msg, codeLabel) = mapAuthError(ex)
+                    diagnosticLogger?.log("CLOUD_SYNC", "Excepción iniciando autorización Drive ($codeLabel): ${ex.message}", ex)
+                    cont.resume(DriveAuthOutcome.Failed(msg, codeLabel))
                 }
             }
         }
     }
 
-    fun extractTokenFromConsentResult(data: Intent?): Result<String> = runCatching {
-        if (data == null) throw IllegalStateException("Autorización cancelada por el usuario.")
-        val result = Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(data)
-        val token = result.accessToken
-        if (token.isNullOrBlank()) {
-            throw IllegalStateException("No se recibió permiso de acceso para Google Drive.")
+    /**
+     * Extrae el accessToken del resultado de consentimiento y, si Google rechazó la vinculación,
+     * conserva y traduce el código real de error en lugar de descartar el Intent.
+     */
+    fun extractTokenFromConsentResult(
+        activity: Activity?,
+        resultCode: Int,
+        data: Intent?
+    ): Result<String> {
+        val client = if (activity != null) {
+            Identity.getAuthorizationClient(activity)
+        } else {
+            Identity.getAuthorizationClient(context)
         }
-        token
+
+        if (data != null) {
+            val parsed = runCatching { client.getAuthorizationResultFromIntent(data) }
+            val authResult = parsed.getOrNull()
+            val token = authResult?.accessToken
+            if (resultCode == Activity.RESULT_OK && !token.isNullOrBlank()) {
+                return Result.success(token)
+            }
+            val err = parsed.exceptionOrNull()
+            if (err != null) {
+                val (msg, codeLabel) = mapAuthError(err)
+                diagnosticLogger?.log(
+                    "CLOUD_SYNC",
+                    "Consentimiento rechazado (resultCode=$resultCode, $codeLabel): ${err.message}",
+                    err
+                )
+                return Result.failure(IllegalStateException(msg, err))
+            }
+        }
+
+        if (resultCode == Activity.RESULT_CANCELED) {
+            val sha1 = getInstalledSigningSha1() ?: "desconocido"
+            val msg = "Google rechazó o canceló la vinculación. Si apareció 'Acceso bloqueado' o se cerró solo, verifica en Google Cloud Console: (1) cliente Android para ${context.packageName} con SHA-1 $sha1, (2) Google Drive API habilitada y (3) tu Gmail agregado en 'Usuarios de prueba'."
+            diagnosticLogger?.log("CLOUD_SYNC", "Consentimiento RESULT_CANCELED (pkg=${context.packageName}, sha1=$sha1, hasData=${data != null})")
+            return Result.failure(IllegalStateException(msg))
+        }
+
+        val fallbackMsg = "No se recibió el token de Google Drive (resultCode=$resultCode)."
+        diagnosticLogger?.log("CLOUD_SYNC", fallbackMsg)
+        return Result.failure(IllegalStateException(fallbackMsg))
     }
 
     /**
@@ -163,6 +256,12 @@ class GoogleDriveSyncManager(
         return try {
             val code = conn.responseCode
             val body = readResponseBody(conn, code)
+            if (code == 401) {
+                throw IllegalStateException("La sesión de Google caducó. Vuelve a tocar Sincronizar ahora.")
+            }
+            if (code == 403 && body.contains("accessNotConfigured", ignoreCase = true)) {
+                throw IllegalStateException("Google Drive API no está habilitada en tu proyecto de Google Cloud Console.")
+            }
             if (code !in 200..299) {
                 throw IllegalStateException("Google Drive respondió HTTP $code al consultar respaldo privado.")
             }
@@ -225,6 +324,9 @@ class GoogleDriveSyncManager(
             val code = conn.responseCode
             if (code !in 200..299) {
                 val errBody = readResponseBody(conn, code)
+                if (code == 403 && errBody.contains("accessNotConfigured", ignoreCase = true)) {
+                    throw IllegalStateException("Google Drive API no está habilitada en tu proyecto de Google Cloud Console.")
+                }
                 throw IllegalStateException("No se pudo crear el respaldo en Google Drive (HTTP $code): ${errBody.take(120)}")
             }
         } finally {
@@ -236,10 +338,11 @@ class GoogleDriveSyncManager(
         val bytes = jsonContent.toByteArray(Charsets.UTF_8)
         val url = URL("https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media")
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "PATCH"
+            requestMethod = "POST"
             doOutput = true
             connectTimeout = 15_000
             readTimeout = 25_000
+            setRequestProperty("X-HTTP-Method-Override", "PATCH")
             setRequestProperty("Authorization", "Bearer $accessToken")
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setFixedLengthStreamingMode(bytes.size)
@@ -249,6 +352,9 @@ class GoogleDriveSyncManager(
             val code = conn.responseCode
             if (code !in 200..299) {
                 val errBody = readResponseBody(conn, code)
+                if (code == 403 && errBody.contains("accessNotConfigured", ignoreCase = true)) {
+                    throw IllegalStateException("Google Drive API no está habilitada en tu proyecto de Google Cloud Console.")
+                }
                 throw IllegalStateException("No se pudo actualizar el respaldo en Google Drive (HTTP $code): ${errBody.take(120)}")
             }
         } finally {
@@ -261,14 +367,24 @@ class GoogleDriveSyncManager(
         return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
     }
 
-    private fun mapAuthError(err: Throwable): String {
+    private fun mapAuthError(err: Throwable): Pair<String, String> {
         val statusCode = (err as? ApiException)?.statusCode
+        val sha1 = getInstalledSigningSha1() ?: "desconocido"
         return when (statusCode) {
-            10 -> "Falta registrar el cliente OAuth Android (SHA-1 y paquete com.ytdw.app) en Google Cloud Console."
-            16 -> "Inicio de sesión cancelado."
-            7 -> "Sin conexión a internet para conectar con Google Drive."
-            else -> err.message?.takeIf { it.isNotBlank() }
-                ?: "No se pudo conectar con Google Drive. Verifica Google Play Services y tu conexión."
+            CommonStatusCodes.DEVELOPER_ERROR, 28444, 28443 ->
+                "Cliente OAuth no reconocido por Google (código $statusCode). Verifica en Google Cloud Console el cliente Android para ${context.packageName} con SHA-1 $sha1 y tu cuenta en Usuarios de prueba." to "API_$statusCode"
+            CommonStatusCodes.CANCELED ->
+                "Vinculación cancelada o bloqueada por Google (código 16). Si no cancelaste manualmente, agrega tu correo en 'Usuarios de prueba' en Google Cloud Console." to "API_16"
+            CommonStatusCodes.NETWORK_ERROR ->
+                "Sin conexión a internet para conectar con Google Drive (código 7)." to "API_7"
+            CommonStatusCodes.SIGN_IN_REQUIRED ->
+                "Inicia sesión con una cuenta de Google activa en este dispositivo (código 4)." to "API_4"
+            else -> {
+                val label = statusCode?.let { "API_$it" } ?: err::class.java.simpleName
+                val detail = err.message?.takeIf { it.isNotBlank() }
+                    ?: "No se pudo conectar con Google Drive. Verifica Google Play Services y tu conexión."
+                "$detail ($label)" to label
+            }
         }
     }
 

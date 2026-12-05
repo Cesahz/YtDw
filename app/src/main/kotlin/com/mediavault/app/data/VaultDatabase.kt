@@ -344,6 +344,9 @@ interface ListeningEventDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(event: ListeningEventEntity): Long
 
+    @Query("UPDATE listening_events SET listenedMs = :listenedMs WHERE id = :eventId")
+    suspend fun updateListenedMs(eventId: Long, listenedMs: Long)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(events: List<ListeningEventEntity>)
 

@@ -123,7 +123,7 @@ internal fun SpotifyPlaylistImporterDialog(
     }
     var targetFolder by remember(defaultFolder) { mutableStateOf(defaultFolder) }
     var playlistNameDraft by remember(state.playlistTitle) { mutableStateOf(state.playlistTitle) }
-    var importSubmitted by remember(state.sourceUrl, state.playlistTitle) { mutableStateOf(false) }
+    var importSubmitted by remember(state.isOpen, state.sourceUrl, state.playlistTitle, state.items.size) { mutableStateOf(false) }
 
     val folderChoices = remember(vaultFolders, defaultFolder) {
         (listOf(defaultFolder, "General") + vaultFolders.filter { !it.isMappedExternal }.map { it.name }).distinct()

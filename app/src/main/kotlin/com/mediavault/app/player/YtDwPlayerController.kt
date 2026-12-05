@@ -118,6 +118,9 @@ class YtDwPlayerController(
     private val _playbackPositionMs = MutableStateFlow(0L)
     val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
 
+    private val _playbackSessionToken = MutableStateFlow(0L)
+    val playbackSessionToken: StateFlow<Long> = _playbackSessionToken.asStateFlow()
+
     /**
      * Notifica al controlador si la interfaz está visible (`onStart`/`onStop`).
      * En segundo plano / pantalla apagada se detiene el polling de posición para llevar
@@ -285,6 +288,7 @@ class YtDwPlayerController(
         val shouldExpand = expandPlayer ?: track.isVideo
 
         mainScope.launch {
+            _playbackSessionToken.value += 1L
             _playbackPositionMs.value = 0L
             _uiState.value = _uiState.value.copy(
                 queueState = queue,
@@ -393,6 +397,7 @@ class YtDwPlayerController(
             exoPlayer?.pause()
             stopProgressTicker()
             val preferredHeight = _uiState.value.selectedVideoHeight
+            _playbackSessionToken.value += 1L
             _playbackPositionMs.value = 0L
             _uiState.value = _uiState.value.copy(
                 queueState = queue,
@@ -591,6 +596,7 @@ class YtDwPlayerController(
                 player.pause()
             } else {
                 if (player.playbackState == Player.STATE_ENDED) {
+                    _playbackSessionToken.value += 1L
                     player.seekTo(0L)
                 }
                 player.volume = 1f
@@ -653,6 +659,9 @@ class YtDwPlayerController(
         mainScope.launch {
             val player = exoPlayer
             if (player != null && player.currentPosition > 3_500L) {
+                if (player.currentPosition >= 30_000L) {
+                    _playbackSessionToken.value += 1L
+                }
                 player.seekTo(0L)
                 _uiState.value = _uiState.value.copy(positionMs = 0L)
                 return@launch
@@ -980,11 +989,15 @@ class YtDwPlayerController(
         localPlaybackJob = mainScope.launch {
             val coverPath = track.thumbnailUrl?.takeIf { !it.startsWith("http") && File(it).isFile }
             lastArtworkBytes = withContext(Dispatchers.IO) {
-                coverArtStore?.readLocalArtworkBytes(
-                    localFilePath = track.sourceUri,
-                    coverFilePath = coverPath,
-                    videoId = track.videoId
-                )
+                if (track.isEphemeral) {
+                    null
+                } else {
+                    coverArtStore?.readLocalArtworkBytes(
+                        localFilePath = track.sourceUri,
+                        coverFilePath = coverPath,
+                        videoId = track.videoId
+                    )
+                }
             }
             val player = getOrCreatePlayer()
             val mediaUri = if (
@@ -1050,6 +1063,7 @@ class YtDwPlayerController(
         }
         val currentQueue = current.queueState
         if (currentQueue.repeatMode == RepeatMode.ONE) {
+            _playbackSessionToken.value += 1L
             exoPlayer?.seekTo(0L)
             exoPlayer?.play()
             return

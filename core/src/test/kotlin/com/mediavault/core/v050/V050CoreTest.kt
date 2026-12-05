@@ -18,6 +18,9 @@ class V050CoreTest {
 
     @Test
     fun listeningStatsCalculatorEnforcesRealListenThresholdAndAggregatesAcrossYears() {
+        assertEquals(30_000L, ListeningStatsCalculator.realListenThresholdMs(durationMs = 210_000L))
+        assertEquals(30_000L, ListeningStatsCalculator.realListenThresholdMs(durationMs = 0L))
+        assertEquals(15_000L, ListeningStatsCalculator.realListenThresholdMs(durationMs = 30_000L))
         assertFalse(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 8_000L, durationMs = 210_000L))
         assertTrue(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 30_000L, durationMs = 210_000L))
         assertTrue(ListeningStatsCalculator.qualifiesAsRealListen(listenedMs = 16_000L, durationMs = 30_000L))
