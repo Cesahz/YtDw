@@ -58,4 +58,21 @@ class PlaybackBatteryPolicyTest {
         assertEquals(12, restored.currentIndex)
         assertTrue(restored.shuffleEnabled)
     }
+
+    @Test
+    fun equalizerCurvesUseSafeHeadroomWithDistinctSubtractiveContrast() {
+        val controller = AudioEnhancerController()
+        val bandsHz = listOf(60, 230, 910, 3_600, 14_000)
+
+        for (preset in AudioEqualizerPreset.entries) {
+            val gains = bandsHz.map { controller.targetGainMillibels(preset, it) }
+            assertTrue("Preset $preset should stay <= +450 mB to avoid clipping", gains.all { it <= 450 })
+            if (preset == AudioEqualizerPreset.NORMAL) {
+                assertTrue(gains.all { it == 0 })
+            } else {
+                val spread = (gains.maxOrNull() ?: 0) - (gains.minOrNull() ?: 0)
+                assertTrue("Preset $preset should provide audible tonal contrast (spread=$spread)", spread >= 450)
+            }
+        }
+    }
 }

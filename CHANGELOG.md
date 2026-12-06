@@ -2,7 +2,13 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
-## [v0.5.1-rc.2] — En validación (`develop`)
+## [v0.5.1-rc.3] — En validación (`develop`)
+
+- Enrutamiento inmediato de todos los clips online a través de la Cola oficial (tarjeta con progreso, cancelación, reintento, video HD con `yt-dlp --download-sections` y recorte rápido de audio con respaldo transparente).
+- Priorización de clientes InnerTube `ANDROID_VR` y `TVHTML5_SIMPLY_EMBEDDED_PLAYER` para vistas previas de YouTube, respaldo multi-cliente en `yt-dlp --get-url` y memoria temporal de sesión para reducir demoras tras respuestas 429/bot.
+- Curvas sustractivas en el ecualizador para mayor claridad entre perfiles sin saturación y recuperación automática frente a cambios de efectos del sistema.
+
+## [v0.5.1-rc.2] — Pre-release previa (`develop`)
 
 - Corrección de descarga de clips online (selección estricta de stream compatible, timeout acotado con respaldo inmediato a `yt-dlp` en Cola).
 - Transición limpia de Audio Offload al activar el ecualizador y reequilibrio de ganancias para eliminar saturación temporal.

@@ -62,6 +62,15 @@ data class EngineState(
     val lastMessage: String? = null
 )
 
+data class DirectClipHint(
+    val streamUrl: String,
+    val userAgent: String? = null,
+    val sourceTitle: String,
+    val videoId: String? = null,
+    val thumbnailUrl: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 class AndroidEngineBridge(
     private val context: Context,
     private val policy: VaultPathPolicy,
@@ -74,8 +83,27 @@ class AndroidEngineBridge(
     private val initMutex = Mutex()
     private val updateMutex = Mutex()
     private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
+    private val pendingDirectClipHints = ConcurrentHashMap<String, DirectClipHint>()
+    @Volatile
+    private var preferYouTubeAltClientsUntilMs: Long = 0L
     private val _state = MutableStateFlow(EngineState())
     val state: StateFlow<EngineState> = _state.asStateFlow()
+
+    fun registerDirectClipHint(
+        url: String,
+        mode: MediaMode,
+        clipRange: ClipRange,
+        hint: DirectClipHint
+    ) {
+        val now = System.currentTimeMillis()
+        pendingDirectClipHints.entries.removeIf { now - it.value.createdAtMs > DIRECT_CLIP_HINT_TTL_MS }
+        pendingDirectClipHints[clipHintKey(url, mode, clipRange)] = hint
+    }
+
+    private fun clipHintKey(url: String, mode: MediaMode, clipRange: ClipRange): String {
+        val normalizedId = UrlExtractor.extractYouTubeVideoId(url) ?: url.trim().lowercase()
+        return "$normalizedId|${mode.name}|${clipRange.startSeconds}-${clipRange.endSeconds}"
+    }
 
     /**
      * Mata de forma inmediata el subproceso nativo yt-dlp/ffmpeg asociado a [taskId].
@@ -215,6 +243,33 @@ class AndroidEngineBridge(
             val qjsBin = findQuickJsBinary()?.absolutePath
             val isPlaylist = UrlExtractor.isPlaylistUrl(task.url) && task.config.clipRange == null
 
+            val clipRange = task.config.clipRange
+            if (clipRange != null && task.config.mode == MediaMode.AUDIO && !clipRange.exactCut) {
+                val hint = pendingDirectClipHints.remove(clipHintKey(task.url, task.config.mode, clipRange))
+                if (hint != null && System.currentTimeMillis() - hint.createdAtMs <= DIRECT_CLIP_HINT_TTL_MS) {
+                    onProgress(ProgressEvent.Stage("Recortando clip de audio..."))
+                    val directResult = trimDirectStreamToClip(
+                        streamUrl = hint.streamUrl,
+                        mode = task.config.mode,
+                        clipRange = clipRange,
+                        sourceTitle = hint.sourceTitle.ifBlank { task.title.ifBlank { "Clip" } },
+                        originalUrl = task.url,
+                        sourceVideoId = hint.videoId,
+                        thumbnailUrl = hint.thumbnailUrl ?: task.thumbnailUrl,
+                        userAgent = hint.userAgent,
+                        timeoutMs = 15_000L
+                    )
+                    if (task.id in cancelledTaskIds) {
+                        throw CancellationException("Cancelado por el usuario")
+                    }
+                    if (directResult.isSuccess) {
+                        onProgress(ProgressEvent.Stage("Clip guardado en Bóveda"))
+                        return@withContext
+                    }
+                    onProgress(ProgressEvent.Stage("Descargando segmento con yt-dlp..."))
+                }
+            }
+
             fun buildYoutubeDlRequest(useYouTubeAltClients: Boolean): YoutubeDLRequest {
                 val effectivePaths = EnginePaths(
                     ffmpegDir = null,
@@ -236,7 +291,7 @@ class AndroidEngineBridge(
                         }
                     }
                     if (useYouTubeAltClients) {
-                        addOption("--extractor-args", "youtube:player_client=android,ios,mweb")
+                        addOption("--extractor-args", "youtube:player_client=$YOUTUBE_ALT_CLIENTS")
                         if (!isPlaylist) {
                             addOption("--sleep-requests", "1")
                         }
@@ -268,9 +323,12 @@ class AndroidEngineBridge(
                 }
             }
 
+            val isYouTubeTask = UrlExtractor.isYouTubeUrl(task.url)
+            val startWithAltClients = isYouTubeTask && System.currentTimeMillis() < preferYouTubeAltClientsUntilMs
+
             try {
                 try {
-                    runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = false))
+                    runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = startWithAltClients))
                 } catch (firstErr: Throwable) {
                     if (task.id in cancelledTaskIds || firstErr is CancellationException) {
                         throw firstErr
@@ -287,22 +345,34 @@ class AndroidEngineBridge(
                                 throw CancellationException("Cancelado por el usuario")
                             }
                             capturedOutputPath = null
-                            runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = false))
+                            runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = startWithAltClients))
                         }
 
-                        UrlExtractor.isYouTubeUrl(task.url) &&
+                        isYouTubeTask && !startWithAltClients &&
                             EngineDiagnostics.isYouTubeBotOrRateLimitError(firstErr.message) -> {
+                            preferYouTubeAltClientsUntilMs = System.currentTimeMillis() + ALT_CLIENTS_CACHE_TTL_MS
                             diagnosticLogger?.log(
                                 "DOWNLOAD",
-                                "YouTube 429/bot detectado; esperando 2.5 s y reintentando con clientes android/ios/mweb"
+                                "YouTube 429/bot detectado; esperando 2 s y reintentando con clientes $YOUTUBE_ALT_CLIENTS"
                             )
                             onProgress(ProgressEvent.Stage("Reintentando con cliente alternativo..."))
-                            delay(2_500L)
+                            delay(2_000L)
                             if (task.id in cancelledTaskIds) {
                                 throw CancellationException("Cancelado por el usuario")
                             }
                             capturedOutputPath = null
                             runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = true))
+                        }
+
+                        isYouTubeTask && startWithAltClients -> {
+                            preferYouTubeAltClientsUntilMs = 0L
+                            diagnosticLogger?.log(
+                                "DOWNLOAD",
+                                "Cliente alternativo de YouTube falló; probando cliente estándar (${firstErr.message?.take(120)})"
+                            )
+                            onProgress(ProgressEvent.Stage("Reintentando con cliente estándar..."))
+                            capturedOutputPath = null
+                            runYoutubeDl(buildYoutubeDlRequest(useYouTubeAltClients = false))
                         }
 
                         else -> throw firstErr
@@ -412,19 +482,22 @@ class AndroidEngineBridge(
      */
     suspend fun resolvePlayableStream(url: String, audioOnly: Boolean): String? = withContext(Dispatchers.IO) {
         if (!ensureInitialized()) return@withContext null
-        runCatching {
-            val qjsBin = findQuickJsBinary()?.absolutePath
-            val formatSelector = if (audioOnly) {
-                "bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best"
-            } else {
-                "best[height<=720][ext=mp4][acodec!=none][vcodec!=none]/best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]/best"
-            }
+        val qjsBin = findQuickJsBinary()?.absolutePath
+        val formatSelector = if (audioOnly) {
+            "bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best"
+        } else {
+            "best[height<=720][ext=mp4][acodec!=none][vcodec!=none]/best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]/best"
+        }
+
+        fun attempt(useAltClients: Boolean): Result<String?> = runCatching {
             val request = YoutubeDLRequest(url).apply {
                 addOption("--no-playlist")
                 addOption("--no-warnings")
                 addOption("-f", formatSelector)
                 addOption("--get-url")
-                if (!qjsBin.isNullOrBlank()) {
+                if (useAltClients) {
+                    addOption("--extractor-args", "youtube:player_client=$YOUTUBE_ALT_CLIENTS")
+                } else if (!qjsBin.isNullOrBlank()) {
                     addOption("--js-runtimes", "quickjs:$qjsBin")
                     addOption("--remote-components", "ejs:github")
                 }
@@ -433,7 +506,27 @@ class AndroidEngineBridge(
             response.out.lineSequence()
                 .map { it.trim() }
                 .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
-        }.getOrNull()
+        }
+
+        val isYouTube = UrlExtractor.isYouTubeUrl(url)
+        val startAlt = isYouTube && System.currentTimeMillis() < preferYouTubeAltClientsUntilMs
+        val first = attempt(useAltClients = startAlt)
+        val firstUrl = first.getOrNull()
+        if (!firstUrl.isNullOrBlank()) return@withContext firstUrl
+
+        if (isYouTube) {
+            val second = attempt(useAltClients = !startAlt)
+            val secondUrl = second.getOrNull()
+            if (!secondUrl.isNullOrBlank()) {
+                if (!startAlt) {
+                    preferYouTubeAltClientsUntilMs = System.currentTimeMillis() + ALT_CLIENTS_CACHE_TTL_MS
+                }
+                return@withContext secondUrl
+            }
+            val errMsg = second.exceptionOrNull()?.message ?: first.exceptionOrNull()?.message ?: "sin URL"
+            diagnosticLogger?.log("PREVIEW", "Fallback yt-dlp --get-url falló (audioOnly=$audioOnly): ${errMsg.take(180)}")
+        }
+        null
     }
 
     private fun extractOutputPath(line: String): String? {
@@ -481,9 +574,15 @@ class AndroidEngineBridge(
     ): Result<File> = withContext(Dispatchers.IO) {
         ensureInitialized()
         val src = File(sourcePath)
-        if (!src.isFile) return@withContext Result.failure(IllegalArgumentException("Archivo original no encontrado"))
+        if (!src.isFile) {
+            diagnosticLogger?.log("CLIP_TRIM", "Archivo original no encontrado para recortar")
+            return@withContext Result.failure(IllegalArgumentException("Archivo original no encontrado"))
+        }
         val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
-        if (!ffmpegBin.isFile) return@withContext Result.failure(IllegalStateException("FFmpeg no disponible"))
+        if (!ffmpegBin.isFile) {
+            diagnosticLogger?.log("CLIP_TRIM", "Binario libffmpeg.so no disponible en nativeLibraryDir")
+            return@withContext Result.failure(IllegalStateException("FFmpeg no disponible"))
+        }
 
         val clipsDir = File(policy.clipsRoot(mode)).apply { mkdirs() }
         val ext = src.extension.ifBlank { if (mode == MediaMode.AUDIO) "m4a" else "mp4" }
@@ -572,7 +671,8 @@ class AndroidEngineBridge(
         originalUrl: String? = null,
         sourceVideoId: String? = null,
         thumbnailUrl: String? = null,
-        userAgent: String? = null
+        userAgent: String? = null,
+        timeoutMs: Long = 20_000L
     ): Result<File> = withContext(Dispatchers.IO) {
         ensureInitialized()
         if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) {
@@ -580,6 +680,7 @@ class AndroidEngineBridge(
         }
         val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
         if (!ffmpegBin.isFile) {
+            diagnosticLogger?.log("CLIP_STREAM", "libffmpeg.so no disponible; usando fallback yt-dlp")
             return@withContext Result.failure(IllegalStateException("FFmpeg no disponible"))
         }
 
@@ -651,7 +752,7 @@ class AndroidEngineBridge(
             }
         }
 
-        val runRes = runCatching { runFfmpegCancellable(primaryArgs, timeoutMs = 25_000L) }
+        val runRes = runCatching { runFfmpegCancellable(primaryArgs, timeoutMs = timeoutMs) }
         val (code, errOut) = runRes.getOrElse { ex ->
             if (ex is CancellationException) throw ex
             outFile.delete()
@@ -923,5 +1024,11 @@ class AndroidEngineBridge(
                 }
             }.getOrNull()
         }
+    }
+
+    companion object {
+        private const val YOUTUBE_ALT_CLIENTS = "android_vr,tv_embedded,android,mweb"
+        private const val ALT_CLIENTS_CACHE_TTL_MS = 15L * 60_000L
+        private const val DIRECT_CLIP_HINT_TTL_MS = 5L * 60_000L
     }
 }

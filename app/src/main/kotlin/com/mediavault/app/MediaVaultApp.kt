@@ -136,7 +136,7 @@ class MediaVaultApp : Application() {
             diagnosticLogger = diagnosticLogger
         )
         searchRepo = YouTubeSearchRepository(engineBridge)
-        playerController = YtDwPlayerController(this, engineBridge, searchRepo, coverArtStore)
+        playerController = YtDwPlayerController(this, engineBridge, searchRepo, coverArtStore, diagnosticLogger)
         queueEngine = DownloadQueueEngine(
             scope = appScope,
             executor = engineBridge,

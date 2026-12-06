@@ -385,15 +385,17 @@ class VaultLibraryRepository(
         expectedTitle: String? = null
     ): File? {
         val root = File(policy.mediaRoot(mode))
-        if (!root.isDirectory) return null
         val threshold = sinceMillis - 5_000L
         val dirsToCheck = if (folderName == VaultPathPolicy.CLIPS_FOLDER_NAME) {
             listOf(File(policy.clipsRoot(mode))).filter { it.isDirectory }
-        } else if (!folderName.isNullOrBlank()) {
-            val specific = File(root, folderName)
-            if (specific.isDirectory) listOf(specific) else root.listFiles()?.filter { it.isDirectory }.orEmpty()
         } else {
-            root.listFiles()?.filter { it.isDirectory }.orEmpty()
+            if (!root.isDirectory) return null
+            if (!folderName.isNullOrBlank()) {
+                val specific = File(root, folderName)
+                if (specific.isDirectory) listOf(specific) else root.listFiles()?.filter { it.isDirectory }.orEmpty()
+            } else {
+                root.listFiles()?.filter { it.isDirectory }.orEmpty()
+            }
         }
         val candidates = dirsToCheck
             .asSequence()

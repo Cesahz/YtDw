@@ -1288,66 +1288,69 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Descarga un clip recortado directamente a `Download/YtDw/clips/`.
-     * Si el reproductor ya tiene una URL de stream directa compatible abierta, intenta primero
-     * recorte ultrarrápido con FFmpeg (sin recargar la página ni disparar 429/anti-bot en YouTube)
-     * y usa `yt-dlp --download-sections` como respaldo automático.
+     * Descarga un clip recortado directamente a `Download/YtDw/clips/` siempre a través de la
+     * cola oficial (`DownloadQueueEngine`) para mostrar progreso, permitir cancelación/reintento
+     * y mantener notificación de servicio en segundo plano.
+     * En clips de audio con stream directo ya abierto en el reproductor, adjunta una pista rápida
+     * para que el motor intente recorte directo por FFmpeg dentro de la misma tarjeta de Cola
+     * con respaldo transparente a `yt-dlp --download-sections`.
      */
     fun downloadOnlineClip(track: PlayableTrack, mode: MediaMode, clipRange: ClipRange) {
-        if (!ensureStoragePermissionForDownload()) return
-        val url = track.originalUrl ?: return
-        val resolved = playerState.value.resolvedStream
-        // Solo usar recorte directo por FFmpeg cuando disponemos de un stream único compatible:
-        // - Audio: stream de audio directo o muxed (jamás un stream video-only DASH).
-        // - Video: únicamente stream muxed con audio integrado; en DASH separado ir directo a yt-dlp.
-        val directStreamUrl = when (mode) {
-            MediaMode.AUDIO -> resolved?.bestAudio?.url
-                ?: resolved?.muxedFallbackUrl
-                ?: track.sourceUri.takeIf {
-                    !track.isLocal && !track.isVideo &&
-                        (it.startsWith("http://") || it.startsWith("https://"))
-                }
-            MediaMode.VIDEO -> resolved?.muxedFallbackUrl
-        }?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        if (!ensureStoragePermissionForDownload()) {
+            app.diagnosticLogger.log("CLIP", "Descarga de clip bloqueada: permiso de almacenamiento no concedido")
+            return
+        }
+        val url = track.originalUrl?.takeIf { it.isNotBlank() }
+            ?: track.videoId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+        if (url == null) {
+            app.diagnosticLogger.log("CLIP", "Descarga de clip abortada: pista online sin URL original (id=${track.id})")
+            _feedbackMessage.value = "No se encontró el enlace original del video para recortar"
+            return
+        }
 
-        viewModelScope.launch(Dispatchers.IO) {
-            if (directStreamUrl != null) {
-                _feedbackMessage.value = "Recortando clip (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})..."
-                val directResult = app.engineBridge.trimDirectStreamToClip(
-                    streamUrl = directStreamUrl,
+        val resolved = playerState.value.resolvedStream
+        if (mode == MediaMode.AUDIO && !clipRange.exactCut) {
+            val directAudioUrl = (
+                resolved?.bestAudio?.url
+                    ?: resolved?.muxedFallbackUrl
+                    ?: track.sourceUri.takeIf {
+                        !track.isLocal && !track.isVideo &&
+                            (it.startsWith("http://") || it.startsWith("https://"))
+                    }
+                )?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            if (directAudioUrl != null) {
+                app.engineBridge.registerDirectClipHint(
+                    url = url,
                     mode = mode,
                     clipRange = clipRange,
-                    sourceTitle = track.title,
-                    originalUrl = url,
-                    sourceVideoId = track.videoId,
-                    thumbnailUrl = track.thumbnailUrl,
-                    userAgent = resolved?.userAgent
+                    hint = com.mediavault.app.engine.DirectClipHint(
+                        streamUrl = directAudioUrl,
+                        userAgent = resolved?.userAgent,
+                        sourceTitle = track.title,
+                        videoId = track.videoId,
+                        thumbnailUrl = track.thumbnailUrl
+                    )
                 )
-                if (directResult.isSuccess) {
-                    val savedFile = directResult.getOrNull()
-                    refreshLibraryInternal()
-                    _feedbackMessage.value = "Clip guardado en Bóveda: ${savedFile?.name ?: "listo"}"
-                    return@launch
-                }
             }
+        }
 
-            val clipConfig = config.value.copy(
-                mode = mode,
-                customFolder = VaultPathPolicy.CLIPS_FOLDER_NAME,
-                clipRange = clipRange
-            )
-            val clipLabel = clipRange.customTitle?.takeIf { it.isNotBlank() } ?: "${track.title} (clip)"
-            val enqueued = app.enqueueDownloads(
-                urls = listOf(url),
-                config = clipConfig,
-                bypassArchive = true,
-                prefilledMeta = mapOf(url to (clipLabel to track.thumbnailUrl))
-            )
-            _feedbackMessage.value = if (enqueued > 0) {
-                "Clip enviado a la cola (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})"
-            } else {
-                "Este clip ya está en la cola de descargas"
-            }
+        val clipConfig = config.value.copy(
+            mode = mode,
+            customFolder = VaultPathPolicy.CLIPS_FOLDER_NAME,
+            clipRange = clipRange
+        )
+        val clipLabel = clipRange.customTitle?.takeIf { it.isNotBlank() } ?: "${track.title} (clip)"
+        val enqueued = app.enqueueDownloads(
+            urls = listOf(url),
+            config = clipConfig,
+            bypassArchive = true,
+            prefilledMeta = mapOf(url to (clipLabel to track.thumbnailUrl))
+        )
+        if (enqueued > 0) {
+            _feedbackMessage.value = "Clip enviado a la cola (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})"
+        } else {
+            app.diagnosticLogger.log("CLIP", "Clip no encolado (duplicado en curso o cola vacía): mode=$mode range=${clipRange.startSeconds}-${clipRange.endSeconds}")
+            _feedbackMessage.value = "Este clip ya está en la cola de descargas"
         }
     }
 

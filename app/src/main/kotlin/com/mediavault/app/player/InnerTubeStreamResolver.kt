@@ -1,5 +1,6 @@
 package com.mediavault.app.player
 
+import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.engine.AndroidEngineBridge
 import com.mediavault.core.stream.AudioStreamVariant
 import com.mediavault.core.stream.InnerTubeStreamParser
@@ -10,24 +11,39 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Resuelve streams reproducibles de YouTube en ~350 ms sin requerir cuenta ni ejecución de Python:
- * 1. Cliente InnerTube ANDROID (streams H.264 hasta 1080p + AAC 128 kbps + muxed).
- * 2. Respaldo automático cliente IOS (streams H.264 + AAC).
- * 3. Respaldo cliente ANDROID_VR.
- * 4. Último recurso: `yt-dlp --get-url` si YouTube cambia todos los clientes móviles.
+ * Resuelve streams reproducibles de YouTube sin requerir cuenta ni ejecución de Python:
+ * 1. Cliente InnerTube ANDROID_VR (alta estabilidad sin PO Token).
+ * 2. Respaldo cliente TVHTML5_SIMPLY_EMBEDDED_PLAYER (embed sin token).
+ * 3. Respaldo cliente ANDROID y cliente IOS.
+ * 4. Último recurso: `yt-dlp --get-url` con reintento automático de clientes alternativos.
  */
 class InnerTubeStreamResolver(
-    private val engineBridge: AndroidEngineBridge
+    private val engineBridge: AndroidEngineBridge,
+    private val diagnosticLogger: DiagnosticLogger? = null
 ) {
 
     private data class ClientProfile(
         val clientName: String,
         val clientVersion: String,
         val userAgent: String,
-        val extraFieldsJson: String
+        val extraFieldsJson: String,
+        val includeThirdPartyEmbed: Boolean = false
     )
 
     private val profiles = listOf(
+        ClientProfile(
+            clientName = "ANDROID_VR",
+            clientVersion = "1.62.27",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            extraFieldsJson = """"androidSdkVersion": 32, "deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L""""
+        ),
+        ClientProfile(
+            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion = "2.0",
+            userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            extraFieldsJson = """"clientScreen": "EMBED"""",
+            includeThirdPartyEmbed = true
+        ),
         ClientProfile(
             clientName = "ANDROID",
             clientVersion = "20.10.38",
@@ -39,21 +55,20 @@ class InnerTubeStreamResolver(
             clientVersion = "20.10.4",
             userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             extraFieldsJson = """"deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82""""
-        ),
-        ClientProfile(
-            clientName = "ANDROID_VR",
-            clientVersion = "1.60.19",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            extraFieldsJson = """"androidSdkVersion": 32, "deviceMake": "Oculus", "deviceModel": "Quest 3", "osName": "Android", "osVersion": "12L""""
         )
     )
 
     suspend fun resolve(videoId: String, originalUrl: String, audioOnly: Boolean): ResolvedMediaStream? =
         withContext(Dispatchers.IO) {
+            val failures = ArrayList<String>(profiles.size)
             for (profile in profiles) {
-                val parsed = runCatching { queryProfile(videoId, profile) }.getOrNull()
+                val (parsed, reason) = runCatching { queryProfile(videoId, profile) }
+                    .getOrElse { ex -> null to (ex.message?.take(48) ?: ex::class.java.simpleName) }
                 if (parsed != null && parsed.isPlayable) {
                     return@withContext parsed
+                }
+                if (reason != null) {
+                    failures += "${profile.clientName}:$reason"
                 }
             }
 
@@ -74,11 +89,23 @@ class InnerTubeStreamResolver(
                     muxedFallbackUrl = if (!audioOnly) fallbackUrl else null
                 )
             }
+            diagnosticLogger?.log(
+                "PREVIEW",
+                "Vista previa sin stream reproducible (audioOnly=$audioOnly): ${failures.joinToString(", ").ifBlank { "sin respuesta" }}"
+            )
             null
         }
 
-    private fun queryProfile(videoId: String, profile: ClientProfile): ResolvedMediaStream? {
+    private fun queryProfile(videoId: String, profile: ClientProfile): Pair<ResolvedMediaStream?, String?> {
         val endpoint = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        val thirdPartyBlock = if (profile.includeThirdPartyEmbed) {
+            """,
+                "thirdParty": {
+                  "embedUrl": "https://www.youtube.com/"
+                }"""
+        } else {
+            ""
+        }
         val payload = """
             {
               "videoId": "$videoId",
@@ -90,7 +117,7 @@ class InnerTubeStreamResolver(
                   "gl": "US",
                   "userAgent": "${profile.userAgent}",
                   ${profile.extraFieldsJson}
-                }
+                }$thirdPartyBlock
               },
               "contentCheckOk": true,
               "racyCheckOk": true
@@ -101,8 +128,8 @@ class InnerTubeStreamResolver(
             requestMethod = "POST"
             doOutput = true
             instanceFollowRedirects = true
-            connectTimeout = 8_000
-            readTimeout = 10_000
+            connectTimeout = 5_000
+            readTimeout = 7_000
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("User-Agent", profile.userAgent)
             setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
@@ -110,17 +137,25 @@ class InnerTubeStreamResolver(
 
         return try {
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+            val code = conn.responseCode
+            if (code != HttpURLConnection.HTTP_OK) {
                 runCatching { conn.errorStream?.close() }
-                return null
+                return null to "HTTP_$code"
             }
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            InnerTubeStreamParser.parsePlayerResponse(
+            val parsed = InnerTubeStreamParser.parsePlayerResponse(
                 videoId = videoId,
                 json = body,
                 userAgent = profile.userAgent,
                 clientName = profile.clientName
             )
+            if (parsed != null) {
+                parsed to null
+            } else {
+                val statusHint = Regex(""""status"\s*:\s*"([A-Z_]+)"""").find(body)?.groupValues?.getOrNull(1)
+                    ?: "NO_STREAM"
+                null to statusHint
+            }
         } finally {
             runCatching { conn.errorStream?.close() }
             conn.disconnect()

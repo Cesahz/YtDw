@@ -55,32 +55,28 @@ class AudioEnhancerController {
 
         val strength: Short = bassStrengthForPreset(preset)
         ensureEffectsCreated(boundSessionId, needsBassBoost = strength > 0)
-        val eq = equalizer
-        if (eq != null) {
-            runCatching {
-                val bands = eq.numberOfBands.toInt()
-                val range = eq.bandLevelRange
-                val minLevel = range[0].toInt()
-                val maxLevel = range[1].toInt()
-                for (bandIdx in 0 until bands) {
-                    val centerHz = eq.getCenterFreq(bandIdx.toShort()) / 1000 // milliHz -> Hz
-                    val gainMb = targetGainMillibels(preset, centerHz).coerceIn(minLevel, maxLevel)
-                    eq.setBandLevel(bandIdx.toShort(), gainMb.toShort())
-                }
-                eq.enabled = playbackActive
-            }
+        val eqApplied = applyEqualizerBands(preset)
+        if (!eqApplied && boundSessionId > 0) {
+            // Si un efecto del sistema (ej. Dolby Atmos) invalidó el handle activo, recrearlo limpiamente.
+            recreateEffectsForSession(boundSessionId, needsBassBoost = strength > 0)
+            applyEqualizerBands(preset)
         }
 
         if (strength > 0) {
             val bass = bassBoost
             if (bass != null) {
-                runCatching {
+                val bassOk = runCatching {
                     if (bass.strengthSupported) {
                         bass.setStrength(strength)
                         bass.enabled = playbackActive
                     } else {
                         bass.enabled = false
                     }
+                    true
+                }.getOrDefault(false)
+                if (!bassOk) {
+                    runCatching { bass.release() }
+                    bassBoost = null
                 }
             }
         } else {
@@ -88,6 +84,33 @@ class AudioEnhancerController {
             runCatching { bassBoost?.release() }
             bassBoost = null
         }
+    }
+
+    private fun applyEqualizerBands(preset: AudioEqualizerPreset): Boolean {
+        val eq = equalizer ?: return false
+        return runCatching {
+            val bands = eq.numberOfBands.toInt()
+            val range = eq.bandLevelRange
+            val minLevel = range[0].toInt()
+            val maxLevel = range[1].toInt()
+            for (bandIdx in 0 until bands) {
+                val centerHz = eq.getCenterFreq(bandIdx.toShort()) / 1000 // milliHz -> Hz
+                val gainMb = targetGainMillibels(preset, centerHz).coerceIn(minLevel, maxLevel)
+                eq.setBandLevel(bandIdx.toShort(), gainMb.toShort())
+            }
+            eq.enabled = playbackActive
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun recreateEffectsForSession(sessionId: Int, needsBassBoost: Boolean) {
+        runCatching { equalizer?.enabled = false }
+        runCatching { bassBoost?.enabled = false }
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        equalizer = null
+        bassBoost = null
+        ensureEffectsCreated(sessionId, needsBassBoost = needsBassBoost)
     }
 
     fun setPlaybackActive(active: Boolean) {
@@ -113,9 +136,9 @@ class AudioEnhancerController {
     }
 
     private fun bassStrengthForPreset(preset: AudioEqualizerPreset): Short = when (preset) {
-        AudioEqualizerPreset.BASS_BOOST -> 240
-        AudioEqualizerPreset.ELECTRONIC -> 180
-        AudioEqualizerPreset.DYNAMIC -> 120
+        AudioEqualizerPreset.BASS_BOOST -> 320
+        AudioEqualizerPreset.ELECTRONIC -> 240
+        AudioEqualizerPreset.DYNAMIC -> 160
         else -> 0
     }
 
@@ -128,43 +151,45 @@ class AudioEnhancerController {
         }
     }
 
-    private fun targetGainMillibels(preset: AudioEqualizerPreset, centerHz: Int): Int {
+    internal fun targetGainMillibels(preset: AudioEqualizerPreset, centerHz: Int): Int {
+        // Curvas sustractivas: picos moderados (<= +4.5 dB) para evitar saturación/clipping,
+        // combinados con atenuación clara en bandas opuestas para una diferencia audible nítida.
         return when (preset) {
             AudioEqualizerPreset.NORMAL -> 0
             AudioEqualizerPreset.BASS_BOOST -> when {
-                centerHz < 120 -> 320
-                centerHz < 350 -> 180
-                centerHz < 1_200 -> -80
-                centerHz < 4_500 -> -40
-                else -> 60
+                centerHz < 120 -> 450
+                centerHz < 350 -> 260
+                centerHz < 1_200 -> -280
+                centerHz < 4_500 -> -220
+                else -> -100
             }
             AudioEqualizerPreset.VOCALS -> when {
-                centerHz < 120 -> -220
-                centerHz < 350 -> -100
-                centerHz < 1_500 -> 260
-                centerHz < 4_500 -> 220
-                else -> 60
+                centerHz < 120 -> -550
+                centerHz < 350 -> -280
+                centerHz < 1_500 -> 420
+                centerHz < 4_500 -> 380
+                else -> -120
             }
             AudioEqualizerPreset.ACOUSTIC -> when {
-                centerHz < 120 -> 150
-                centerHz < 350 -> 90
-                centerHz < 1_500 -> 60
-                centerHz < 4_500 -> 160
-                else -> 180
+                centerHz < 120 -> 180
+                centerHz < 350 -> 240
+                centerHz < 1_500 -> 140
+                centerHz < 4_500 -> -180
+                else -> -320
             }
             AudioEqualizerPreset.ELECTRONIC -> when {
-                centerHz < 120 -> 300
+                centerHz < 120 -> 420
                 centerHz < 350 -> 120
-                centerHz < 1_500 -> -180
-                centerHz < 4_500 -> 140
-                else -> 260
+                centerHz < 1_500 -> -420
+                centerHz < 4_500 -> 220
+                else -> 420
             }
             AudioEqualizerPreset.DYNAMIC -> when {
-                centerHz < 120 -> 200
-                centerHz < 350 -> 80
-                centerHz < 1_500 -> 100
-                centerHz < 4_500 -> 180
-                else -> 200
+                centerHz < 120 -> 300
+                centerHz < 350 -> -150
+                centerHz < 1_500 -> 180
+                centerHz < 4_500 -> 300
+                else -> 320
             }
         }
     }

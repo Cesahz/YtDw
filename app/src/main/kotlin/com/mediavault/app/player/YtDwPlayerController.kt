@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.engine.AndroidEngineBridge
 import com.mediavault.app.search.YouTubeSearchRepository
@@ -98,9 +99,10 @@ class YtDwPlayerController(
     private val context: Context,
     private val engineBridge: AndroidEngineBridge,
     private val searchRepo: YouTubeSearchRepository,
-    private val coverArtStore: LocalCoverArtStore? = null
+    private val coverArtStore: LocalCoverArtStore? = null,
+    private val diagnosticLogger: DiagnosticLogger? = null
 ) {
-    private val streamResolver = InnerTubeStreamResolver(engineBridge)
+    private val streamResolver = InnerTubeStreamResolver(engineBridge, diagnosticLogger)
     private val enhancerController = AudioEnhancerController()
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
