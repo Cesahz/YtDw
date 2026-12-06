@@ -115,8 +115,57 @@ def build_delta(base_path: str, target_path: str, out_path: str) -> None:
     )
 
 
+def verify_delta(base_path: str, patch_path: str, expected_target_path: str) -> None:
+    with open(base_path, "rb") as f:
+        base = f.read()
+    with open(expected_target_path, "rb") as f:
+        expected_target_hash = hashlib.sha256(f.read()).digest()
+
+    actual_base_hash = hashlib.sha256(base).digest()
+    rebuilt = bytearray()
+
+    with gzip.open(patch_path, "rb") as inp:
+        magic = inp.read(len(MAGIC))
+        if magic != MAGIC:
+            raise ValueError("Invalid delta header")
+        expected_base = inp.read(32)
+        if expected_base != actual_base_hash:
+            raise ValueError("Base APK SHA-256 mismatch")
+        patch_target_hash = inp.read(32)
+        target_len = struct.unpack(">Q", inp.read(8))[0]
+
+        while True:
+            op_bytes = inp.read(1)
+            if not op_bytes:
+                raise ValueError("Unexpected EOF in delta stream")
+            op = op_bytes[0]
+            if op == OP_EOF:
+                break
+            if op == OP_COPY:
+                offset, length = struct.unpack(">QI", inp.read(12))
+                rebuilt.extend(base[offset : offset + length])
+            elif op == OP_LITERAL:
+                length = struct.unpack(">I", inp.read(4))[0]
+                rebuilt.extend(inp.read(length))
+            else:
+                raise ValueError(f"Unknown opcode: {op}")
+
+    if len(rebuilt) != target_len:
+        raise ValueError(f"Size mismatch: expected={target_len}, actual={len(rebuilt)}")
+    rebuilt_hash = hashlib.sha256(rebuilt).digest()
+    if rebuilt_hash != patch_target_hash or rebuilt_hash != expected_target_hash:
+        raise ValueError("Target SHA-256 mismatch after delta reconstruction")
+    print(f"Delta verificado bit a bit ({target_len} bytes): {patch_path}")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        print("Uso: build_apk_delta.py <base.apk> <target.apk> <out.ydelta>", file=sys.stderr)
+    if len(sys.argv) == 5 and sys.argv[1] == "--verify":
+        verify_delta(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif len(sys.argv) == 4:
+        build_delta(sys.argv[1], sys.argv[2], sys.argv[3])
+    else:
+        print(
+            "Uso: build_apk_delta.py <base.apk> <target.apk> <out.ydelta> | --verify <base.apk> <patch.ydelta> <target.apk>",
+            file=sys.stderr,
+        )
         sys.exit(2)
-    build_delta(sys.argv[1], sys.argv[2], sys.argv[3])

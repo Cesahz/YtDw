@@ -63,20 +63,17 @@ jobs:
           if [[ "$TAG" == *"-alpha"* || "$TAG" == *"-beta"* || "$TAG" == *"-rc"* ]]; then
             IS_PRERELEASE="true"
           fi
-          VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Run unit & Compose UI tests + build signed release APK
+      - name: Run tests, lint & build signed release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           APP_VERSION_NAME: ${{ steps.meta.outputs.version }}
-          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           GITHUB_REPO: ${{ github.repository }}
         run: |
           for attempt in 1 2 3; do
@@ -84,7 +81,7 @@ jobs:
             if [ "$attempt" -gt 1 ]; then
               EXTRA_FLAGS="--refresh-dependencies --stacktrace"
             fi
-            gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon $EXTRA_FLAGS && break
+            ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon $EXTRA_FLAGS && break
             if [ "$attempt" -eq 3 ]; then
               exit 1
             fi
@@ -110,7 +107,11 @@ jobs:
             PREV_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${BASE_TAG}/YtDw-${BASE_TAG}-arm64-v8a.apk"
             if curl -fsSL --retry 2 -o "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$PREV_APK_URL"; then
               DELTA_OUT="release-assets/YtDw-delta-from-${BASE_TAG}-to-${TAG}.ydelta"
-              python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$APK_OUT" "$DELTA_OUT" || rm -f "$DELTA_OUT"
+              if python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$APK_OUT" "$DELTA_OUT"; then
+                python3 scripts/build_apk_delta.py --verify "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$DELTA_OUT" "$APK_OUT" || rm -f "$DELTA_OUT"
+              else
+                rm -f "$DELTA_OUT"
+              fi
             fi
           done
 

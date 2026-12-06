@@ -5,16 +5,36 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+fun computeVersionCode(versionName: String): Int {
+    val clean = versionName.trim().removePrefix("v").removePrefix("V")
+    val coreAndPre = clean.split("-", limit = 2)
+    val parts = coreAndPre[0].split(".").map { it.toIntOrNull() ?: 0 }
+    val major = parts.getOrElse(0) { 0 }.coerceIn(0, 99)
+    val minor = parts.getOrElse(1) { 0 }.coerceIn(0, 99)
+    val patch = parts.getOrElse(2) { 0 }.coerceIn(0, 99)
+    val preSuffix = coreAndPre.getOrNull(1)?.lowercase()?.trim().orEmpty()
+    val preRank = when {
+        preSuffix.isEmpty() -> 99
+        preSuffix.startsWith("rc.") -> 50 + (preSuffix.removePrefix("rc.").substringBefore(".").toIntOrNull() ?: 0).coerceIn(0, 48)
+        preSuffix.startsWith("beta.") -> 25 + (preSuffix.removePrefix("beta.").substringBefore(".").toIntOrNull() ?: 0).coerceIn(0, 24)
+        preSuffix.startsWith("alpha.") -> (preSuffix.removePrefix("alpha.").substringBefore(".").toIntOrNull() ?: 0).coerceIn(0, 24)
+        else -> 10
+    }
+    return 100_000 + major * 1_000_000 + minor * 10_000 + patch * 100 + preRank
+}
+
 android {
     namespace = "com.mediavault.app"
     compileSdk = 36
+
+    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.1-rc.1"
 
     defaultConfig {
         applicationId = "com.ytdw.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 504
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.0"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: computeVersionCode(resolvedVersionName)
+        versionName = resolvedVersionName
 
         val defaultGithubRepo = System.getenv("GITHUB_REPO")?.takeIf { it.isNotBlank() } ?: "Cesahz/YtDw"
         buildConfigField("String", "GITHUB_REPO", "\"$defaultGithubRepo\"")
@@ -37,9 +57,15 @@ android {
         }
     }
 
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             val releaseSigning = signingConfigs.getByName("release")
             if (releaseSigning.storeFile != null) {
                 signingConfig = releaseSigning
@@ -71,6 +97,12 @@ android {
         buildConfig = true
     }
 
+    composeCompiler {
+        stabilityConfigurationFiles.add(
+            rootProject.layout.projectDirectory.file("compose_compiler_config.conf")
+        )
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -100,6 +132,10 @@ val syncReleaseChangelogs by tasks.registering(Copy::class) {
 
 tasks.named("preBuild") {
     dependsOn(syncReleaseChangelogs)
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

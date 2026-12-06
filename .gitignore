@@ -16,6 +16,9 @@ local.properties
 *.keystore
 *.apk
 *.aab
+*.ydelta
+release-assets/
+.env
 captures/
 .cxx/
 

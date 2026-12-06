@@ -14,7 +14,16 @@ YtDw funciona íntegramente en tu dispositivo Android. No recopila telemetría, 
 - Estadísticas personales de escucha (`listening_events`).
 - Registro técnico de diagnóstico local (sin historial de búsqueda ni datos personales), exportable y borrable manualmente desde **Ajustes → Acerca de YtDw**.
 
-## 3. Sincronización opcional con Google Drive (`appDataFolder`)
+## 3. Consultas de red bajo demanda
+
+YtDw realiza peticiones directas y sin servidores intermediarios únicamente cuando tú inicias una acción o verificas actualizaciones:
+
+- **YouTube / oEmbed / yt-dlp** (`youtube.com`, `i.ytimg.com`, `suggestqueries.google.com`): búsqueda, autocompletado, metadatos, stream directo, descarga y miniaturas.
+- **Spotify público y portadas** (`open.spotify.com`, `spotify.link`, `spoti.fi`, `itunes.apple.com`): resolución de metadatos públicos y portadas HD cuando importas o sincronizas una playlist de Spotify sin requerir cuenta ni API key.
+- **Letras sincronizadas** (`lrclib.net`): consulta opcional bajo demanda cuando abres el panel de letras de una canción que aún no tiene `.lrc` local o registro en caché.
+- **Actualizaciones de la app y motor** (`api.github.com`, `github.com`): verificación periódica o manual de nuevas versiones de `YtDw` (con validación SHA-256 y de certificado de firma) y del binario `yt-dlp`.
+
+## 4. Sincronización opcional con Google Drive (`appDataFolder`)
 
 La vinculación con Google Drive es **100 % opcional** y permanece desactivada por defecto. Si decides activarla en **Ajustes → Almacenamiento → Nube privada (Google Drive)**:
 
@@ -24,6 +33,6 @@ La vinculación con Google Drive es **100 % opcional** y permanece desactivada p
 - **Aislamiento:** el token de acceso de Google Drive se utiliza exclusivamente contra la API de Google Drive y jamás se comparte con terceros ni con el motor de descargas.
 - **Control y revocación:** puedes desconectar la sincronización en cualquier momento desde **Ajustes → Almacenamiento**, y revocar o borrar los datos ocultos de YtDw directamente desde la configuración de aplicaciones conectadas de tu cuenta de Google Drive.
 
-## 4. Contacto
+## 5. Contacto
 
 Para dudas o consultas sobre privacidad, abre un issue en el repositorio público del proyecto: https://github.com/Cesahz/YtDw.
