@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -56,8 +57,9 @@ class V051CoreTest {
     fun queueEngineReleasesWaitingSlotOnCancellationAndDeduplicatesInFlight() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
+            val firstStarted = CompletableDeferred<Unit>()
             val gate1 = CompletableDeferred<Unit>()
-            val secondStarted = CompletableDeferred<Unit>()
+            val thirdStarted = CompletableDeferred<Unit>()
             val engine = DownloadQueueEngine(
                 scope = scope,
                 executor = { task, onProgress, _ ->
@@ -71,10 +73,14 @@ class V051CoreTest {
                             title = task.url
                         )
                     )
-                    if (task.url.endsWith("v1")) {
-                        gate1.await()
-                    } else {
-                        secondStarted.complete(Unit)
+                    when {
+                        task.url.endsWith("aaaaaaaaaa1") -> {
+                            firstStarted.complete(Unit)
+                            gate1.await()
+                        }
+                        task.url.endsWith("aaaaaaaaaa3") -> {
+                            thirdStarted.complete(Unit)
+                        }
                     }
                 },
                 maxConcurrentDownloads = 1
@@ -86,8 +92,9 @@ class V051CoreTest {
                 config
             )
             assertEquals(2, createdFirst.size)
+            withTimeout(5_000L) { firstStarted.await() }
 
-            // Deduplicate identical in-flight URL
+            // Deduplicate identical in-flight URL while task #1 is actively holding the slot
             val dupes = engine.enqueue(listOf("https://youtube.com/watch?v=aaaaaaaaaa1"), config)
             assertTrue(dupes.isEmpty())
 
@@ -97,7 +104,7 @@ class V051CoreTest {
 
             val createdThird = engine.enqueue(listOf("https://youtube.com/watch?v=aaaaaaaaaa3"), config)
             assertEquals(1, createdThird.size)
-            secondStarted.await()
+            withTimeout(5_000L) { thirdStarted.await() }
             assertEquals(DownloadStatus.CANCELLED, engine.tasks.value.first { it.id == createdFirst[1].id }.status)
         } finally {
             scope.cancel()
