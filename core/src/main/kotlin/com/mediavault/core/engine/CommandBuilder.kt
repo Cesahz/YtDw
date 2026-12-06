@@ -86,9 +86,15 @@ object CommandBuilder {
             MediaMode.VIDEO -> {
                 val h = config.videoQuality.maxHeight
                 val selector = if (h == null) {
-                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+                    // Prioriza codecs con decodificación por hardware (VP9/H.264) sobre AV1 en 4K60
+                    "bestvideo[vcodec!^=av01]+bestaudio[ext=m4a]/" +
+                        "bestvideo[vcodec!^=av01]+bestaudio/" +
+                        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/" +
+                        "bestvideo+bestaudio/best"
                 } else {
-                    "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/" +
+                    "bestvideo[height<=$h][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/" +
+                        "bestvideo[height<=$h][vcodec!^=av01]+bestaudio[ext=m4a]/" +
+                        "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/" +
                         "bestvideo[height<=$h]+bestaudio/" +
                         "best[height<=$h]/best"
                 }

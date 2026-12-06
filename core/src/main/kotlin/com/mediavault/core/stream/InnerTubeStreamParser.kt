@@ -81,11 +81,14 @@ object InnerTubeStreamParser {
             .maxByOrNull { it.first }
             ?.second
 
-        // Extraer variantes de video MP4 con preferencia estricta por H.264 (avc1) sobre AV1/VP9
+        // Extraer variantes de video (MP4 H.264 y WebM VP9) priorizando aceleración por hardware:
+        // H.264 (avc1) > VP9 (vp9/vp09) > AV1 (av01), para mantener 720p/1080p nítidos en clientes VR/móviles.
         val rawVideos = adaptiveList.mapNotNull { fmt ->
             val url = (fmt["url"] as? String)?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
             val mime = (fmt["mimeType"] as? String).orEmpty()
-            if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
+            val isSupportedContainer = mime.startsWith("video/mp4", ignoreCase = true) ||
+                mime.startsWith("video/webm", ignoreCase = true)
+            if (!isSupportedContainer) return@mapNotNull null
             val height = (fmt["height"] as? Number)?.toInt() ?: return@mapNotNull null
             if (height < 144 || height > 1080) return@mapNotNull null
             val itag = (fmt["itag"] as? Number)?.toInt() ?: 0
@@ -102,13 +105,20 @@ object InnerTubeStreamParser {
             )
         }
 
-        // Quedarse con la mejor variante por cada resolución (priorizando H.264 sobre AV1)
+        fun codecPriority(variant: VideoStreamVariant): Int = when {
+            variant.isH264 -> 3
+            variant.mimeType.contains("vp9", ignoreCase = true) ||
+                variant.mimeType.contains("vp09", ignoreCase = true) -> 2
+            else -> 1
+        }
+
+        // Quedarse con la mejor variante por cada resolución (priorizando H.264, luego VP9, luego AV1)
         val bestPerHeight = rawVideos
             .groupBy { it.height }
             .values
             .map { group ->
                 group.sortedWith(
-                    compareByDescending<VideoStreamVariant> { it.isH264 }
+                    compareByDescending<VideoStreamVariant> { codecPriority(it) }
                         .thenByDescending { it.bitrate }
                 ).first()
             }

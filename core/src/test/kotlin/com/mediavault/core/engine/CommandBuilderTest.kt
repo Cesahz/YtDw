@@ -59,4 +59,18 @@ class CommandBuilderTest {
         assertFalse(args.contains("--ignore-errors"))
         assertTrue(args.contains("--force-overwrites"))
     }
+
+    @Test
+    fun `max video quality prioritizes hardware decoded codecs over av01 with fallback`() {
+        val cfg = DownloadConfig(
+            mode = MediaMode.VIDEO,
+            videoQuality = VideoQuality.BEST
+        )
+        val args = CommandBuilder.build("https://youtu.be/abc123", cfg, policy, env)
+        val formatIdx = args.indexOf("-f")
+        assertTrue(formatIdx >= 0 && formatIdx + 1 < args.size)
+        val selector = args[formatIdx + 1]
+        assertTrue(selector.startsWith("bestvideo[vcodec!^=av01]"))
+        assertTrue(selector.contains("bestvideo+bestaudio/best"))
+    }
 }

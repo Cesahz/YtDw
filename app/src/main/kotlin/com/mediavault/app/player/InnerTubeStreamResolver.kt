@@ -61,15 +61,29 @@ class InnerTubeStreamResolver(
     suspend fun resolve(videoId: String, originalUrl: String, audioOnly: Boolean): ResolvedMediaStream? =
         withContext(Dispatchers.IO) {
             val failures = ArrayList<String>(profiles.size)
+            var fallbackMuxedOnly: ResolvedMediaStream? = null
             for (profile in profiles) {
                 val (parsed, reason) = runCatching { queryProfile(videoId, profile) }
                     .getOrElse { ex -> null to (ex.message?.take(48) ?: ex::class.java.simpleName) }
                 if (parsed != null && parsed.isPlayable) {
-                    return@withContext parsed
+                    val hasHdAdaptive = parsed.videoVariants.any { it.height >= 720 } && parsed.bestAudio != null
+                    if (audioOnly || hasHdAdaptive) {
+                        return@withContext parsed
+                    }
+                    if (fallbackMuxedOnly == null ||
+                        (parsed.videoVariants.maxOfOrNull { it.height } ?: 0) >
+                        (fallbackMuxedOnly.videoVariants.maxOfOrNull { it.height } ?: 0)
+                    ) {
+                        fallbackMuxedOnly = parsed
+                    }
+                    continue
                 }
                 if (reason != null) {
                     failures += "${profile.clientName}:$reason"
                 }
+            }
+            if (fallbackMuxedOnly != null) {
+                return@withContext fallbackMuxedOnly
             }
 
             // Último respaldo con yt-dlp si todos los perfiles InnerTube fallan

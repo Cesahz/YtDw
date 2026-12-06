@@ -62,6 +62,41 @@ class V021StreamAndSearchTest {
     }
 
     @Test
+    fun streamParserSupportsVp9WebmForHdPreviewAndPrefersVp9OverAv1() {
+        val sampleJson = """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "videoDetails": {"title": "HD Sample", "lengthSeconds": "180"},
+              "streamingData": {
+                "formats": [
+                  {"itag": 18, "height": 360, "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "url": "https://cdn.example/mux360"}
+                ],
+                "adaptiveFormats": [
+                  {"itag": 399, "height": 1080, "bitrate": 2200000, "mimeType": "video/mp4; codecs=\"av01.0.08M.08\"", "url": "https://cdn.example/av1_1080"},
+                  {"itag": 248, "height": 1080, "bitrate": 2000000, "mimeType": "video/webm; codecs=\"vp9\"", "url": "https://cdn.example/vp9_1080"},
+                  {"itag": 247, "height": 720, "bitrate": 1100000, "mimeType": "video/webm; codecs=\"vp09.00.31.08\"", "url": "https://cdn.example/vp9_720"},
+                  {"itag": 251, "bitrate": 130000, "mimeType": "audio/webm; codecs=\"opus\"", "url": "https://cdn.example/audio251"}
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = InnerTubeStreamParser.parsePlayerResponse(
+            videoId = "abc12345678",
+            json = sampleJson,
+            userAgent = "TestUA",
+            clientName = "ANDROID_VR"
+        )
+
+        assertNotNull(parsed)
+        assertEquals(listOf(1080, 720), parsed!!.videoVariants.map { it.height })
+        val v1080 = parsed.selectVideoVariant(1080)
+        assertEquals(248, v1080!!.itag)
+        assertEquals("https://cdn.example/vp9_1080", v1080.url)
+        assertEquals(251, parsed.bestAudio!!.itag)
+    }
+
+    @Test
     fun streamParserRejectsLoginRequiredPayload() {
         val blockedJson = """
             {

@@ -14,7 +14,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v0.5.0.md) · [**Privacidad**](docs/PRIVACY_POLICY.md) · [**Contribuir**](CONTRIBUTING.md)
+[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v0.5.1.md) · [**Privacidad**](docs/PRIVACY_POLICY.md) · [**Contribuir**](CONTRIBUTING.md)
 
 </div>
 
@@ -31,7 +31,7 @@ La mayoría de las aplicaciones se limitan a descargar archivos sueltos o depend
 | **Importador y sincronización** | Importa enlaces públicos de playlists o archivos `.csv`/`.txt` sin límite de 100 canciones (autodetección de Exportify), sincroniza novedades sin borrar tus pistas locales, respeta artista/variante (`slowed`, `cover`, `live`) y ofrece preescucha rápida e iterador de versiones. |
 | **Estadísticas de por vida** | Historial musical 100 % local en el dispositivo (7 días, 30 días, este año o de por vida) con registro en vivo, canciones más escuchadas, artistas principales y evolución anual, excluyendo clips cortos, videos y archivos externos. |
 | **Clip Studio** | Recorte en línea y local a pantalla completa con línea de tiempo interactiva, manijas arrastrables, vista previa en bucle y corte rápido sin recodificar o corte exacto. |
-| **Motor y Complementos** | `yt-dlp` + `FFmpeg` embebidos, hasta 4 descargas simultáneas, SponsorBlock opcional, normalización de volumen (`loudnorm` EBU R128) y escáner bajo demanda de portadas HD. |
+| **Motor y Complementos** | `yt-dlp` + `FFmpeg` embebidos, hasta 4 descargas simultáneas, SponsorBlock opcional, normalización de volumen (`loudnorm` EBU R128) y escáneres bajo demanda de portadas HD y letras sincronizadas. |
 | **Respaldo, nube opcional y OTA** | Respaldo portable `.ytdw-backup` v2, sincronización opcional y privada con Google Drive (`appDataFolder`, invisible en Mi unidad y aislada de YouTube), aviso global de nuevas versiones y actualizaciones firmadas con parches delta `.ydelta`. |
 
 ---
@@ -51,7 +51,7 @@ La mayoría de las aplicaciones se limitan a descargar archivos sueltos o depend
 - Integración con la hoja **Compartir** de Android (*Descargar con YtDw*) y apertura directa de archivos `.csv` de playlists.
 - Formatos configurables en **Ajustes → Descargas**: audio `M4A`, `OPUS`, `MP3` (`128` a `320 kbps`), video `MP4` (`360p` hasta máxima resolución) y de `1` a `4` descargas simultáneas.
 - Protección previa contra duplicados (omitir, copiar o mover localmente sin descargar de nuevo), deduplicación en vuelo en Cola, reintento masivo de tareas fallidas y cancelación instantánea de subprocesos.
-- Apartado **Ajustes → Complementos** (todos apagados por defecto): **SponsorBlock**, **Normalización de audio (`loudnorm`)** y **Escáner bajo demanda de portadas HD**.
+- Apartado **Ajustes → Complementos** (todos apagados por defecto): **SponsorBlock**, **Normalización de audio (`loudnorm`)**, **Escáner bajo demanda de portadas HD** y **Escáner de letras faltantes**.
 
 ### Reproductor y Clip Studio
 - **Video unificado (`TextureView`):** cambio fluido a pantalla completa sin recrear la superficie, pantalla completa vertical para formatos `9:16`, gesto de deslizar hacia abajo para minimizar y doble toque lateral acumulativo (`-10 s` / `+10 s`).
