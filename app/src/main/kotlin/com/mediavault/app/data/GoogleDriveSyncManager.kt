@@ -201,17 +201,16 @@ class GoogleDriveSyncManager(
                 val mergedPayload = if (existingFileId != null) {
                     val remoteRaw = downloadFileContent(accessToken, existingFileId)
                     val remotePayload = remoteRaw?.let { VaultBackupCodec.decode(it) }
-                    if (remotePayload != null) {
-                        val merged = CloudSyncMerger.merge(
-                            local = localPayload,
-                            remote = remotePayload,
-                            mergedAtMillis = System.currentTimeMillis()
+                        ?: throw IllegalStateException(
+                            "No se pudo leer o decodificar el respaldo remoto de Google Drive. Se abortó la sincronización para evitar sobrescribir tus datos en la nube."
                         )
-                        backupRepo.restorePayload(merged)
-                        merged
-                    } else {
-                        localPayload
-                    }
+                    val merged = CloudSyncMerger.merge(
+                        local = localPayload,
+                        remote = remotePayload,
+                        mergedAtMillis = System.currentTimeMillis()
+                    )
+                    backupRepo.restorePayload(merged)
+                    merged
                 } else {
                     localPayload
                 }
@@ -248,6 +247,7 @@ class GoogleDriveSyncManager(
         val url = URL("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$query&fields=files(id,name,modifiedTime)&pageSize=5")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 12_000
             readTimeout = 15_000
             setRequestProperty("Authorization", "Bearer $accessToken")
@@ -277,9 +277,11 @@ class GoogleDriveSyncManager(
     }
 
     private fun downloadFileContent(accessToken: String, fileId: String): String? {
-        val url = URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
+        val encodedFileId = URLEncoder.encode(fileId, "UTF-8")
+        val url = URL("https://www.googleapis.com/drive/v3/files/$encodedFileId?alt=media")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 12_000
             readTimeout = 20_000
             setRequestProperty("Authorization", "Bearer $accessToken")
@@ -289,6 +291,7 @@ class GoogleDriveSyncManager(
             if (code in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
+                conn.errorStream?.close()
                 null
             }
         } finally {
@@ -313,6 +316,7 @@ class GoogleDriveSyncManager(
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 25_000
             setRequestProperty("Authorization", "Bearer $accessToken")
@@ -336,10 +340,12 @@ class GoogleDriveSyncManager(
 
     private fun updateAppDataFile(accessToken: String, fileId: String, jsonContent: String) {
         val bytes = jsonContent.toByteArray(Charsets.UTF_8)
-        val url = URL("https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media")
+        val encodedFileId = URLEncoder.encode(fileId, "UTF-8")
+        val url = URL("https://www.googleapis.com/upload/drive/v3/files/$encodedFileId?uploadType=media")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 25_000
             setRequestProperty("X-HTTP-Method-Override", "PATCH")

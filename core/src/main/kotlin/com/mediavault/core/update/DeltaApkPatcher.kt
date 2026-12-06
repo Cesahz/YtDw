@@ -32,6 +32,7 @@ object DeltaApkPatcher {
     private const val OP_COPY: Byte = 1
     private const val OP_LITERAL: Byte = 2
     private const val IO_BUFFER = 64 * 1024
+    private const val MAX_PATCH_TARGET_BYTES = 512L * 1024L * 1024L
 
     fun applyPatch(
         baseApk: File,
@@ -63,13 +64,14 @@ object DeltaApkPatcher {
 
                 val patchTargetHash = ByteArray(32).also { input.readFully(it) }
                 val expectedTargetSize = input.readLong()
-                if (expectedTargetSize <= 0L) {
+                if (expectedTargetSize <= 0L || expectedTargetSize > MAX_PATCH_TARGET_BYTES) {
                     return DeltaPatchResult.Failed("Tamaño objetivo inválido en parche delta")
                 }
 
                 val md = MessageDigest.getInstance("SHA-256")
                 var writtenBytes = 0L
                 val buf = ByteArray(IO_BUFFER)
+                val baseLen = baseApk.length()
 
                 RandomAccessFile(baseApk, "r").use { baseRaf ->
                     DigestOutputStream(BufferedOutputStream(FileOutputStream(outputApk), IO_BUFFER), md).use { out ->
@@ -80,8 +82,11 @@ object DeltaApkPatcher {
                                 OP_COPY -> {
                                     val offset = input.readLong()
                                     val len = input.readInt()
-                                    if (offset < 0L || len < 0 || offset + len > baseApk.length()) {
+                                    if (offset < 0L || len < 0 || offset > baseLen || len.toLong() > baseLen - offset) {
                                         throw IllegalStateException("Rango COPY fuera de límites")
+                                    }
+                                    if (len.toLong() > expectedTargetSize - writtenBytes) {
+                                        throw IllegalStateException("Parche delta excede el tamaño objetivo declarado")
                                     }
                                     baseRaf.seek(offset)
                                     var remaining = len
@@ -96,6 +101,9 @@ object DeltaApkPatcher {
                                 OP_LITERAL -> {
                                     val len = input.readInt()
                                     if (len < 0) throw IllegalStateException("Longitud LITERAL negativa")
+                                    if (len.toLong() > expectedTargetSize - writtenBytes) {
+                                        throw IllegalStateException("Parche delta excede el tamaño objetivo declarado")
+                                    }
                                     var remaining = len
                                     while (remaining > 0) {
                                         val chunk = minOf(remaining, buf.size)

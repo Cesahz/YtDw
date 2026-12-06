@@ -14,7 +14,7 @@ enum class VideoQuality(val maxHeight: Int?) {
 }
 
 enum class AudioFormat(val extension: String, val requiresTranscode: Boolean) {
-    /** Remux rapido sin recodificar (ideal para playlists largas y Helio G85). */
+    /** Remux rápido sin recodificar (eficiente para playlists largas en dispositivos móviles). */
     M4A("m4a", requiresTranscode = false),
     /** Menor peso sin recodificar en la mayoria de pistas de YouTube. */
     OPUS("opus", requiresTranscode = false),

@@ -63,9 +63,14 @@ class YouTubeSearchRepository(
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
                     )
                 }
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching emptyList()
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                InnerTubeSearchParser.parseSuggestions(body, maxSuggestions = maxSuggestions)
+                try {
+                    if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching emptyList()
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    InnerTubeSearchParser.parseSuggestions(body, maxSuggestions = maxSuggestions)
+                } finally {
+                    runCatching { conn.errorStream?.close() }
+                    conn.disconnect()
+                }
             }.getOrDefault(emptyList())
         }
 
@@ -100,10 +105,15 @@ class YouTubeSearchRepository(
                     )
                     setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
                 }
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching emptyList()
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                InnerTubeSearchParser.parseRelatedVideos(body, excludeVideoId = videoId, maxResults = maxResults)
+                try {
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching emptyList()
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    InnerTubeSearchParser.parseRelatedVideos(body, excludeVideoId = videoId, maxResults = maxResults)
+                } finally {
+                    runCatching { conn.errorStream?.close() }
+                    conn.disconnect()
+                }
             }.getOrDefault(emptyList())
         }
 
@@ -174,12 +184,17 @@ class YouTubeSearchRepository(
             setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
         }
 
-        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-        if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-            throw IllegalStateException("HTTP ${conn.responseCode}")
+        return try {
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            InnerTubeSearchParser.parse(body, maxResults = maxResults)
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
         }
-        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        return InnerTubeSearchParser.parse(body, maxResults = maxResults)
     }
 
     private suspend fun queryYtDlpFallback(query: String, maxResults: Int): List<SearchResult> {

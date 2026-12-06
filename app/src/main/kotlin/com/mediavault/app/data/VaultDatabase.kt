@@ -375,7 +375,7 @@ interface ListeningEventDao {
         ListeningEventEntity::class
     ],
     version = 5,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class VaultDatabase : RoomDatabase() {
     abstract fun downloadRecordDao(): DownloadRecordDao

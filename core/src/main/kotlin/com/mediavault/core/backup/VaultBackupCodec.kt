@@ -301,17 +301,37 @@ object VaultBackupCodec {
         private var pos = 0
 
         fun parseValue(): Any? {
+            val value = parseAnyValue()
             skipWs()
-            if (pos >= src.length) return null
+            if (pos != src.length) {
+                throw IllegalArgumentException("Contenido JSON inesperado en posición $pos")
+            }
+            return value
+        }
+
+        private fun parseAnyValue(): Any? {
+            skipWs()
+            if (pos >= src.length) {
+                throw IllegalArgumentException("JSON truncado inesperadamente")
+            }
             return when (src[pos]) {
                 '{' -> parseObject()
                 '[' -> parseArray()
                 '"' -> parseString()
-                't' -> { pos += 4; true }
-                'f' -> { pos += 5; false }
-                'n' -> { pos += 4; null }
-                else -> parseNumber()
+                't' -> parseLiteral("true", true)
+                'f' -> parseLiteral("false", false)
+                'n' -> parseLiteral("null", null)
+                '-', in '0'..'9' -> parseNumber()
+                else -> throw IllegalArgumentException("Carácter JSON inválido '${src[pos]}' en posición $pos")
             }
+        }
+
+        private fun <T> parseLiteral(expected: String, result: T): T {
+            if (!src.startsWith(expected, pos)) {
+                throw IllegalArgumentException("Literal JSON inválido en posición $pos")
+            }
+            pos += expected.length
+            return result
         }
 
         private fun parseObject(): Map<String, Any?> {
@@ -324,20 +344,30 @@ object VaultBackupCodec {
             }
             while (pos < src.length) {
                 skipWs()
+                if (pos >= src.length || src[pos] != '"') {
+                    throw IllegalArgumentException("Se esperaba clave JSON en posición $pos")
+                }
                 val key = parseString()
                 skipWs()
-                if (pos < src.length && src[pos] == ':') pos++
-                val value = parseValue()
-                map[key] = value
+                if (pos >= src.length || src[pos] != ':') {
+                    throw IllegalArgumentException("Se esperaba ':' en posición $pos")
+                }
+                pos++
+                map[key] = parseAnyValue()
                 skipWs()
-                if (pos < src.length && src[pos] == ',') {
-                    pos++
-                } else {
-                    if (pos < src.length && src[pos] == '}') pos++
-                    break
+                if (pos >= src.length) {
+                    throw IllegalArgumentException("Objeto JSON truncado sin '}'")
+                }
+                when (src[pos]) {
+                    ',' -> pos++
+                    '}' -> {
+                        pos++
+                        return map
+                    }
+                    else -> throw IllegalArgumentException("Se esperaba ',' o '}' en posición $pos")
                 }
             }
-            return map
+            throw IllegalArgumentException("Objeto JSON truncado sin '}'")
         }
 
         private fun parseArray(): List<Any?> {
@@ -349,26 +379,37 @@ object VaultBackupCodec {
                 return list
             }
             while (pos < src.length) {
-                list += parseValue()
+                list += parseAnyValue()
                 skipWs()
-                if (pos < src.length && src[pos] == ',') {
-                    pos++
-                } else {
-                    if (pos < src.length && src[pos] == ']') pos++
-                    break
+                if (pos >= src.length) {
+                    throw IllegalArgumentException("Arreglo JSON truncado sin ']'")
+                }
+                when (src[pos]) {
+                    ',' -> pos++
+                    ']' -> {
+                        pos++
+                        return list
+                    }
+                    else -> throw IllegalArgumentException("Se esperaba ',' o ']' en posición $pos")
                 }
             }
-            return list
+            throw IllegalArgumentException("Arreglo JSON truncado sin ']'")
         }
 
         private fun parseString(): String {
+            if (pos >= src.length || src[pos] != '"') {
+                throw IllegalArgumentException("Se esperaba inicio de cadena en posición $pos")
+            }
             pos++ // '"'
             val sb = StringBuilder()
             while (pos < src.length) {
                 val c = src[pos++]
                 when {
                     c == '"' -> return sb.toString()
-                    c == '\\' && pos < src.length -> {
+                    c == '\\' -> {
+                        if (pos >= src.length) {
+                            throw IllegalArgumentException("Escape JSON incompleto al final del archivo")
+                        }
                         when (val esc = src[pos++]) {
                             '"', '\\', '/' -> sb.append(esc)
                             'n' -> sb.append('\n')
@@ -376,10 +417,15 @@ object VaultBackupCodec {
                             't' -> sb.append('\t')
                             'b' -> sb.append('\b')
                             'f' -> sb.append('\u000C')
-                            'u' -> if (pos + 4 <= src.length) {
+                            'u' -> {
+                                if (pos + 4 > src.length) {
+                                    throw IllegalArgumentException("Escape unicode truncado en posición $pos")
+                                }
                                 val hex = src.substring(pos, pos + 4)
                                 pos += 4
-                                hex.toIntOrNull(16)?.let { sb.append(it.toChar()) }
+                                val codePoint = hex.toIntOrNull(16)
+                                    ?: throw IllegalArgumentException("Escape unicode inválido: $hex")
+                                sb.append(codePoint.toChar())
                             }
                             else -> sb.append(esc)
                         }
@@ -387,14 +433,18 @@ object VaultBackupCodec {
                     else -> sb.append(c)
                 }
             }
-            return sb.toString()
+            throw IllegalArgumentException("Cadena JSON sin comilla de cierre")
         }
 
         private fun parseNumber(): Number {
             val start = pos
             while (pos < src.length && src[pos] in "-0123456789.eE+") pos++
+            if (pos == start) {
+                throw IllegalArgumentException("Número JSON vacío en posición $pos")
+            }
             val token = src.substring(start, pos)
-            return token.toLongOrNull() ?: token.toDoubleOrNull() ?: 0L
+            return token.toLongOrNull() ?: token.toDoubleOrNull()
+                ?: throw IllegalArgumentException("Número JSON inválido: $token")
         }
 
         private fun skipWs() {

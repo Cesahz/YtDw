@@ -1,6 +1,7 @@
 package com.mediavault.app.engine
 
 import android.content.Context
+import com.mediavault.app.BuildConfig
 import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.DownloadedMediaDao
 import com.mediavault.app.data.DownloadedMediaEntity
@@ -28,10 +29,12 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -41,6 +44,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 enum class EnginePhase {
     UNINITIALIZED,
@@ -94,7 +98,7 @@ class AndroidEngineBridge(
                 YoutubeDL.getInstance().init(context)
                 FFmpeg.getInstance().init(context)
 
-                val ver = resolveYtDlpVersion()
+                val ver = readCachedYtDlpVersion()
                 val qjsExists = findQuickJsBinary() != null
                 _state.value = EngineState(
                     phase = EnginePhase.READY,
@@ -216,25 +220,19 @@ class AndroidEngineBridge(
                     ffmpegDir = null,
                     quickJsBin = if (useYouTubeAltClients) null else qjsBin
                 )
-                val fullArgs = CommandBuilder.build(
+                val optionPairs = CommandBuilder.buildOptionPairs(
                     url = task.url,
                     config = task.config,
                     paths = policy,
                     enginePaths = effectivePaths,
                     bypassArchive = task.bypassArchive || useYouTubeAltClients
                 )
-                // YoutubeDLRequest recibe la URL aparte; omitimos el "--", url final de CommandBuilder
-                val optionsOnly = fullArgs.dropLast(2)
                 return YoutubeDLRequest(task.url).apply {
-                    var i = 0
-                    while (i < optionsOnly.size) {
-                        val token = optionsOnly[i]
-                        if (token.startsWith("-") && i + 1 < optionsOnly.size && !optionsOnly[i + 1].startsWith("-")) {
-                            addOption(token, optionsOnly[i + 1])
-                            i += 2
+                    for ((flag, value) in optionPairs) {
+                        if (value != null) {
+                            addOption(flag, value)
                         } else {
-                            addOption(token)
-                            i += 1
+                            addOption(flag)
                         }
                     }
                     if (useYouTubeAltClients) {
@@ -345,12 +343,19 @@ class AndroidEngineBridge(
                         normalizeAudioFileSafe(outputFile, task.config.audioBitrate.kbps)
                     }
 
+                    val destinationDir = outputFile?.parentFile
+                        ?: targetFolder?.takeIf { it.isNotBlank() }?.let { File(policy.mediaRoot(task.config.mode), it) }
                     if (task.config.mode == MediaMode.AUDIO && task.config.generateM3u8ForAudio) {
-                        libraryRepo.rebuildAllAudioPlaylists()
+                        if (destinationDir != null && destinationDir.isDirectory) {
+                            libraryRepo.rebuildM3u8(destinationDir)
+                        } else {
+                            libraryRepo.rebuildAllAudioPlaylists()
+                        }
                     }
-                    val targetRoot = File(policy.mediaRoot(task.config.mode))
-                    if (targetRoot.isDirectory) {
-                        targetRoot.listFiles()?.filter { it.isDirectory }?.forEach { libraryRepo.scanFolder(it) }
+                    if (isPlaylist && destinationDir != null && destinationDir.isDirectory) {
+                        libraryRepo.scanFolder(destinationDir)
+                    } else if (outputFile == null && destinationDir != null && destinationDir.isDirectory) {
+                        libraryRepo.scanFolder(destinationDir)
                     }
 
                     if (videoId != null) {
@@ -496,12 +501,6 @@ class AndroidEngineBridge(
         val startArg = ClipRange.formatTimestamp(clipRange.startSeconds)
         val durationArg = clipRange.durationSeconds.toString()
 
-        fun runFfmpeg(args: List<String>): Pair<Int, String> {
-            val proc = buildFfmpegProcessBuilder(args).redirectErrorStream(true).start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            return proc.waitFor() to out
-        }
-
         val fastArgs = listOf(
             ffmpegBin.absolutePath, "-y", "-loglevel", "error",
             "-ss", startArg, "-i", src.absolutePath,
@@ -526,10 +525,10 @@ class AndroidEngineBridge(
         }
 
         val (code, errOut) = if (clipRange.exactCut) {
-            val first = runFfmpeg(exactArgs)
-            if (first.first == 0 && outFile.isFile && outFile.length() > 0L) first else runFfmpeg(fastArgs)
+            val first = runFfmpegCancellable(exactArgs)
+            if (first.first == 0 && outFile.isFile && outFile.length() > 0L) first else runFfmpegCancellable(fastArgs)
         } else {
-            runFfmpeg(fastArgs)
+            runFfmpegCancellable(fastArgs)
         }
 
         if (code != 0 || !outFile.isFile || outFile.length() == 0L) {
@@ -599,12 +598,6 @@ class AndroidEngineBridge(
         val startArg = ClipRange.formatTimestamp(clipRange.startSeconds)
         val durationArg = clipRange.durationSeconds.toString()
 
-        fun runFfmpeg(args: List<String>): Pair<Int, String> {
-            val proc = buildFfmpegProcessBuilder(args).redirectErrorStream(true).start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            return proc.waitFor() to out
-        }
-
         val primaryArgs = if (mode == MediaMode.AUDIO) {
             listOf(
                 ffmpegBin.absolutePath, "-y", "-loglevel", "error",
@@ -623,7 +616,7 @@ class AndroidEngineBridge(
             )
         }
 
-        val (code, errOut) = runFfmpeg(primaryArgs)
+        val (code, errOut) = runFfmpegCancellable(primaryArgs)
         if (code != 0 || !outFile.isFile || outFile.length() < 1024L) {
             outFile.delete()
             val msg = errOut.ifBlank { "FFmpeg stream trim exit $code" }
@@ -659,10 +652,11 @@ class AndroidEngineBridge(
     suspend fun repairSplitVideos(): RepairSummary = withContext(Dispatchers.IO) {
         ensureInitialized()
         val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        val repairCtx = currentCoroutineContext()
         val muxer = MediaMuxer { videoFile, audioFile, outputFile ->
             if (!ffmpegBin.isFile) return@MediaMuxer "libffmpeg.so no encontrado"
-            val proc = buildFfmpegProcessBuilder(
-                listOf(
+            val (code, out) = runFfmpegProcess(
+                args = listOf(
                     ffmpegBin.absolutePath,
                     "-y",
                     "-loglevel", "error",
@@ -670,10 +664,10 @@ class AndroidEngineBridge(
                     "-i", audioFile.absolutePath,
                     "-c", "copy",
                     outputFile.absolutePath
-                )
-            ).redirectErrorStream(true).start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            val code = proc.waitFor()
+                ),
+                timeoutMs = 10 * 60_000L,
+                isCancelled = { !repairCtx.isActive }
+            )
             if (code == 0) null else out.ifBlank { "FFmpeg exit $code" }
         }
         val summary = SplitMediaRepairer(muxer).repair(File(policy.mediaRoot(MediaMode.VIDEO)))
@@ -707,11 +701,68 @@ class AndroidEngineBridge(
         return pb
     }
 
+    private suspend fun runFfmpegCancellable(
+        args: List<String>,
+        timeoutMs: Long = 10 * 60_000L
+    ): Pair<Int, String> {
+        val ctx = currentCoroutineContext()
+        return runFfmpegProcess(args, timeoutMs) { !ctx.isActive }
+    }
+
+    private fun runFfmpegProcess(
+        args: List<String>,
+        timeoutMs: Long,
+        isCancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
+    ): Pair<Int, String> {
+        val proc = buildFfmpegProcessBuilder(args).redirectErrorStream(true).start()
+        val outputBuffer = StringBuilder()
+        val readerThread = Thread({
+            runCatching {
+                proc.inputStream.bufferedReader().use { reader ->
+                    val chunk = CharArray(2048)
+                    while (true) {
+                        val count = reader.read(chunk)
+                        if (count <= 0) break
+                        if (outputBuffer.length < 16_384) {
+                            outputBuffer.append(chunk, 0, count)
+                        }
+                    }
+                }
+            }
+        }, "ytdw-ffmpeg-out").apply {
+            isDaemon = true
+            start()
+        }
+        return try {
+            val deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L
+            while (proc.isAlive) {
+                if (isCancelled()) {
+                    proc.destroyForcibly()
+                    throw CancellationException("Proceso FFmpeg cancelado")
+                }
+                if (System.nanoTime() >= deadlineNs) {
+                    proc.destroyForcibly()
+                    throw IllegalStateException("FFmpeg excedió el tiempo límite")
+                }
+                proc.waitFor(150L, TimeUnit.MILLISECONDS)
+            }
+            readerThread.join(1_000L)
+            proc.exitValue() to outputBuffer.toString().trim()
+        } finally {
+            if (proc.isAlive) {
+                proc.destroyForcibly()
+            }
+            runCatching { proc.inputStream.close() }
+            runCatching { proc.outputStream.close() }
+            runCatching { proc.errorStream.close() }
+        }
+    }
+
     /**
      * Aplica normalización de volumen EBU R128 (`loudnorm`) en un archivo temporal dentro de `cacheDir`
      * interno y reemplaza el archivo final solo si FFmpeg finaliza con éxito. Nunca corrompe la descarga.
      */
-    private fun normalizeAudioFileSafe(outputFile: File, bitrateKbps: Int) {
+    private suspend fun normalizeAudioFileSafe(outputFile: File, bitrateKbps: Int) {
         val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
         if (!ffmpegBin.isFile || !outputFile.isFile) return
         val ext = outputFile.extension.ifBlank { "m4a" }.lowercase()
@@ -725,9 +776,7 @@ class AndroidEngineBridge(
                 extension = ext,
                 bitrateKbps = bitrateKbps
             )
-            val proc = buildFfmpegProcessBuilder(args).redirectErrorStream(true).start()
-            val errOut = proc.inputStream.bufferedReader().readText().trim()
-            val code = proc.waitFor()
+            val (code, errOut) = runFfmpegCancellable(args)
             if (code == 0 && tmpOut.isFile && tmpOut.length() > 1024L) {
                 FileInputStream(tmpOut).use { input ->
                     FileOutputStream(outputFile, false).use { output ->
@@ -740,6 +789,8 @@ class AndroidEngineBridge(
                     "Normalización omitida para ${outputFile.name} (exit=$code): ${errOut.take(220)}"
                 )
             }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (ex: Throwable) {
             diagnosticLogger?.log("AUDIO_NORM", "No se pudo normalizar ${outputFile.name}: ${ex.message}", ex)
         } finally {
@@ -747,13 +798,7 @@ class AndroidEngineBridge(
         }
     }
 
-    private fun resolveYtDlpVersion(): String {
-        val liveBinary = runCatching {
-            val req = YoutubeDLRequest(emptyList()).apply { addOption("--version") }
-            YoutubeDL.getInstance().execute(req).out.trim().lineSequence().firstOrNull()?.trim()
-        }.getOrNull()?.takeIf { it.isNotEmpty() }
-        if (liveBinary != null) return liveBinary
-
+    private fun readCachedYtDlpVersion(): String {
         val primary = runCatching { YoutubeDL.getInstance().version(context) }
             .getOrNull()
             ?.trim()
@@ -765,6 +810,15 @@ class AndroidEngineBridge(
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
         return secondary ?: "Integrada"
+    }
+
+    private fun resolveYtDlpVersion(): String {
+        val liveBinary = runCatching {
+            val req = YoutubeDLRequest(emptyList()).apply { addOption("--version") }
+            YoutubeDL.getInstance().execute(req).out.trim().lineSequence().firstOrNull()?.trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        if (liveBinary != null) return liveBinary
+        return readCachedYtDlpVersion()
     }
 
     private fun isValidYtDlpZipApp(file: File): Boolean {
@@ -793,15 +847,20 @@ class AndroidEngineBridge(
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
                     readTimeout = 45_000
-                    setRequestProperty("User-Agent", "YtDw-Updater/0.1")
+                    setRequestProperty("User-Agent", "YtDw/${BuildConfig.VERSION_NAME}")
                 }
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) return false
-                conn.inputStream.use { input ->
-                    FileOutputStream(destFile).use { output ->
-                        input.copyTo(output, bufferSize = 16 * 1024)
+                try {
+                    if (conn.responseCode != HttpURLConnection.HTTP_OK) return false
+                    conn.inputStream.use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output, bufferSize = 16 * 1024)
+                        }
                     }
+                    true
+                } finally {
+                    runCatching { conn.errorStream?.close() }
+                    conn.disconnect()
                 }
-                true
             }.getOrDefault(false)
         }
 
@@ -811,10 +870,15 @@ class AndroidEngineBridge(
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
                     readTimeout = 20_000
-                    setRequestProperty("User-Agent", "YtDw-Updater/0.1")
+                    setRequestProperty("User-Agent", "YtDw/${BuildConfig.VERSION_NAME}")
                 }
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-                conn.inputStream.bufferedReader().use { it.readText() }
+                try {
+                    if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    runCatching { conn.errorStream?.close() }
+                    conn.disconnect()
+                }
             }.getOrNull()
         }
     }

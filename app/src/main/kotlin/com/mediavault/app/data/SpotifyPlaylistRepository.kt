@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 
 /**
  * Extractor real de metadatos públicos de Spotify sin cuenta ni API keys:
@@ -143,7 +144,8 @@ class SpotifyPlaylistRepository {
         val artists = obj.optString("subtitle", "").replace('\u00A0', ' ').trim()
         val primaryArtist = artists.split(',').firstOrNull()?.trim().orEmpty()
         val uri = obj.optString("uri", "")
-        val trackId = uri.substringAfterLast(':').takeIf { it.isNotBlank() && it != uri } ?: "sp_$index"
+        val trackId = uri.substringAfterLast(':').takeIf { it.isNotBlank() && it != uri }
+            ?: stableTrackHashId(rawTitle, artists, obj.optLong("duration", 0L))
         val durationMs = obj.optLong("duration", 0L).coerceAtLeast(0L)
         val previewUrl = obj.optJSONObject("audioPreview")
             ?.optString("url", "")
@@ -167,6 +169,12 @@ class SpotifyPlaylistRepository {
             coverUrl = upgradeSpotifyCoverToHd(fallbackCover),
             previewUrl = previewUrl
         )
+    }
+
+    private fun stableTrackHashId(rawTitle: String, artists: String, durationMs: Long): String {
+        val raw = "${rawTitle.trim().lowercase()}|${artists.trim().lowercase()}|$durationMs"
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return "sp_" + digest.take(8).joinToString("") { "%02x".format(it) }
     }
 
     private fun extractEntityCoverUrl(entity: JSONObject): String? {

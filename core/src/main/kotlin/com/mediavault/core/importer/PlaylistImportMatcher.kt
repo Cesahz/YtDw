@@ -94,6 +94,10 @@ object PlaylistImportMatcher {
         "cover", "remix", "slowed", "sped up", "speed up", "nightcore",
         "karaoke", "instrumental", "8d", "1 hour", "reaction", "live", "acoustic", "mashup"
     )
+    private val unwantedVariantPatterns: List<Pair<String, Regex>> = unwantedStandardTokens.map { token ->
+        val patternBody = Regex.escape(token).replace("""\ """, """\s+""")
+        token to Regex("""\b$patternBody\b""", RegexOption.IGNORE_CASE)
+    }
     private val officialBoostTokens = listOf(
         "official audio", "official video", "official lyric", "vevo", "- topic", "audio oficial"
     )
@@ -296,9 +300,9 @@ object PlaylistImportMatcher {
                 score += 16
                 reasons += "fuente oficial"
             }
-            val unwantedHit = unwantedStandardTokens.firstOrNull { token ->
-                candLower.contains(token) && !source.rawTitle.lowercase().contains(token)
-            }
+            val unwantedHit = unwantedVariantPatterns.firstOrNull { (_, pattern) ->
+                pattern.containsMatchIn(candLower) && !pattern.containsMatchIn(source.rawTitle)
+            }?.first
             if (unwantedHit != null) {
                 score -= 38
                 reasons += "variante no pedida ($unwantedHit)"

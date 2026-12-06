@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.mediavault.app.MainActivity
@@ -37,6 +38,7 @@ class DownloadForegroundService : Service() {
     private val trackedSessionIds = LinkedHashSet<String>()
     private var lastNotifyUptimeMs = 0L
     private var lastNotifyKey = ""
+    private var lastStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -45,6 +47,7 @@ class DownloadForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as MediaVaultApp
+        lastStartId = startId
 
         if (intent?.action == ACTION_CANCEL_ALL) {
             app.queueEngine.tasks.value
@@ -57,8 +60,9 @@ class DownloadForegroundService : Service() {
             trackedSessionIds.clear()
             collectorJob?.cancel()
             collectorJob = null
+            promoteForegroundMinimal("Cancelando descargas...")
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelf(lastStartId)
             return START_NOT_STICKY
         }
 
@@ -66,17 +70,7 @@ class DownloadForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val initialNotif = buildProgressNotification(
-            title = "YtDw",
-            subtitle = "Conectando con el servidor...",
-            subText = null,
-            percent = -1
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, initialNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, initialNotif)
-        }
+        promoteForegroundMinimal("Conectando con el servidor...")
 
         collectorJob = serviceScope.launch {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -93,7 +87,7 @@ class DownloadForegroundService : Service() {
                     trackedSessionIds.clear()
                     collectorJob = null
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopSelf(lastStartId)
                     return@collectLatest
                 }
 
@@ -104,7 +98,7 @@ class DownloadForegroundService : Service() {
                 val notifyKey = "${current.id}|${current.status}|${current.stageLabel}|${active.size}"
                 val now = SystemClock.uptimeMillis()
                 val phaseChanged = notifyKey != lastNotifyKey
-                if (!phaseChanged && (now - lastNotifyUptimeMs) < NOTIFY_THROTTLE_MS) {
+                if (!phaseChanged && (now - lastNotifyUptimeMs) < currentNotifyThrottleMs()) {
                     return@collectLatest
                 }
                 lastNotifyUptimeMs = now
@@ -140,6 +134,38 @@ class DownloadForegroundService : Service() {
         }
 
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        collectorJob?.cancel()
+        collectorJob = null
+        trackedSessionIds.clear()
+        stopForeground(STOP_FOREGROUND_DETACH)
+        stopSelf(startId)
+        super.onTimeout(startId, fgsType)
+    }
+
+    private fun promoteForegroundMinimal(subtitle: String) {
+        val initialNotif = buildProgressNotification(
+            title = "YtDw",
+            subtitle = subtitle,
+            subText = null,
+            percent = -1
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, initialNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, initialNotif)
+        }
+    }
+
+    private fun currentNotifyThrottleMs(): Long {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return if (pm == null || pm.isInteractive) {
+            NOTIFY_THROTTLE_INTERACTIVE_MS
+        } else {
+            NOTIFY_THROTTLE_SCREEN_OFF_MS
+        }
     }
 
     private fun buildProgressSubtitle(task: DownloadTask, indeterminate: Boolean): String {
@@ -288,15 +314,18 @@ class DownloadForegroundService : Service() {
         private const val RESULT_CHANNEL_ID = "media_vault_download_results"
         private const val NOTIFICATION_ID = 4001
         private const val RESULT_NOTIFICATION_ID = 4002
-        private const val NOTIFY_THROTTLE_MS = 450L
+        private const val NOTIFY_THROTTLE_INTERACTIVE_MS = 900L
+        private const val NOTIFY_THROTTLE_SCREEN_OFF_MS = 2_500L
         const val ACTION_CANCEL_ALL = "com.mediavault.app.CANCEL_ALL"
 
         fun start(context: Context) {
             val intent = Intent(context, DownloadForegroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
     }

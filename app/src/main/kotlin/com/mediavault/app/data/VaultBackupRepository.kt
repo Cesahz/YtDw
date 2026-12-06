@@ -2,6 +2,7 @@ package com.mediavault.app.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import com.mediavault.core.backup.BackupListeningEvent
 import com.mediavault.core.backup.BackupLyricEntry
 import com.mediavault.core.backup.BackupMappedFolder
@@ -15,6 +16,7 @@ import com.mediavault.core.model.AudioFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 data class BackupExportSummary(
@@ -66,9 +68,7 @@ class VaultBackupRepository(
     suspend fun importFromUri(uri: Uri): Result<BackupRestoreSummary> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                    it.readText()
-                } ?: throw IllegalStateException("No se pudo leer el archivo de respaldo")
+                val raw = readTextBounded(uri)
 
                 val payload = VaultBackupCodec.decode(raw)
                     ?: throw IllegalArgumentException("El archivo seleccionado no es un respaldo .ytdw-backup válido")
@@ -76,6 +76,26 @@ class VaultBackupRepository(
                 restorePayload(payload)
             }
         }
+
+    private fun readTextBounded(uri: Uri, maxBytes: Long = MAX_BACKUP_BYTES): String {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("No se pudo leer el archivo de respaldo")
+        return stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("El archivo de respaldo supera el límite permitido (20 MB)")
+                }
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray().toString(Charsets.UTF_8)
+        }
+    }
 
     suspend fun buildCurrentPayload(appVersion: String): VaultBackupPayload {
         val playlistDao = database.userPlaylistDao()
@@ -185,131 +205,140 @@ class VaultBackupRepository(
         val restoredBitrate = AudioBitrate.entries.firstOrNull { it.kbps == p.audioBitrateKbps } ?: currentCfg.audioBitrate
         configRepo.save(currentCfg.copy(audioFormat = restoredFormat, audioBitrate = restoredBitrate))
         val currentPinned = configRepo.pinnedFoldersFlow.first()
-        for (folder in p.pinnedFolders) {
-            if (folder !in currentPinned) configRepo.togglePinnedFolder(folder)
+        for (folder in p.pinnedFolders.distinct()) {
+            if (folder.isNotBlank() && folder !in currentPinned) configRepo.togglePinnedFolder(folder)
         }
 
-        // 2. Carpetas vinculadas (solo si existen o para mantener registro)
         var mappedRestored = 0
-        for (mf in payload.mappedFolders) {
-            if (mf.dirPath.isNotBlank()) {
-                mappedDao.upsert(
-                    MappedFolderEntity(
-                        dirPath = mf.dirPath,
-                        displayName = mf.displayName,
-                        includeAudio = mf.includeAudio,
-                        includeVideo = mf.includeVideo,
-                        addedAtMillis = now
+        var metaRestored = 0
+        var lyricsRestored = 0
+        var playlistsRestored = 0
+        var eventsRestored = 0
+
+        database.withTransaction {
+            // 2. Carpetas vinculadas (solo si existen o para mantener registro)
+            for (mf in payload.mappedFolders) {
+                if (mf.dirPath.isNotBlank()) {
+                    mappedDao.upsert(
+                        MappedFolderEntity(
+                            dirPath = mf.dirPath,
+                            displayName = mf.displayName,
+                            includeAudio = mf.includeAudio,
+                            includeVideo = mf.includeVideo,
+                            addedAtMillis = now
+                        )
+                    )
+                    mappedRestored++
+                }
+            }
+
+            // 3. Metadatos limpios y variantes
+            for (m in payload.trackMetadata) {
+                val existing = metaDao.getByPath(m.filePath)
+                val file = File(m.filePath)
+                metaDao.upsert(
+                    LocalMediaMetadataEntity(
+                        filePath = m.filePath,
+                        fileSizeBytes = existing?.fileSizeBytes ?: if (file.isFile) file.length() else 0L,
+                        lastModifiedMillis = existing?.lastModifiedMillis ?: if (file.isFile) file.lastModified() else 0L,
+                        durationMs = existing?.durationMs ?: 0L,
+                        artist = m.artist ?: existing?.artist,
+                        album = m.album ?: existing?.album,
+                        cleanTitle = m.cleanTitle ?: existing?.cleanTitle,
+                        variantTag = m.variantTag ?: existing?.variantTag,
+                        customCoverPath = existing?.customCoverPath,
+                        mimeType = existing?.mimeType,
+                        sourceType = existing?.sourceType ?: LocalMediaMetadataEntity.SOURCE_VAULT,
+                        isHidden = existing?.isHidden ?: false,
+                        indexedAtMillis = existing?.indexedAtMillis?.takeIf { it > 0L } ?: now
                     )
                 )
-                mappedRestored++
+                metaRestored++
             }
-        }
 
-        // 3. Metadatos limpios y variantes
-        var metaRestored = 0
-        for (m in payload.trackMetadata) {
-            val existing = metaDao.getByPath(m.filePath)
-            val file = File(m.filePath)
-            metaDao.upsert(
-                LocalMediaMetadataEntity(
-                    filePath = m.filePath,
-                    fileSizeBytes = existing?.fileSizeBytes ?: if (file.isFile) file.length() else 0L,
-                    lastModifiedMillis = existing?.lastModifiedMillis ?: if (file.isFile) file.lastModified() else 0L,
-                    durationMs = existing?.durationMs ?: 0L,
-                    artist = m.artist ?: existing?.artist,
-                    album = m.album ?: existing?.album,
-                    cleanTitle = m.cleanTitle ?: existing?.cleanTitle,
-                    variantTag = m.variantTag ?: existing?.variantTag,
-                    customCoverPath = existing?.customCoverPath,
-                    mimeType = existing?.mimeType,
-                    sourceType = existing?.sourceType ?: LocalMediaMetadataEntity.SOURCE_VAULT,
-                    isHidden = existing?.isHidden ?: false,
-                    indexedAtMillis = existing?.indexedAtMillis?.takeIf { it > 0L } ?: now
-                )
-            )
-            metaRestored++
-        }
-
-        // 4. Letras cacheadas offline
-        var lyricsRestored = 0
-        for (l in payload.lyrics) {
-            lyricsDao.upsert(
-                LyricsCacheEntity(
-                    cacheKey = l.cacheKey,
-                    filePath = l.filePath,
-                    plainLyrics = l.plainLyrics,
-                    syncedLrc = l.syncedLrc,
-                    source = l.source,
-                    updatedAtMillis = now
-                )
-            )
-            lyricsRestored++
-        }
-
-        // 5. Playlists virtuales y orden manual persistente
-        var playlistsRestored = 0
-        val existingPlaylists = playlistDao.getPlaylistsOnce()
-        for (pl in payload.playlists) {
-            val targetId = if (pl.isFavorites) {
-                existingPlaylists.firstOrNull { it.isFavorites }?.id ?: playlistDao.insertPlaylist(
-                    UserPlaylistEntity(
-                        name = "Favoritas",
-                        isFavorites = true,
-                        sortMode = pl.sortMode,
-                        createdAtMillis = now,
+            // 4. Letras cacheadas offline
+            for (l in payload.lyrics) {
+                lyricsDao.upsert(
+                    LyricsCacheEntity(
+                        cacheKey = l.cacheKey,
+                        filePath = l.filePath,
+                        plainLyrics = l.plainLyrics,
+                        syncedLrc = l.syncedLrc,
+                        source = l.source,
                         updatedAtMillis = now
                     )
                 )
-            } else {
-                existingPlaylists.firstOrNull { !it.isFavorites && it.name.equals(pl.name, ignoreCase = true) }?.id
-                    ?: playlistDao.insertPlaylist(
-                        UserPlaylistEntity(
-                            name = pl.name,
-                            isFavorites = false,
+                lyricsRestored++
+            }
+
+            // 5. Playlists virtuales y orden manual persistente
+            val knownPlaylists = playlistDao.getPlaylistsOnce().toMutableList()
+            for (pl in payload.playlists) {
+                val targetId = if (pl.isFavorites) {
+                    knownPlaylists.firstOrNull { it.isFavorites }?.id ?: run {
+                        val newEntity = UserPlaylistEntity(
+                            name = "Favoritas",
+                            isFavorites = true,
                             sortMode = pl.sortMode,
-                            sourceUrl = pl.sourceUrl,
-                            lastSyncedAtMillis = pl.lastSyncedAtMillis,
                             createdAtMillis = now,
                             updatedAtMillis = now
                         )
-                    )
-            }
-            if (!pl.isFavorites && !pl.sourceUrl.isNullOrBlank()) {
-                playlistDao.updateSyncSource(targetId, pl.sourceUrl, pl.lastSyncedAtMillis.takeIf { it > 0L } ?: now)
-            }
-            if (pl.trackPaths.isNotEmpty()) {
-                val existingEntries = playlistDao.getEntriesForPlaylistOnce(targetId).map { it.filePath }
-                val mergedOrdered = (existingEntries + pl.trackPaths).distinct()
-                playlistDao.replaceOrder(targetId, mergedOrdered, now)
-            }
-            playlistsRestored++
-        }
-
-        // 6. Historial de escuchas de por vida (unión aditiva sin duplicar eventos existentes)
-        var eventsRestored = 0
-        if (payload.listeningEvents.isNotEmpty()) {
-            val eventDao = database.listeningEventDao()
-            val existingFingerprints = eventDao.getAllOnce()
-                .map { "${it.trackKey}|${it.playedAtMillis}" }
-                .toHashSet()
-            val toInsert = payload.listeningEvents
-                .filter { "${it.trackKey}|${it.playedAtMillis}" !in existingFingerprints }
-                .map { ev ->
-                    ListeningEventEntity(
-                        trackKey = ev.trackKey,
-                        title = ev.title,
-                        artist = ev.artist,
-                        album = ev.album,
-                        durationMs = ev.durationMs,
-                        listenedMs = ev.listenedMs,
-                        isVideo = ev.isVideo,
-                        playedAtMillis = ev.playedAtMillis
-                    )
+                        val newId = playlistDao.insertPlaylist(newEntity)
+                        knownPlaylists.add(newEntity.copy(id = newId))
+                        newId
+                    }
+                } else {
+                    knownPlaylists.firstOrNull { !it.isFavorites && it.name.equals(pl.name, ignoreCase = true) }?.id
+                        ?: run {
+                            val newEntity = UserPlaylistEntity(
+                                name = pl.name,
+                                isFavorites = false,
+                                sortMode = pl.sortMode,
+                                sourceUrl = pl.sourceUrl,
+                                lastSyncedAtMillis = pl.lastSyncedAtMillis,
+                                createdAtMillis = now,
+                                updatedAtMillis = now
+                            )
+                            val newId = playlistDao.insertPlaylist(newEntity)
+                            knownPlaylists.add(newEntity.copy(id = newId))
+                            newId
+                        }
                 }
-            if (toInsert.isNotEmpty()) {
-                eventDao.insertAll(toInsert)
-                eventsRestored = toInsert.size
+                if (!pl.isFavorites && !pl.sourceUrl.isNullOrBlank()) {
+                    playlistDao.updateSyncSource(targetId, pl.sourceUrl, pl.lastSyncedAtMillis.takeIf { it > 0L } ?: now)
+                }
+                if (pl.trackPaths.isNotEmpty()) {
+                    val existingEntries = playlistDao.getEntriesForPlaylistOnce(targetId).map { it.filePath }
+                    val mergedOrdered = (existingEntries + pl.trackPaths).distinct()
+                    playlistDao.replaceOrder(targetId, mergedOrdered, now)
+                }
+                playlistsRestored++
+            }
+
+            // 6. Historial de escuchas de por vida (unión aditiva sin duplicar eventos existentes)
+            if (payload.listeningEvents.isNotEmpty()) {
+                val eventDao = database.listeningEventDao()
+                val existingFingerprints = eventDao.getAllOnce()
+                    .map { "${it.trackKey}|${it.playedAtMillis}" }
+                    .toHashSet()
+                val toInsert = payload.listeningEvents
+                    .filter { "${it.trackKey}|${it.playedAtMillis}" !in existingFingerprints }
+                    .map { ev ->
+                        ListeningEventEntity(
+                            trackKey = ev.trackKey,
+                            title = ev.title,
+                            artist = ev.artist,
+                            album = ev.album,
+                            durationMs = ev.durationMs,
+                            listenedMs = ev.listenedMs,
+                            isVideo = ev.isVideo,
+                            playedAtMillis = ev.playedAtMillis
+                        )
+                    }
+                if (toInsert.isNotEmpty()) {
+                    eventDao.insertAll(toInsert)
+                    eventsRestored = toInsert.size
+                }
             }
         }
 
@@ -320,5 +349,9 @@ class VaultBackupRepository(
             mappedFoldersRestored = mappedRestored,
             listeningEventsRestored = eventsRestored
         )
+    }
+
+    companion object {
+        private const val MAX_BACKUP_BYTES = 20L * 1024L * 1024L
     }
 }

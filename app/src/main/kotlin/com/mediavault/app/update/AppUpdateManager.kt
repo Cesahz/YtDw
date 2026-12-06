@@ -2,6 +2,9 @@ package com.mediavault.app.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.core.update.AppReleaseInfo
@@ -18,6 +21,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 enum class AppUpdatePhase {
     IDLE,
@@ -130,11 +134,40 @@ class AppUpdateManager(
             }
         }
 
-        val finalFile = File(updatesDir, release.apkFileName)
+        val safeApkName = File(release.apkFileName).name
+            .takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: run {
+                _state.value = _state.value.copy(
+                    phase = AppUpdatePhase.ERROR,
+                    message = "Nombre de archivo APK inválido en el lanzamiento"
+                )
+                return@withContext null
+            }
+        val finalFile = File(updatesDir, safeApkName)
+        if (finalFile.canonicalFile.parentFile != updatesDir.canonicalFile) {
+            _state.value = _state.value.copy(
+                phase = AppUpdatePhase.ERROR,
+                message = "Ruta de actualización inválida"
+            )
+            return@withContext null
+        }
+
         val expectedApkHash = release.checksumsUrl
             ?.takeIf { it.isNotBlank() }
             ?.let { downloadText(it) }
-            ?.let { AtomicEngineUpdater.parseExpectedSha256(it, release.apkFileName) }
+            ?.let { AtomicEngineUpdater.parseExpectedSha256(it, safeApkName) }
+
+        if (expectedApkHash.isNullOrBlank()) {
+            diagnosticLogger?.log(
+                "UPDATE",
+                "Actualización bloqueada para ${release.tagName}: falta checksum SHA-256 verificable"
+            )
+            _state.value = _state.value.copy(
+                phase = AppUpdatePhase.ERROR,
+                message = "No se encontró un checksum SHA-256 válido para verificar esta actualización"
+            )
+            return@withContext null
+        }
 
         // Intentar actualización ligera por parche delta (~3–6 MB) si existe para la versión instalada
         val repoSlug = _state.value.repoSlug.trim()
@@ -167,7 +200,7 @@ class AppUpdateManager(
         }
 
         // Respaldo automático y universal: descarga del APK completo firmado
-        val tmpFile = File(updatesDir, "${release.apkFileName}.tmp")
+        val tmpFile = File(updatesDir, "$safeApkName.tmp")
         _state.value = _state.value.copy(
             phase = AppUpdatePhase.DOWNLOADING,
             release = release,
@@ -181,13 +214,16 @@ class AppUpdateManager(
         try {
             downloadFileWithProgress(release.apkDownloadUrl, release.apkSizeBytes, tmpFile)
 
-            if (expectedApkHash != null) {
-                _state.value = _state.value.copy(message = "Verificando integridad SHA-256...")
-                val actualHash = AtomicEngineUpdater.computeSha256(tmpFile)
-                if (!actualHash.equals(expectedApkHash, ignoreCase = true)) {
-                    tmpFile.delete()
-                    throw IllegalStateException("La verificación SHA-256 no coincide")
-                }
+            _state.value = _state.value.copy(message = "Verificando integridad SHA-256...")
+            val actualHash = AtomicEngineUpdater.computeSha256(tmpFile)
+            if (!actualHash.equals(expectedApkHash, ignoreCase = true)) {
+                tmpFile.delete()
+                throw IllegalStateException("La verificación SHA-256 no coincide")
+            }
+
+            if (!verifyApkSigningCertificate(tmpFile)) {
+                tmpFile.delete()
+                throw IllegalStateException("El certificado de firma del APK no coincide con la app instalada")
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -240,6 +276,11 @@ class AppUpdateManager(
             when (val res = DeltaApkPatcher.applyPatch(installedApk, patchFile, finalApk, expectedApkHash)) {
                 is DeltaPatchResult.Success -> {
                     patchFile.delete()
+                    if (!verifyApkSigningCertificate(res.outputFile)) {
+                        res.outputFile.delete()
+                        diagnosticLogger?.log("DELTA_UPDATE", "Fallback: certificado de firma no coincide tras parche delta")
+                        return null
+                    }
                     _state.value = _state.value.copy(
                         phase = AppUpdatePhase.READY_TO_INSTALL,
                         downloadProgress = 100f,
@@ -263,31 +304,36 @@ class AppUpdateManager(
 
     private fun downloadFileWithProgress(url: String, fallbackLength: Long, destFile: File) {
         val conn = openGitHubConnection(url, acceptJson = false)
-        if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-            throw IllegalStateException("HTTP ${conn.responseCode}")
-        }
-        val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: fallbackLength
-        var downloaded = 0L
-        val buffer = ByteArray(16 * 1024)
-        conn.inputStream.use { input ->
-            FileOutputStream(destFile).use { output ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    output.write(buffer, 0, read)
-                    downloaded += read
-                    val pct = if (contentLength > 0L) {
-                        ((downloaded * 100f) / contentLength).coerceIn(0f, 100f)
-                    } else {
-                        0f
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: fallbackLength
+            var downloaded = 0L
+            val buffer = ByteArray(16 * 1024)
+            conn.inputStream.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val pct = if (contentLength > 0L) {
+                            ((downloaded * 100f) / contentLength).coerceIn(0f, 100f)
+                        } else {
+                            0f
+                        }
+                        _state.value = _state.value.copy(
+                            downloadProgress = pct,
+                            downloadedBytes = downloaded,
+                            totalBytes = contentLength
+                        )
                     }
-                    _state.value = _state.value.copy(
-                        downloadProgress = pct,
-                        downloadedBytes = downloaded,
-                        totalBytes = contentLength
-                    )
                 }
             }
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
         }
     }
 
@@ -366,28 +412,38 @@ class AppUpdateManager(
                 setRequestProperty("If-None-Match", cachedEtag)
             }
         }
-        return when (conn.responseCode) {
-            HttpURLConnection.HTTP_NOT_MODIFIED -> cachedBody
-            HttpURLConnection.HTTP_OK -> {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val newEtag = conn.getHeaderField("ETag")
-                if (!newEtag.isNullOrBlank()) {
-                    prefs.edit()
-                        .putString("etag_$cacheKey", newEtag)
-                        .putString("body_$cacheKey", body)
-                        .apply()
+        return try {
+            when (conn.responseCode) {
+                HttpURLConnection.HTTP_NOT_MODIFIED -> cachedBody
+                HttpURLConnection.HTTP_OK -> {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val newEtag = conn.getHeaderField("ETag")
+                    if (!newEtag.isNullOrBlank()) {
+                        prefs.edit()
+                            .putString("etag_$cacheKey", newEtag)
+                            .putString("body_$cacheKey", body)
+                            .apply()
+                    }
+                    body
                 }
-                body
+                HttpURLConnection.HTTP_NOT_FOUND -> null
+                else -> throw IllegalStateException("HTTP ${conn.responseCode}")
             }
-            HttpURLConnection.HTTP_NOT_FOUND -> null
-            else -> throw IllegalStateException("HTTP ${conn.responseCode}")
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
         }
     }
 
     private fun fetchFromAtomFeed(repoSlug: String, includePrereleases: Boolean): AppReleaseInfo? {
         val conn = openGitHubConnection("https://github.com/$repoSlug/releases.atom", acceptJson = false)
-        if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-        val xml = conn.inputStream.bufferedReader().use { it.readText() }
+        val xml = try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
+        }
         val parsed = GitHubReleaseParser.parseAtomFeed(xml, repoSlug, includePrereleases) ?: return null
         val apkSize = probeContentLength(parsed.apkDownloadUrl)
         return parsed.copy(apkSizeBytes = apkSize)
@@ -397,17 +453,31 @@ class AppUpdateManager(
         val conn = openGitHubConnection(url, acceptJson = false).apply {
             requestMethod = "HEAD"
         }
-        if (conn.responseCode in 200..399) conn.contentLengthLong.coerceAtLeast(0L) else 0L
+        try {
+            if (conn.responseCode in 200..399) conn.contentLengthLong.coerceAtLeast(0L) else 0L
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
+        }
     }.getOrDefault(0L)
 
     private fun downloadText(url: String): String? = runCatching {
         val conn = openGitHubConnection(url, acceptJson = false)
-        if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-        conn.inputStream.bufferedReader().use { it.readText() }
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
+        }
     }.getOrNull()
 
     private fun openGitHubConnection(url: String, acceptJson: Boolean): HttpURLConnection {
-        return (URL(url).openConnection() as HttpURLConnection).apply {
+        val cleanUrl = url.trim()
+        require(cleanUrl.startsWith("https://", ignoreCase = true)) {
+            "Solo se permiten URLs HTTPS para actualizaciones"
+        }
+        return (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 30_000
@@ -415,6 +485,43 @@ class AppUpdateManager(
             if (acceptJson) {
                 setRequestProperty("Accept", "application/vnd.github+json")
             }
+        }
+    }
+
+    private fun verifyApkSigningCertificate(apkFile: File): Boolean {
+        val installedSigners = readPackageSigningDigests(installedPackage = true, apkPath = null)
+        if (installedSigners.isEmpty()) return true
+        val candidateSigners = readPackageSigningDigests(installedPackage = false, apkPath = apkFile.absolutePath)
+        if (candidateSigners.isEmpty()) return false
+        return candidateSigners.any { it in installedSigners }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readPackageSigningDigests(installedPackage: Boolean, apkPath: String?): Set<String> {
+        val pm = context.packageManager ?: return emptySet()
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val info: PackageInfo? = runCatching {
+            if (installedPackage) {
+                pm.getPackageInfo(context.packageName, flags)
+            } else {
+                apkPath?.let { pm.getPackageArchiveInfo(it, flags) }
+            }
+        }.getOrNull()
+        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info?.signingInfo
+            if (signingInfo == null) null
+            else if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+            else signingInfo.signingCertificateHistory
+        } else {
+            info?.signatures
+        } ?: return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return rawSignatures.mapTo(HashSet()) { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { b -> "%02x".format(b) }
         }
     }
 }

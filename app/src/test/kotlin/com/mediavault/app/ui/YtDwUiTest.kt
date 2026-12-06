@@ -1397,7 +1397,7 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Conectando con el servidor...").assertIsDisplayed()
         composeRule.onNodeWithText("Preparando...").assertIsDisplayed()
         // Tamaño en MB reales durante descarga activa
-        composeRule.onNodeWithText("36% • 18.0 / 50.0 MB • 4.2MiB/s • ETA 00:08").assertIsDisplayed()
+        composeRule.onNodeWithText("36% • 18.0 / 50.0 MB • 4.2MiB/s • Restante: 00:08").assertIsDisplayed()
         // Detalle de error con botón Copiar registro
         composeRule.onNodeWithText("Ver detalles").performClick()
         composeRule.waitForIdle()

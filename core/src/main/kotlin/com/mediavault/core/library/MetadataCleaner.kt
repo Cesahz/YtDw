@@ -127,6 +127,22 @@ object MetadataCleaner {
         )
     )
 
+    private val diacriticalMarksRegex = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val nonComparisonCharsRegex = Regex("[^\\p{L}\\p{Nd}\\s]")
+    private val multiSpaceRegex = Regex("\\s+")
+    private val artistSplitRegex = Regex("^(.{2,60}?)\\s+[-–—]\\s+(.{2,})$")
+    private val emptyParenRegex = Regex("\\(\\s*[-–—+|,&/•]*\\s*\\)")
+    private val emptyBracketRegex = Regex("\\[\\s*[-–—+|,&/•]*\\s*\\]")
+    private val openParenNoiseRegex = Regex("\\(\\s*[-–—+|,&/]+\\s*")
+    private val closeParenNoiseRegex = Regex("\\s*[-–—+|,&/]+\\s*\\)")
+    private val openBracketNoiseRegex = Regex("\\[\\s*[-–—+|,&/]+\\s*")
+    private val closeBracketNoiseRegex = Regex("\\s*[-–—+|,&/]+\\s*\\]")
+    private val doubleSpaceRegex = Regex("\\s{2,}")
+    private val mediaExtensions = setOf(
+        "mp3", "m4a", "opus", "ogg", "wav", "flac", "aac", "wma",
+        "m4b", "amr", "mp4", "mkv", "webm", "mov", "3gp"
+    )
+
     fun isRawOrUnidentifiedName(nameWithoutExt: String): Boolean {
         val trimmed = nameWithoutExt.trim()
         if (trimmed.length <= 2) return true
@@ -146,7 +162,8 @@ object MetadataCleaner {
         embeddedTitle: String? = null,
         embeddedArtist: String? = null,
         existingVariantTag: String? = null,
-        knownArtists: Set<String> = emptySet()
+        knownArtists: Set<String> = emptySet(),
+        preNormalizedKnownArtists: Set<String>? = null
     ): CleanedMediaMetadata {
         val baseFileName = stripExtension(rawFileName).trim()
         val validEmbeddedTitle = embeddedTitle
@@ -192,13 +209,13 @@ object MetadataCleaner {
         // 3. Limpiar paréntesis/corchetes vacíos, desbalanceados o con restos de conectores ("( + )", "( & )")
         working = sanitizeResidualBrackets(working)
 
-        val normalizedKnownArtists = rememberNormalizedSet(knownArtists)
+        val normalizedKnownArtists = preNormalizedKnownArtists ?: rememberNormalizedSet(knownArtists)
 
         // 4. Resolver artista y título evitando invertir "Título - Artista" ni marcar OST/juegos/subtítulos como artistas
         var resolvedArtist = validEmbeddedArtist
         var resolvedTitle = working
 
-        val splitMatch = Regex("^(.{2,60}?)\\s+[-–—]\\s+(.{2,})$").find(working)
+        val splitMatch = artistSplitRegex.find(working)
         if (splitMatch != null) {
             val leftRaw = splitMatch.groupValues[1].trim()
             val rightRaw = splitMatch.groupValues[2].trim()
@@ -284,12 +301,14 @@ object MetadataCleaner {
     fun normalizeComparisonKey(text: String): String {
         if (text.isBlank()) return ""
         val decomposed = Normalizer.normalize(text.replace('\u00A0', ' ').lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        val noMarks = decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val noMarks = decomposed.replace(diacriticalMarksRegex, "")
         return noMarks
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(nonComparisonCharsRegex, " ")
+            .replace(multiSpaceRegex, " ")
             .trim()
     }
+
+    fun normalizeKnownArtistSet(values: Set<String>): Set<String> = rememberNormalizedSet(values)
 
     private fun rememberNormalizedSet(values: Set<String>): Set<String> {
         if (values.isEmpty()) return emptySet()
@@ -302,13 +321,13 @@ object MetadataCleaner {
         do {
             prev = s
             s = s
-                .replace(Regex("\\(\\s*[-–—+|,&/•]*\\s*\\)"), " ")
-                .replace(Regex("\\[\\s*[-–—+|,&/•]*\\s*\\]"), " ")
-                .replace(Regex("\\(\\s*[-–—+|,&/]+\\s*"), "(")
-                .replace(Regex("\\s*[-–—+|,&/]+\\s*\\)"), ")")
-                .replace(Regex("\\[\\s*[-–—+|,&/]+\\s*"), "[")
-                .replace(Regex("\\s*[-–—+|,&/]+\\s*\\]"), "]")
-                .replace(Regex("\\s{2,}"), " ")
+                .replace(emptyParenRegex, " ")
+                .replace(emptyBracketRegex, " ")
+                .replace(openParenNoiseRegex, "(")
+                .replace(closeParenNoiseRegex, ")")
+                .replace(openBracketNoiseRegex, "[")
+                .replace(closeBracketNoiseRegex, "]")
+                .replace(doubleSpaceRegex, " ")
                 .trim(' ', '-', '–', '—', '|', '_')
         } while (s != prev)
 
@@ -325,14 +344,14 @@ object MetadataCleaner {
             if (openBr == 1 && closeBr == 0) s = s.replace("[", " ")
             if (closeBr == 1 && openBr == 0) s = s.replace("]", " ")
         }
-        return s.replace(Regex("\\s{2,}"), " ").trim(' ', '-', '–', '—', '|', '_')
+        return s.replace(doubleSpaceRegex, " ").trim(' ', '-', '–', '—', '|', '_')
     }
 
     private fun stripExtension(fileName: String): String {
         val lastDot = fileName.lastIndexOf('.')
         if (lastDot <= 0) return fileName
         val ext = fileName.substring(lastDot + 1).lowercase(Locale.ROOT)
-        return if (ext in setOf("mp3", "m4a", "opus", "ogg", "wav", "flac", "aac", "wma", "m4b", "amr", "mp4", "mkv", "webm", "mov", "3gp")) {
+        return if (ext in mediaExtensions) {
             fileName.substring(0, lastDot)
         } else {
             fileName
@@ -348,6 +367,6 @@ object MetadataCleaner {
         } else {
             cleanSpaces
         }
-        return replaced.replace(Regex("\\s{2,}"), " ").trim()
+        return replaced.replace(doubleSpaceRegex, " ").trim()
     }
 }

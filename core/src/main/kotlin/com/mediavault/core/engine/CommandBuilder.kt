@@ -31,9 +31,43 @@ object CommandBuilder {
         enginePaths: EnginePaths = EnginePaths(),
         bypassArchive: Boolean = false
     ): List<String> {
-        require(url.isNotBlank()) { "url no puede estar vacia" }
+        val optionPairs = buildOptionPairs(
+            url = url,
+            config = config,
+            paths = paths,
+            enginePaths = enginePaths,
+            bypassArchive = bypassArchive
+        )
+        val args = ArrayList<String>(optionPairs.size * 2 + 2)
+        for ((flag, value) in optionPairs) {
+            args += flag
+            if (value != null) {
+                args += value
+            }
+        }
+        args += "--"
+        args += url
+        return args
+    }
 
-        val args = ArrayList<String>(36)
+    /**
+     * Construye opciones estructuradas `(flag, valor?)` sin depender de re-parseo por prefijo `-`,
+     * evitando que carpetas, clips o títulos remotos que inicien con `-` sean tratados como flags.
+     */
+    fun buildOptionPairs(
+        url: String,
+        config: DownloadConfig,
+        paths: VaultPathPolicy,
+        enginePaths: EnginePaths = EnginePaths(),
+        bypassArchive: Boolean = false
+    ): List<Pair<String, String?>> {
+        val trimmedUrl = url.trim()
+        require(trimmedUrl.isNotBlank()) { "url no puede estar vacia" }
+        require(trimmedUrl.startsWith("http://", ignoreCase = true) || trimmedUrl.startsWith("https://", ignoreCase = true)) {
+            "url debe usar esquema http/https"
+        }
+
+        val options = ArrayList<Pair<String, String?>>(24)
 
         when (config.mode) {
             MediaMode.AUDIO -> {
@@ -42,13 +76,11 @@ object CommandBuilder {
                     AudioFormat.OPUS -> "bestaudio[ext=webm]/bestaudio[ext=opus]/bestaudio/best"
                     AudioFormat.MP3 -> "bestaudio/best"
                 }
-                args += listOf(
-                    "-f", selector,
-                    "--extract-audio",
-                    "--audio-format", config.audioFormat.extension,
-                    "--audio-quality", "${config.audioBitrate.kbps}K",
-                    "--add-metadata"
-                )
+                options += "-f" to selector
+                options += "--extract-audio" to null
+                options += "--audio-format" to config.audioFormat.extension
+                options += "--audio-quality" to "${config.audioBitrate.kbps}K"
+                options += "--add-metadata" to null
             }
 
             MediaMode.VIDEO -> {
@@ -60,12 +92,14 @@ object CommandBuilder {
                         "bestvideo[height<=$h]+bestaudio/" +
                         "best[height<=$h]/best"
                 }
-                args += listOf("-f", selector, "--add-metadata", "--merge-output-format", "mp4")
+                options += "-f" to selector
+                options += "--add-metadata" to null
+                options += "--merge-output-format" to "mp4"
             }
         }
 
         val clip = config.clipRange
-        val isPlaylist = UrlExtractor.isPlaylistUrl(url) && clip == null
+        val isPlaylist = UrlExtractor.isPlaylistUrl(trimmedUrl) && clip == null
         val homeDir = if (clip != null) {
             paths.clipsRoot(config.mode)
         } else {
@@ -76,74 +110,64 @@ object CommandBuilder {
         } else {
             paths.buildOutputTemplate(config.mode, config.customFolder)
         }
-        val relativeOutputTemplate = fullOutputTemplate.removePrefix("$homeDir/").ifBlank { fullOutputTemplate }
+        val rawRelativeTemplate = fullOutputTemplate.removePrefix("$homeDir/").ifBlank { fullOutputTemplate }
+        val relativeOutputTemplate = if (rawRelativeTemplate.startsWith("-")) {
+            "./$rawRelativeTemplate"
+        } else {
+            rawRelativeTemplate
+        }
 
         // Usa --paths home:<dir> y -P temp:<dir> con plantilla relativa en -o para que yt-dlp
         // respete tempDir sin emitir "WARNING: --paths is ignored" ni usar FUSE para temporales.
-        args += listOf(
-            "--paths", "home:$homeDir",
-            "-P", "temp:${paths.tempDir()}",
-            "-o", relativeOutputTemplate,
-            "--concurrent-fragments", "4",
-            "--retries", "5",
-            "--fragment-retries", "5",
-            "--no-mtime",
-            "--continue",
-            "--newline",
-            "--progress-template", PROGRESS_TEMPLATE
-        )
-        // Solo usar --ignore-errors, --sleep-requests y --download-archive en playlists;
-        // en videos individuales evita silencios falsos de "Completado" sin archivo en disco.
+        options += "--paths" to "home:$homeDir"
+        options += "-P" to "temp:${paths.tempDir()}"
+        options += "-o" to relativeOutputTemplate
+        options += "--concurrent-fragments" to "4"
+        options += "--retries" to "5"
+        options += "--fragment-retries" to "5"
+        options += "--no-mtime" to null
+        options += "--continue" to null
+        options += "--newline" to null
+        options += "--progress-template" to PROGRESS_TEMPLATE
+
         if (isPlaylist) {
-            args += listOf("--ignore-errors", "--sleep-requests", "1")
+            options += "--ignore-errors" to null
+            options += "--sleep-requests" to "1"
         }
         if (clip != null) {
-            args += listOf("--download-sections", clip.formatDownloadSection())
+            options += "--download-sections" to clip.formatDownloadSection()
             if (clip.exactCut) {
-                args += "--force-keyframes-at-cuts"
+                options += "--force-keyframes-at-cuts" to null
             }
         }
         if (isPlaylist && !bypassArchive) {
-            args += listOf("--download-archive", paths.archiveFile(config.mode), "--no-overwrites")
+            options += "--download-archive" to paths.archiveFile(config.mode)
+            options += "--no-overwrites" to null
         } else {
-            args += "--force-overwrites"
+            options += "--force-overwrites" to null
         }
 
         if (!enginePaths.ffmpegDir.isNullOrBlank()) {
-            args += listOf("--ffmpeg-location", enginePaths.ffmpegDir)
+            options += "--ffmpeg-location" to enginePaths.ffmpegDir
         }
 
-        // QuickJS + EJS remoto solo aplica a desafíos JS de YouTube; omitirlo en Twitch/otras plataformas acelera el inicio
-        if (!enginePaths.quickJsBin.isNullOrBlank() && UrlExtractor.isYouTubeUrl(url)) {
-            args += listOf(
-                "--js-runtimes", "quickjs:${enginePaths.quickJsBin}",
-                "--remote-components", "ejs:github"
-            )
+        if (!enginePaths.quickJsBin.isNullOrBlank() && UrlExtractor.isYouTubeUrl(trimmedUrl)) {
+            options += "--js-runtimes" to "quickjs:${enginePaths.quickJsBin}"
+            options += "--remote-components" to "ejs:github"
         }
 
         if (config.downloadSubtitles && config.subtitleLanguages.isNotEmpty()) {
-            args += listOf(
-                "--write-subs",
-                "--write-auto-subs",
-                "--sub-langs", config.subtitleLanguages.joinToString(","),
-                "--sub-format", "srt"
-            )
+            options += "--write-subs" to null
+            options += "--write-auto-subs" to null
+            options += "--sub-langs" to config.subtitleLanguages.joinToString(",")
+            options += "--sub-format" to "srt"
         }
 
-        // Complementos opcionales (desactivados por defecto; activables desde Ajustes -> Complementos).
-        // Nota: la normalizacion de volumen (loudnorm) se aplica en un paso FFmpeg aislado posterior
-        // dentro de AndroidEngineBridge (withPostProcessSlot) para evitar colisiones con -c copy en
-        // FFmpegFixupM4a / FFmpegMetadata y garantizar compatibilidad con M4A, MP3 y OPUS.
-        if (config.enableSponsorBlock && UrlExtractor.isYouTubeUrl(url)) {
-            args += listOf(
-                "--sponsorblock-remove",
-                "sponsor,intro,outro,selfpromo,music_offtopic"
-            )
+        if (config.enableSponsorBlock && UrlExtractor.isYouTubeUrl(trimmedUrl)) {
+            options += "--sponsorblock-remove" to "sponsor,intro,outro,selfpromo,music_offtopic"
         }
 
-        args += "--"
-        args += url
-        return args
+        return options
     }
 
     /**

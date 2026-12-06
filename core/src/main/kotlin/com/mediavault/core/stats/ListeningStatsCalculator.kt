@@ -132,8 +132,7 @@ object ListeningStatsCalculator {
      */
     fun isMusicListenEvent(ev: ListeningEventRecord): Boolean {
         if (ev.isVideo) return false
-        if (ev.durationMs in 1L until MIN_SONG_DURATION_MS) return false
-        if (ev.listenedMs < MIN_QUALIFYING_LISTEN_MS) return false
+        if (!qualifiesAsRealListen(ev.listenedMs, ev.durationMs)) return false
         if (isClipLikeTitle(ev.title)) return false
         if (ev.artist.trim().equals("Clips", ignoreCase = true)) return false
         return true

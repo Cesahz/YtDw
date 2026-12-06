@@ -1,5 +1,6 @@
 package com.mediavault.app.engine
 
+import com.mediavault.app.BuildConfig
 import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,19 +30,24 @@ object MediaMetadataResolver {
                 instanceFollowRedirects = true
                 connectTimeout = 6_000
                 readTimeout = 6_000
-                setRequestProperty("User-Agent", "YtDw/0.1")
+                setRequestProperty("User-Agent", "YtDw/${BuildConfig.VERSION_NAME}")
             }
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val title = json.optString("title").trim().takeIf { it.isNotEmpty() }
-            val author = json.optString("author_name").trim().takeIf { it.isNotEmpty() }
-            val thumb = json.optString("thumbnail_url").trim().takeIf { it.isNotEmpty() }
-            ResolvedMediaMetadata(
-                title = title,
-                author = author,
-                thumbnailUrl = thumb ?: fallbackThumb
-            )
+            try {
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val title = json.optString("title").trim().takeIf { it.isNotEmpty() }
+                val author = json.optString("author_name").trim().takeIf { it.isNotEmpty() }
+                val thumb = json.optString("thumbnail_url").trim().takeIf { it.isNotEmpty() }
+                ResolvedMediaMetadata(
+                    title = title,
+                    author = author,
+                    thumbnailUrl = thumb ?: fallbackThumb
+                )
+            } finally {
+                runCatching { conn.errorStream?.close() }
+                conn.disconnect()
+            }
         }.getOrNull()
 
         oembed ?: ResolvedMediaMetadata(thumbnailUrl = fallbackThumb)

@@ -1,5 +1,6 @@
 package com.mediavault.app.data
 
+import com.mediavault.app.BuildConfig
 import com.mediavault.core.library.LyricsParser
 import com.mediavault.core.library.MetadataCleaner
 import com.mediavault.core.library.ParsedLyrics
@@ -11,6 +12,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlin.math.abs
 
 data class LoadedLyrics(
     val cacheKey: String,
@@ -35,7 +37,8 @@ class LyricsRepository(
         title: String,
         artist: String?,
         durationMs: Long = 0L,
-        allowOnlineLookup: Boolean = true
+        allowOnlineLookup: Boolean = true,
+        forceRefresh: Boolean = false
     ): LoadedLyrics? = withContext(Dispatchers.IO) {
         val cleaned = MetadataCleaner.clean(
             rawFileName = title,
@@ -78,19 +81,21 @@ class LyricsRepository(
         }
 
         // 2. Caché Room local (por ruta o por clave normalizada artista::título)
-        val cached = runCatching {
-            filePath?.let { dao.getByFilePath(it) } ?: dao.getByKey(cacheKey)
-        }.getOrNull()
-        if (cached != null) {
-            val raw = cached.syncedLrc.ifBlank { cached.plainLyrics }
-            val parsed = LyricsParser.parse(raw)
-            if (!parsed.isBlank) {
-                return@withContext LoadedLyrics(
-                    cacheKey = cached.cacheKey,
-                    parsed = parsed,
-                    rawText = raw,
-                    sourceLabel = sourceLabelFor(cached.source)
-                )
+        if (!forceRefresh) {
+            val cached = runCatching {
+                filePath?.let { dao.getByFilePath(it) } ?: dao.getByKey(cacheKey)
+            }.getOrNull()
+            if (cached != null) {
+                val raw = cached.syncedLrc.ifBlank { cached.plainLyrics }
+                val parsed = LyricsParser.parse(raw)
+                if (!parsed.isBlank) {
+                    return@withContext LoadedLyrics(
+                        cacheKey = cached.cacheKey,
+                        parsed = parsed,
+                        rawText = raw,
+                        sourceLabel = sourceLabelFor(cached.source)
+                    )
+                }
             }
         }
 
@@ -197,26 +202,81 @@ class LyricsRepository(
             }
         }
 
-        // Respaldo con /api/search
+        // Respaldo con /api/search puntuando título, artista y duración (±8 s)
         val query = if (!artist.isNullOrBlank()) "$artist $title" else title
         val searchUrl = "https://lrclib.net/api/search?q=${URLEncoder.encode(query, "UTF-8")}"
         val searchBody = httpGet(searchUrl) ?: return null
         return runCatching {
             val array = JSONArray(searchBody)
-            var bestPlain: RemoteLyricsPayload? = null
+            var bestScore = Int.MIN_VALUE
+            var bestPayload: RemoteLyricsPayload? = null
             for (i in 0 until array.length().coerceAtMost(8)) {
                 val obj = array.optJSONObject(i) ?: continue
                 val synced = obj.optString("syncedLyrics", "").trim()
                 val plain = obj.optString("plainLyrics", "").trim()
-                if (synced.isNotBlank()) {
-                    return@runCatching RemoteLyricsPayload(syncedLrc = synced, plainLyrics = plain)
-                }
-                if (bestPlain == null && plain.isNotBlank()) {
-                    bestPlain = RemoteLyricsPayload(syncedLrc = "", plainLyrics = plain)
+                if (synced.isBlank() && plain.isBlank()) continue
+                val score = scoreLrclibCandidate(
+                    obj = obj,
+                    targetTitle = title,
+                    targetArtist = artist,
+                    durationSec = durationSec
+                )
+                if (score > bestScore) {
+                    bestScore = score
+                    bestPayload = RemoteLyricsPayload(syncedLrc = synced, plainLyrics = plain)
                 }
             }
-            bestPlain
+            if (bestScore >= 15) bestPayload else null
         }.getOrNull()
+    }
+
+    private fun scoreLrclibCandidate(
+        obj: JSONObject,
+        targetTitle: String,
+        targetArtist: String?,
+        durationSec: Int?
+    ): Int {
+        val candTitleRaw = obj.optString("trackName", "").ifBlank { obj.optString("name", "") }
+        val candTitle = MetadataCleaner.normalizeComparisonKey(candTitleRaw)
+        val candArtist = MetadataCleaner.normalizeComparisonKey(obj.optString("artistName", ""))
+        val srcTitle = MetadataCleaner.normalizeComparisonKey(targetTitle)
+        val srcArtist = targetArtist?.let { MetadataCleaner.normalizeComparisonKey(it) }.orEmpty()
+
+        var score = 0
+        if (srcTitle.isNotBlank()) {
+            if (candTitle == srcTitle) {
+                score += 45
+            } else {
+                val tokens = srcTitle.split(' ').filter { it.length >= 2 }
+                if (tokens.isNotEmpty()) {
+                    val hits = tokens.count { it in candTitle }
+                    score += ((hits.toDouble() / tokens.size.toDouble()) * 35.0).toInt()
+                }
+            }
+        }
+        if (srcArtist.isNotBlank()) {
+            val artistTokens = srcArtist.split(' ').filter { it.length >= 2 }
+            if (candArtist == srcArtist || candArtist.contains(srcArtist)) {
+                score += 30
+            } else if (artistTokens.isNotEmpty() && artistTokens.any { it in candArtist }) {
+                score += 12
+            } else if (candArtist.isNotBlank()) {
+                score -= 20
+            }
+        }
+        val candDur = obj.optDouble("duration", -1.0)
+        if (durationSec != null && durationSec > 0 && candDur > 0.0) {
+            val diff = abs(candDur - durationSec.toDouble())
+            when {
+                diff <= 8.0 -> score += 25
+                diff <= 20.0 -> score += 8
+                else -> score -= 35
+            }
+        }
+        if (obj.optString("syncedLyrics", "").isNotBlank()) {
+            score += 10
+        }
+        return score
     }
 
     private fun parseLrclibObject(json: String): RemoteLyricsPayload? = runCatching {
@@ -234,17 +294,19 @@ class LyricsRepository(
                 requestMethod = "GET"
                 connectTimeout = 6_000
                 readTimeout = 6_000
-                setRequestProperty("User-Agent", "YtDw/0.3.2 (https://github.com/Cesahz/YtDw)")
+                setRequestProperty("User-Agent", "YtDw/${BuildConfig.VERSION_NAME} (https://github.com/Cesahz/YtDw)")
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
+                runCatching { conn.errorStream?.close() }
                 null
             }
         } catch (_: Throwable) {
             null
         } finally {
+            runCatching { conn?.errorStream?.close() }
             conn?.disconnect()
         }
     }

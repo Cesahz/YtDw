@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -94,6 +96,7 @@ class DownloadQueueEngine(
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
+    private val queueMutationLock = Any()
 
     fun setMaxConcurrentDownloads(limit: Int) {
         val clamped = limit.coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
@@ -125,9 +128,11 @@ class DownloadQueueEngine(
             try {
                 pending.await()
             } catch (cancel: CancellationException) {
-                concurrencyMutex.withLock {
-                    if (!waitingSlots.remove(pending) && pending.isCompleted) {
-                        releaseSlotLocked()
+                withContext(NonCancellable) {
+                    concurrencyMutex.withLock {
+                        if (!waitingSlots.remove(pending) && pending.isCompleted) {
+                            releaseSlotLocked()
+                        }
                     }
                 }
                 throw cancel
@@ -136,8 +141,10 @@ class DownloadQueueEngine(
         return try {
             block()
         } finally {
-            concurrencyMutex.withLock {
-                releaseSlotLocked()
+            withContext(NonCancellable) {
+                concurrencyMutex.withLock {
+                    releaseSlotLocked()
+                }
             }
         }
     }
@@ -163,7 +170,7 @@ class DownloadQueueEngine(
         urls: List<String>,
         config: DownloadConfig,
         bypassArchive: Boolean = false
-    ): List<DownloadTask> {
+    ): List<DownloadTask> = synchronized(queueMutationLock) {
         val inFlightKeys = _tasks.value
             .filter {
                 it.status == DownloadStatus.QUEUED ||
@@ -191,7 +198,7 @@ class DownloadQueueEngine(
         for (task in created) {
             launchTaskJob(task)
         }
-        return created
+        created
     }
 
     /**
@@ -209,7 +216,7 @@ class DownloadQueueEngine(
     /**
      * Reintenta una tarea fallida o cancelada en su misma tarjeta sin duplicar elementos en la cola.
      */
-    fun retry(taskId: String): Boolean {
+    fun retry(taskId: String): Boolean = synchronized(queueMutationLock) {
         val existing = _tasks.value.firstOrNull { it.id == taskId } ?: return false
         if (existing.status != DownloadStatus.FAILED && existing.status != DownloadStatus.CANCELLED) {
             return false
@@ -238,13 +245,13 @@ class DownloadQueueEngine(
         }
         val toRun = resetTask ?: return false
         launchTaskJob(toRun)
-        return true
+        true
     }
 
     /**
      * Reintenta todas las tareas actualmente en estado [DownloadStatus.FAILED] en sus mismas tarjetas.
      */
-    fun retryAllFailed(): Int {
+    fun retryAllFailed(): Int = synchronized(queueMutationLock) {
         val failedIds = _tasks.value
             .filter { it.status == DownloadStatus.FAILED }
             .map { it.id }
@@ -252,7 +259,7 @@ class DownloadQueueEngine(
         for (id in failedIds) {
             if (retry(id)) count++
         }
-        return count
+        count
     }
 
     fun cancel(taskId: String) {

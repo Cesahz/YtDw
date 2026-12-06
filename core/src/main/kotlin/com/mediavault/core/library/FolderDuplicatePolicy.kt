@@ -60,7 +60,7 @@ object FolderDuplicatePolicy {
     private const val SAMPLE_CHUNK_BYTES = 256 * 1024
 
     private val generatedSuffixRegex = Regex(
-        pattern = """(?:_\d{3,6}|\s*\(\d+\)|\s*-\s*copia|\s*_copy)$""",
+        pattern = """(?:_\d{3,6}|\s*\(\d{1,2}\)|\s*-\s*copia|\s*_copy)$""",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -134,9 +134,16 @@ object FolderDuplicatePolicy {
                         (len - SAMPLE_CHUNK_BYTES).coerceAtLeast(0L)
                     )
                     for (offset in offsets) {
+                        val remaining = (len - offset).coerceAtMost(SAMPLE_CHUNK_BYTES.toLong()).toInt()
+                        if (remaining <= 0) continue
                         raf.seek(offset)
-                        val read = raf.read(buf)
-                        if (read > 0) md.update(buf, 0, read)
+                        var totalRead = 0
+                        while (totalRead < remaining) {
+                            val read = raf.read(buf, totalRead, remaining - totalRead)
+                            if (read <= 0) break
+                            totalRead += read
+                        }
+                        if (totalRead > 0) md.update(buf, 0, totalRead)
                     }
                 }
             }

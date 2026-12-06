@@ -108,14 +108,22 @@ class InnerTubeStreamResolver(
             setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
         }
 
-        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-        if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        return InnerTubeStreamParser.parsePlayerResponse(
-            videoId = videoId,
-            json = body,
-            userAgent = profile.userAgent,
-            clientName = profile.clientName
-        )
+        return try {
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                runCatching { conn.errorStream?.close() }
+                return null
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            InnerTubeStreamParser.parsePlayerResponse(
+                videoId = videoId,
+                json = body,
+                userAgent = profile.userAgent,
+                clientName = profile.clientName
+            )
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
+        }
     }
 }
