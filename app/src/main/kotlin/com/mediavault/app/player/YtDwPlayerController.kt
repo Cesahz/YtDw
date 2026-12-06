@@ -879,6 +879,18 @@ class YtDwPlayerController(
         _uiState.update { it.copy(equalizerPreset = preset) }
         mainScope.launch {
             val player = exoPlayer
+            val wasOffload = lastOffloadModeApplied ==
+                TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+            // Desactivar Audio Offload ANTES de adjuntar Equalizer/BassBoost para evitar saturación
+            // del buffer en transición de hardware DSP a software AudioEffect.
+            player?.let { updateAudioOffloadPolicy(it, eq = preset) }
+            if (wasOffload && preset != AudioEqualizerPreset.NORMAL && player != null) {
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                delay(60L)
+                if (player.isPlaying && player.playbackState == Player.STATE_READY) {
+                    player.seekTo(resumePos)
+                }
+            }
             val sessionId = player?.audioSessionId ?: 0
             if (sessionId > 0) {
                 enhancerController.attachToSession(sessionId, preset)
@@ -886,7 +898,6 @@ class YtDwPlayerController(
             } else {
                 enhancerController.applyPreset(preset)
             }
-            player?.let { updateAudioOffloadPolicy(it, eq = preset) }
         }
     }
 

@@ -102,9 +102,9 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -165,6 +165,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.mediavault.app.R
+import com.mediavault.app.data.LyricsCandidate
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.player.AudioEqualizerPreset
 import com.mediavault.app.player.PlayerUiState
@@ -426,6 +427,8 @@ fun PlayerOverlay(
     lyricsState: TrackLyricsUiState = TrackLyricsUiState(),
     onLoadLyrics: (PlayableTrack, Boolean) -> Unit = { _, _ -> },
     onRetryOnlineLyrics: (PlayableTrack) -> Unit = { onLoadLyrics(it, true) },
+    onSearchLyricsCandidates: (PlayableTrack) -> Unit = {},
+    onSelectLyricsCandidate: (PlayableTrack, LyricsCandidate) -> Unit = { _, _ -> },
     onSaveManualLyrics: (PlayableTrack, String) -> Unit = { _, _ -> },
     onCollapse: () -> Unit,
     onClose: () -> Unit,
@@ -556,6 +559,8 @@ fun PlayerOverlay(
                     lyricsState = lyricsState,
                     onLoadLyrics = { allowOnline -> onLoadLyrics(track, allowOnline) },
                     onRetryOnlineLyrics = { onRetryOnlineLyrics(track) },
+                    onSearchLyricsCandidates = { onSearchLyricsCandidates(track) },
+                    onSelectLyricsCandidate = { candidate -> onSelectLyricsCandidate(track, candidate) },
                     onSaveManualLyrics = { raw -> onSaveManualLyrics(track, raw) },
                     backgroundPaused = anyModalOpen,
                     reduceAnimations = reduceAnimations,
@@ -1631,6 +1636,8 @@ private fun AudioMusicPlayerStage(
     lyricsState: TrackLyricsUiState,
     onLoadLyrics: (Boolean) -> Unit,
     onRetryOnlineLyrics: () -> Unit,
+    onSearchLyricsCandidates: () -> Unit,
+    onSelectLyricsCandidate: (LyricsCandidate) -> Unit,
     onSaveManualLyrics: (String) -> Unit,
     backgroundPaused: Boolean,
     reduceAnimations: Boolean,
@@ -1882,6 +1889,8 @@ private fun AudioMusicPlayerStage(
                             onSeekTo = onSeekTo,
                             onCloseLyrics = { showLyricsView = false },
                             onRetryOnline = onRetryOnlineLyrics,
+                            onSearchCandidates = onSearchLyricsCandidates,
+                            onSelectCandidate = onSelectLyricsCandidate,
                             onEditLyrics = {
                                 editLyricsDraft = lyricsState.loaded?.rawText.orEmpty()
                                 showEditLyricsDialog = true
@@ -4002,6 +4011,8 @@ private fun ImmersiveLyricsStage(
     onSeekTo: (Long) -> Unit,
     onCloseLyrics: () -> Unit,
     onRetryOnline: () -> Unit,
+    onSearchCandidates: () -> Unit,
+    onSelectCandidate: (LyricsCandidate) -> Unit,
     onEditLyrics: () -> Unit
 ) {
     val positionMs = if (positionMsFlow != null) {
@@ -4012,6 +4023,7 @@ private fun ImmersiveLyricsStage(
     val loaded = lyricsState.loaded
     val listState = rememberLazyListState()
     var lastManualScrollElapsedMs by remember { mutableStateOf(0L) }
+    var showCandidatePicker by remember(lyricsState.trackId) { mutableStateOf(false) }
     val activeIdx = remember(loaded, positionMs) {
         val lines = loaded?.parsed?.syncedLines.orEmpty()
         if (lines.isEmpty()) -1 else LyricsParser.findActiveLineIndex(lines, positionMs)
@@ -4051,7 +4063,11 @@ private fun ImmersiveLyricsStage(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${loaded?.sourceLabel ?: "Letras"} • Toca para ver portada",
+                    text = if (showCandidatePicker) {
+                        "Elegir versión de letra"
+                    } else {
+                        "${loaded?.sourceLabel ?: "Letras"} • Toca para ver portada"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = accentColor,
@@ -4059,8 +4075,29 @@ private fun ImmersiveLyricsStage(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = onRetryOnline, modifier = Modifier.size(34.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(
+                        onClick = {
+                            val opening = !showCandidatePicker
+                            showCandidatePicker = opening
+                            if (opening) onSearchCandidates()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Elegir otra letra",
+                            tint = if (showCandidatePicker) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            showCandidatePicker = false
+                            onRetryOnline()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Buscar letra",
@@ -4082,6 +4119,102 @@ private fun ImmersiveLyricsStage(
             Spacer(Modifier.height(6.dp))
 
             when {
+                showCandidatePicker -> {
+                    when {
+                        lyricsState.isSearchingCandidates -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp)
+                                    Text(
+                                        text = "Buscando versiones disponibles...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        lyricsState.candidates.isEmpty() -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "No se encontraron candidatos para esta pista",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        OutlinedButton(onClick = { showCandidatePicker = false }) {
+                                            Text("Volver")
+                                        }
+                                        FilledTonalButton(onClick = onEditLyrics) {
+                                            Text("Pegar letra")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 6.dp)
+                            ) {
+                                items(lyricsState.candidates, key = { it.id }) { cand ->
+                                    val durLabel = if (cand.durationSec > 0) {
+                                        "%d:%02d".format(cand.durationSec / 60, cand.durationSec % 60)
+                                    } else {
+                                        null
+                                    }
+                                    val subtitle = listOfNotNull(
+                                        cand.artistName.takeIf { it.isNotBlank() },
+                                        durLabel,
+                                        if (cand.isSynced) "Sincronizada" else "Texto"
+                                    ).joinToString(" • ")
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                showCandidatePicker = false
+                                                onSelectCandidate(cand)
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = cand.trackName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (cand.isSynced) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 lyricsState.isLoading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
@@ -4158,9 +4291,12 @@ private fun ImmersiveLyricsStage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = onRetryOnline) {
-                                    Text("Reintentar")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    showCandidatePicker = true
+                                    onSearchCandidates()
+                                }) {
+                                    Text("Elegir versión")
                                 }
                                 FilledTonalButton(onClick = onEditLyrics) {
                                     Text("Pegar letra")

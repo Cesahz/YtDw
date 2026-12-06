@@ -25,6 +25,7 @@ import com.mediavault.app.data.ListeningEventEntity
 import com.mediavault.app.data.LocalFileTransferSummary
 import com.mediavault.app.data.LocalMediaMetadataEntity
 import com.mediavault.app.data.LoadedLyrics
+import com.mediavault.app.data.LyricsCandidate
 import com.mediavault.app.data.MappedFolderEntity
 import com.mediavault.app.data.PlaylistEntryEntity
 import com.mediavault.app.data.ThemeMode
@@ -163,7 +164,9 @@ data class TrackLyricsUiState(
     val trackId: String = "",
     val isLoading: Boolean = false,
     val loaded: LoadedLyrics? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val candidates: List<LyricsCandidate> = emptyList(),
+    val isSearchingCandidates: Boolean = false
 )
 
 enum class ImportItemBucket {
@@ -884,6 +887,76 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         loadLyricsForTrack(track = track, allowOnline = true, forceRefresh = true)
     }
 
+    fun searchLyricsCandidatesForTrack(track: PlayableTrack) {
+        val localPath = track.sourceUri.takeIf { track.isLocal }
+        val trackKey = localPath ?: track.id
+        val cleanedArtist = track.subtitle
+            .substringBefore(" • ")
+            .trim()
+            .takeIf {
+                it.isNotBlank() &&
+                    it != track.folderName &&
+                    !it.equals("Clips", ignoreCase = true) &&
+                    !it.equals("General", ignoreCase = true) &&
+                    !it.contains("archivo externo", ignoreCase = true)
+            }
+        _lyricsState.update {
+            it.copy(trackId = trackKey, isSearchingCandidates = true)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = runCatching {
+                app.lyricsRepo.searchCandidates(
+                    title = track.title,
+                    artist = cleanedArtist,
+                    durationMs = playerState.value.durationMs
+                )
+            }.getOrDefault(emptyList())
+            _lyricsState.update { cur ->
+                if (cur.trackId == trackKey) {
+                    cur.copy(isSearchingCandidates = false, candidates = found)
+                } else {
+                    cur
+                }
+            }
+            if (found.isEmpty()) {
+                _feedbackMessage.value = "No se encontraron versiones alternativas de letra"
+            }
+        }
+    }
+
+    fun selectLyricsCandidateForTrack(track: PlayableTrack, candidate: LyricsCandidate) {
+        val localPath = track.sourceUri.takeIf { track.isLocal }
+        val trackKey = localPath ?: track.id
+        val cleanedArtist = track.subtitle
+            .substringBefore(" • ")
+            .trim()
+            .takeIf {
+                it.isNotBlank() &&
+                    it != track.folderName &&
+                    !it.equals("Clips", ignoreCase = true) &&
+                    !it.equals("General", ignoreCase = true)
+            }
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = app.lyricsRepo.saveSelectedCandidate(
+                filePath = localPath,
+                title = track.title,
+                artist = cleanedArtist,
+                candidate = candidate
+            )
+            if (saved != null) {
+                _lyricsState.update { cur ->
+                    cur.copy(
+                        trackId = trackKey,
+                        isLoading = false,
+                        loaded = saved,
+                        errorMessage = null
+                    )
+                }
+                _feedbackMessage.value = "Letra actualizada: ${candidate.artistName.ifBlank { candidate.trackName }}"
+            }
+        }
+    }
+
     fun saveManualLyricsForTrack(track: PlayableTrack, rawLyrics: String) {
         val localPath = track.sourceUri.takeIf { track.isLocal }
         val trackKey = localPath ?: track.id
@@ -1221,22 +1294,34 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
      * y usa `yt-dlp --download-sections` como respaldo automático.
      */
     fun downloadOnlineClip(track: PlayableTrack, mode: MediaMode, clipRange: ClipRange) {
+        if (!ensureStoragePermissionForDownload()) return
         val url = track.originalUrl ?: return
-        val canUseDirectStream = !track.isLocal &&
-            (track.sourceUri.startsWith("http://") || track.sourceUri.startsWith("https://")) &&
-            (mode == MediaMode.AUDIO || track.isVideo)
+        val resolved = playerState.value.resolvedStream
+        // Solo usar recorte directo por FFmpeg cuando disponemos de un stream único compatible:
+        // - Audio: stream de audio directo o muxed (jamás un stream video-only DASH).
+        // - Video: únicamente stream muxed con audio integrado; en DASH separado ir directo a yt-dlp.
+        val directStreamUrl = when (mode) {
+            MediaMode.AUDIO -> resolved?.bestAudio?.url
+                ?: resolved?.muxedFallbackUrl
+                ?: track.sourceUri.takeIf {
+                    !track.isLocal && !track.isVideo &&
+                        (it.startsWith("http://") || it.startsWith("https://"))
+                }
+            MediaMode.VIDEO -> resolved?.muxedFallbackUrl
+        }?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
 
         viewModelScope.launch(Dispatchers.IO) {
-            if (canUseDirectStream) {
+            if (directStreamUrl != null) {
                 _feedbackMessage.value = "Recortando clip (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})..."
                 val directResult = app.engineBridge.trimDirectStreamToClip(
-                    streamUrl = track.sourceUri,
+                    streamUrl = directStreamUrl,
                     mode = mode,
                     clipRange = clipRange,
                     sourceTitle = track.title,
                     originalUrl = url,
                     sourceVideoId = track.videoId,
-                    thumbnailUrl = track.thumbnailUrl
+                    thumbnailUrl = track.thumbnailUrl,
+                    userAgent = resolved?.userAgent
                 )
                 if (directResult.isSuccess) {
                     val savedFile = directResult.getOrNull()
@@ -1252,13 +1337,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 clipRange = clipRange
             )
             val clipLabel = clipRange.customTitle?.takeIf { it.isNotBlank() } ?: "${track.title} (clip)"
-            app.enqueueDownloads(
+            val enqueued = app.enqueueDownloads(
                 urls = listOf(url),
                 config = clipConfig,
                 bypassArchive = true,
                 prefilledMeta = mapOf(url to (clipLabel to track.thumbnailUrl))
             )
-            _feedbackMessage.value = "Clip enviado a la cola (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})"
+            _feedbackMessage.value = if (enqueued > 0) {
+                "Clip enviado a la cola (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})"
+            } else {
+                "Este clip ya está en la cola de descargas"
+            }
         }
     }
 
@@ -3007,6 +3096,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val _coverScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
     val coverScanProgress: StateFlow<Pair<Int, Int>> = _coverScanProgress.asStateFlow()
 
+    private val _isScanningMissingLyrics = MutableStateFlow(false)
+    val isScanningMissingLyrics: StateFlow<Boolean> = _isScanningMissingLyrics.asStateFlow()
+    private val _lyricsScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
+    val lyricsScanProgress: StateFlow<Pair<Int, Int>> = _lyricsScanProgress.asStateFlow()
+
     fun openSpotifyImporter(initialUrl: String = "") {
         val cleanUrl = initialUrl.trim()
         _spotifyImportState.value = SpotifyImportUiState(
@@ -3782,6 +3876,65 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isScanningMissingCovers.value = false
                 _coverScanProgress.value = 0 to 0
+            }
+        }
+    }
+
+    fun scanMissingLyrics() {
+        if (_isScanningMissingLyrics.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isScanningMissingLyrics.value = true
+            try {
+                val audioItems = _libraryState.value.items.filter { item ->
+                    item.mode == MediaMode.AUDIO &&
+                        !MetadataCleaner.isRawOrUnidentifiedName(item.displayTitle)
+                }
+                val missing = audioItems.filter { item ->
+                    !app.lyricsRepo.hasLocalOrCachedLyrics(
+                        filePath = item.path,
+                        title = item.displayTitle,
+                        artist = item.artist
+                    )
+                }
+                if (missing.isEmpty()) {
+                    _feedbackMessage.value = "Todas tus canciones identificadas ya tienen letra guardada"
+                    return@launch
+                }
+                _lyricsScanProgress.value = 0 to missing.size
+                val sem = Semaphore(2)
+                val doneCounter = java.util.concurrent.atomic.AtomicInteger(0)
+                val foundCounter = java.util.concurrent.atomic.AtomicInteger(0)
+
+                missing.map { item ->
+                    async {
+                        sem.withPermit {
+                            val loaded = runCatching {
+                                app.lyricsRepo.loadLyrics(
+                                    filePath = item.path,
+                                    title = item.displayTitle,
+                                    artist = item.artist?.takeIf { it.isNotBlank() && it != item.folderName },
+                                    durationMs = item.durationMs,
+                                    allowOnlineLookup = true,
+                                    forceRefresh = false
+                                )
+                            }.getOrNull()
+                            if (loaded != null) {
+                                foundCounter.incrementAndGet()
+                            }
+                            _lyricsScanProgress.value = doneCounter.incrementAndGet() to missing.size
+                        }
+                    }
+                }.awaitAll()
+
+                val found = foundCounter.get()
+                _feedbackMessage.value = if (found > 0) {
+                    "$found letra(s) verificada(s) guardada(s) en tu Bóveda"
+                } else {
+                    "No se encontraron coincidencias exactas nuevas de letras"
+                }
+            } finally {
+                _isScanningMissingLyrics.value = false
+                _lyricsScanProgress.value = 0 to 0
             }
         }
     }

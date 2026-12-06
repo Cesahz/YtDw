@@ -571,7 +571,8 @@ class AndroidEngineBridge(
         sourceTitle: String,
         originalUrl: String? = null,
         sourceVideoId: String? = null,
-        thumbnailUrl: String? = null
+        thumbnailUrl: String? = null,
+        userAgent: String? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         ensureInitialized()
         if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) {
@@ -598,25 +599,66 @@ class AndroidEngineBridge(
         val startArg = ClipRange.formatTimestamp(clipRange.startSeconds)
         val durationArg = clipRange.durationSeconds.toString()
 
-        val primaryArgs = if (mode == MediaMode.AUDIO) {
-            listOf(
-                ffmpegBin.absolutePath, "-y", "-loglevel", "error",
-                "-ss", startArg, "-i", streamUrl,
-                "-t", durationArg, "-vn", "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart",
-                outFile.absolutePath
-            )
-        } else {
-            listOf(
-                ffmpegBin.absolutePath, "-y", "-loglevel", "error",
-                "-ss", startArg, "-i", streamUrl,
-                "-t", durationArg, "-c", "copy",
-                "-movflags", "+faststart",
-                outFile.absolutePath
-            )
+        val httpHeaderArgs = buildList {
+            add("-rw_timeout")
+            add("10000000")
+            userAgent?.trim()?.takeIf { it.isNotEmpty() }?.let { ua ->
+                add("-user_agent")
+                add(ua)
+            }
         }
 
-        val (code, errOut) = runFfmpegCancellable(primaryArgs)
+        val primaryArgs = if (mode == MediaMode.AUDIO) {
+            buildList {
+                add(ffmpegBin.absolutePath)
+                add("-y")
+                add("-loglevel")
+                add("error")
+                addAll(httpHeaderArgs)
+                add("-ss")
+                add(startArg)
+                add("-i")
+                add(streamUrl)
+                add("-t")
+                add(durationArg)
+                add("-vn")
+                add("-c:a")
+                add("aac")
+                add("-b:a")
+                add("192k")
+                add("-movflags")
+                add("+faststart")
+                add(outFile.absolutePath)
+            }
+        } else {
+            buildList {
+                add(ffmpegBin.absolutePath)
+                add("-y")
+                add("-loglevel")
+                add("error")
+                addAll(httpHeaderArgs)
+                add("-ss")
+                add(startArg)
+                add("-i")
+                add(streamUrl)
+                add("-t")
+                add(durationArg)
+                add("-c")
+                add("copy")
+                add("-movflags")
+                add("+faststart")
+                add(outFile.absolutePath)
+            }
+        }
+
+        val runRes = runCatching { runFfmpegCancellable(primaryArgs, timeoutMs = 25_000L) }
+        val (code, errOut) = runRes.getOrElse { ex ->
+            if (ex is CancellationException) throw ex
+            outFile.delete()
+            val msg = ex.message ?: "Error ejecutando FFmpeg en stream"
+            diagnosticLogger?.log("CLIP_STREAM", "Fallback a yt-dlp para clip online: $msg")
+            return@withContext Result.failure(ex)
+        }
         if (code != 0 || !outFile.isFile || outFile.length() < 1024L) {
             outFile.delete()
             val msg = errOut.ifBlank { "FFmpeg stream trim exit $code" }

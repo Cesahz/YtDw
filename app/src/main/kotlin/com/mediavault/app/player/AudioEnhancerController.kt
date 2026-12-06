@@ -113,9 +113,9 @@ class AudioEnhancerController {
     }
 
     private fun bassStrengthForPreset(preset: AudioEqualizerPreset): Short = when (preset) {
-        AudioEqualizerPreset.BASS_BOOST -> 380
-        AudioEqualizerPreset.ELECTRONIC -> 260
-        AudioEqualizerPreset.DYNAMIC -> 180
+        AudioEqualizerPreset.BASS_BOOST -> 240
+        AudioEqualizerPreset.ELECTRONIC -> 180
+        AudioEqualizerPreset.DYNAMIC -> 120
         else -> 0
     }
 
@@ -132,39 +132,39 @@ class AudioEnhancerController {
         return when (preset) {
             AudioEqualizerPreset.NORMAL -> 0
             AudioEqualizerPreset.BASS_BOOST -> when {
-                centerHz < 120 -> 500
-                centerHz < 350 -> 350
-                centerHz < 1_200 -> 50
-                centerHz < 4_500 -> 100
-                else -> 180
+                centerHz < 120 -> 320
+                centerHz < 350 -> 180
+                centerHz < 1_200 -> -80
+                centerHz < 4_500 -> -40
+                else -> 60
             }
             AudioEqualizerPreset.VOCALS -> when {
-                centerHz < 120 -> -180
-                centerHz < 350 -> -80
-                centerHz < 1_500 -> 320
-                centerHz < 4_500 -> 280
-                else -> 120
+                centerHz < 120 -> -220
+                centerHz < 350 -> -100
+                centerHz < 1_500 -> 260
+                centerHz < 4_500 -> 220
+                else -> 60
             }
             AudioEqualizerPreset.ACOUSTIC -> when {
-                centerHz < 120 -> 220
-                centerHz < 350 -> 140
-                centerHz < 1_500 -> 120
-                centerHz < 4_500 -> 220
-                else -> 260
+                centerHz < 120 -> 150
+                centerHz < 350 -> 90
+                centerHz < 1_500 -> 60
+                centerHz < 4_500 -> 160
+                else -> 180
             }
             AudioEqualizerPreset.ELECTRONIC -> when {
-                centerHz < 120 -> 450
-                centerHz < 350 -> 260
-                centerHz < 1_500 -> -140
-                centerHz < 4_500 -> 240
-                else -> 400
+                centerHz < 120 -> 300
+                centerHz < 350 -> 120
+                centerHz < 1_500 -> -180
+                centerHz < 4_500 -> 140
+                else -> 260
             }
             AudioEqualizerPreset.DYNAMIC -> when {
-                centerHz < 120 -> 280
-                centerHz < 350 -> 150
-                centerHz < 1_500 -> 180
-                centerHz < 4_500 -> 260
-                else -> 300
+                centerHz < 120 -> 200
+                centerHz < 350 -> 80
+                centerHz < 1_500 -> 100
+                centerHz < 4_500 -> 180
+                else -> 200
             }
         }
     }

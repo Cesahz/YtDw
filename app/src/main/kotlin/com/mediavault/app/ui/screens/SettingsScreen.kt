@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -160,6 +161,9 @@ fun SettingsScreen(
     isScanningMissingCovers: Boolean = false,
     coverScanProgress: Pair<Int, Int> = 0 to 0,
     onScanMissingHdCovers: () -> Unit = {},
+    isScanningMissingLyrics: Boolean = false,
+    lyricsScanProgress: Pair<Int, Int> = 0 to 0,
+    onScanMissingLyrics: () -> Unit = {},
     listeningStats: ListeningStatsSummary = ListeningStatsSummary(StatsTimeWindow.ALL_TIME),
     selectedStatsWindow: StatsTimeWindow = StatsTimeWindow.ALL_TIME,
     onSelectStatsWindow: (StatsTimeWindow) -> Unit = {},
@@ -238,6 +242,9 @@ fun SettingsScreen(
                     coverScanProgress = coverScanProgress,
                     onUpdateConfig = onUpdateConfig,
                     onScanMissingHdCovers = onScanMissingHdCovers,
+                    isScanningMissingLyrics = isScanningMissingLyrics,
+                    lyricsScanProgress = lyricsScanProgress,
+                    onScanMissingLyrics = onScanMissingLyrics,
                     onBack = { onSelectSection(SettingsSection.HUB) }
                 )
 
@@ -422,7 +429,7 @@ private fun SettingsHub(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "SponsorBlock • Normalización de volumen • Portadas HD",
+                    text = "SponsorBlock • Normalización • Portadas HD • Letras",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -616,6 +623,9 @@ private fun AddonsSubScreen(
     coverScanProgress: Pair<Int, Int>,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onScanMissingHdCovers: () -> Unit,
+    isScanningMissingLyrics: Boolean = false,
+    lyricsScanProgress: Pair<Int, Int> = 0 to 0,
+    onScanMissingLyrics: () -> Unit = {},
     onBack: () -> Unit
 ) {
     SubScreenHeader(title = "Complementos", onBack = onBack)
@@ -685,6 +695,43 @@ private fun AddonsSubScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(if (isScanningMissingCovers) "Buscando portadas HD..." else "Buscar portadas faltantes en Bóveda")
+        }
+    }
+
+    SectionCard(
+        title = "Escáner de letras bajo demanda",
+        icon = Icons.Rounded.Lyrics
+    ) {
+        Text(
+            text = "Busca letras sincronizadas únicamente para las canciones de tu Bóveda que aún no tienen letra guardada, aplicando verificación estricta por artista y duración.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isScanningMissingLyrics) {
+            Spacer(Modifier.height(10.dp))
+            val (done, total) = lyricsScanProgress
+            if (total > 0) {
+                LinearProgressIndicator(
+                    progress = { (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Analizando $done de $total pista(s)...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(
+            onClick = onScanMissingLyrics,
+            enabled = !isScanningMissingLyrics,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (isScanningMissingLyrics) "Buscando letras..." else "Buscar letras faltantes en Bóveda")
         }
     }
 }

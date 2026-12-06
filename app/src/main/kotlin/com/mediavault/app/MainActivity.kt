@@ -864,6 +864,8 @@ private fun SettingsRoute(
     val excludeNoisyFolders by viewModel.excludeNoisyFolders.collectAsStateWithLifecycle()
     val isScanningMissingCovers by viewModel.isScanningMissingCovers.collectAsStateWithLifecycle()
     val coverScanProgress by viewModel.coverScanProgress.collectAsStateWithLifecycle()
+    val isScanningMissingLyrics by viewModel.isScanningMissingLyrics.collectAsStateWithLifecycle()
+    val lyricsScanProgress by viewModel.lyricsScanProgress.collectAsStateWithLifecycle()
     val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
     val statsWindow by viewModel.statsWindow.collectAsStateWithLifecycle()
     val cloudSyncEnabled by viewModel.cloudSyncEnabled.collectAsStateWithLifecycle()
@@ -934,6 +936,9 @@ private fun SettingsRoute(
         isScanningMissingCovers = isScanningMissingCovers,
         coverScanProgress = coverScanProgress,
         onScanMissingHdCovers = viewModel::scanMissingHdCovers,
+        isScanningMissingLyrics = isScanningMissingLyrics,
+        lyricsScanProgress = lyricsScanProgress,
+        onScanMissingLyrics = viewModel::scanMissingLyrics,
         listeningStats = listeningStats,
         selectedStatsWindow = statsWindow,
         onSelectStatsWindow = viewModel::setStatsWindow,
@@ -1012,6 +1017,8 @@ private fun PlayerOverlayHost(
         lyricsState = lyricsState,
         onLoadLyrics = viewModel::loadLyricsForTrack,
         onRetryOnlineLyrics = viewModel::retryOnlineLyricsForTrack,
+        onSearchLyricsCandidates = viewModel::searchLyricsCandidatesForTrack,
+        onSelectLyricsCandidate = viewModel::selectLyricsCandidateForTrack,
         onSaveManualLyrics = viewModel::saveManualLyricsForTrack,
         onCollapse = { viewModel.setPlayerExpanded(false) },
         onClose = viewModel::closePlayer,
