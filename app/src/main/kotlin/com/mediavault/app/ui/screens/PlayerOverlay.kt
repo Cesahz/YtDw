@@ -1,11 +1,13 @@
 package com.mediavault.app.ui.screens
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.view.LayoutInflater
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -234,14 +236,6 @@ fun MiniPlayerBar(
         modifier = modifier
     ) {
         if (track != null) {
-            val livePositionMs = if (positionMsFlow != null) {
-                positionMsFlow.collectAsStateWithLifecycle().value
-            } else {
-                playerState.positionMs
-            }
-            val progress = if (playerState.durationMs > 0L) {
-                (livePositionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
-            } else 0f
             val canSkipNext = playerState.queueState.hasNext || (!track.isLocal && playerState.relatedVideos.isNotEmpty())
             val latestCanNext by rememberUpdatedState(canSkipNext)
             val latestIsLocal by rememberUpdatedState(track.isLocal)
@@ -369,22 +363,43 @@ fun MiniPlayerBar(
                         }
                     }
 
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 5.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
-                        strokeCap = StrokeCap.Round
+                    MiniPlayerProgressLine(
+                        positionMsFlow = positionMsFlow,
+                        fallbackPositionMs = playerState.positionMs,
+                        durationMs = playerState.durationMs
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressLine(
+    positionMsFlow: StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    durationMs: Long
+) {
+    val livePos = if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
+    val progress = if (durationMs > 0L) {
+        (livePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 5.dp)
+            .height(2.5.dp)
+            .clip(CircleShape),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+        strokeCap = StrokeCap.Round
+    )
 }
 
 /**
@@ -399,6 +414,7 @@ fun MiniPlayerBar(
 fun PlayerOverlay(
     playerState: PlayerUiState,
     positionMsFlow: StateFlow<Long>? = null,
+    sleepTimerRemainingSecondsFlow: StateFlow<Long>? = null,
     exoPlayer: ExoPlayer?,
     reduceAnimations: Boolean = false,
     useOriginalCoverAspect: Boolean = false,
@@ -409,6 +425,7 @@ fun PlayerOverlay(
     playlists: List<UserPlaylistUi> = emptyList(),
     lyricsState: TrackLyricsUiState = TrackLyricsUiState(),
     onLoadLyrics: (PlayableTrack, Boolean) -> Unit = { _, _ -> },
+    onRetryOnlineLyrics: (PlayableTrack) -> Unit = { onLoadLyrics(it, true) },
     onSaveManualLyrics: (PlayableTrack, String) -> Unit = { _, _ -> },
     onCollapse: () -> Unit,
     onClose: () -> Unit,
@@ -446,11 +463,6 @@ fun PlayerOverlay(
 ) {
     val track = playerState.currentTrack
     val visible = track != null && playerState.isExpanded
-    val livePositionMs = if (visible && positionMsFlow != null) {
-        positionMsFlow.collectAsStateWithLifecycle().value
-    } else {
-        playerState.positionMs
-    }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showClipTrimmerSheet by remember { mutableStateOf(false) }
@@ -460,18 +472,18 @@ fun PlayerOverlay(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showAudioToolsSheet by remember { mutableStateOf(false) }
     var showVideoSpeedSheet by remember { mutableStateOf(false) }
+    val anyModalOpen = showQualitySheet ||
+        showDownloadSheet ||
+        showClipTrimmerSheet ||
+        showOfflineOptionsSheet ||
+        showAudioQueueSheet ||
+        showSleepTimerSheet ||
+        showAudioToolsSheet ||
+        showVideoSpeedSheet
 
     LaunchedEffect(showClipTrimmerSheet) {
         if (!showClipTrimmerSheet) {
             previewLoopRange = null
-        }
-    }
-
-    LaunchedEffect(livePositionMs, previewLoopRange, showClipTrimmerSheet) {
-        val range = previewLoopRange ?: return@LaunchedEffect
-        if (!showClipTrimmerSheet) return@LaunchedEffect
-        if (livePositionMs >= range.second) {
-            onSeekTo(range.first)
         }
     }
 
@@ -506,12 +518,14 @@ fun PlayerOverlay(
                 YouTubeStyleVideoStage(
                     track = track,
                     playerState = playerState,
-                    positionMs = livePositionMs,
+                    positionMsFlow = positionMsFlow,
+                    sleepTimerRemainingSecondsFlow = sleepTimerRemainingSecondsFlow,
                     exoPlayer = exoPlayer,
                     isFullscreen = playerState.isFullscreenVideo,
                     attachVideoSurface = !showClipTrimmerSheet,
-                    backgroundPaused = showClipTrimmerSheet || playerState.isFullscreenVideo,
+                    backgroundPaused = anyModalOpen || playerState.isFullscreenVideo,
                     reduceAnimations = reduceAnimations,
+                    useOriginalCoverAspect = useOriginalCoverAspect,
                     onCollapse = onCollapse,
                     onClose = onClose,
                     onTogglePlayPause = onTogglePlayPause,
@@ -536,12 +550,14 @@ fun PlayerOverlay(
                 AudioMusicPlayerStage(
                     track = track,
                     playerState = playerState,
-                    positionMs = livePositionMs,
+                    positionMsFlow = positionMsFlow,
+                    sleepTimerRemainingSecondsFlow = sleepTimerRemainingSecondsFlow,
                     isFavorite = track.isLocal && !track.isEphemeral && track.sourceUri in favoritePaths,
                     lyricsState = lyricsState,
                     onLoadLyrics = { allowOnline -> onLoadLyrics(track, allowOnline) },
+                    onRetryOnlineLyrics = { onRetryOnlineLyrics(track) },
                     onSaveManualLyrics = { raw -> onSaveManualLyrics(track, raw) },
-                    backgroundPaused = showClipTrimmerSheet,
+                    backgroundPaused = anyModalOpen,
                     reduceAnimations = reduceAnimations,
                     useOriginalCoverAspect = useOriginalCoverAspect,
                     onCollapse = onCollapse,
@@ -568,7 +584,7 @@ fun PlayerOverlay(
         }
     }
 
-    // Hoja desplegable amplia con cola de reproducción de arrastre largo + auto-scroll
+    // Hoja desplegable amplia con cola de reproducción de arrastre largo + apertura en pista actual
     if (showAudioQueueSheet && track != null && track.isLocal) {
         ModalBottomSheet(
             onDismissRequest = { showAudioQueueSheet = false },
@@ -576,7 +592,8 @@ fun PlayerOverlay(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             val ordered = playerState.queueState.orderedTracks
-            val queueListState = rememberLazyListState()
+            val initialQueueIdx = (playerState.queueState.orderPosition - 1).coerceAtLeast(0)
+            val queueListState = rememberLazyListState(initialFirstVisibleItemIndex = initialQueueIdx)
             val dragState = rememberQueueDragDropState(
                 listState = queueListState,
                 itemCount = ordered.size,
@@ -615,7 +632,10 @@ fun PlayerOverlay(
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    itemsIndexed(ordered, key = { _, item -> item.id }) { index, qTrack ->
+                    itemsIndexed(
+                        ordered,
+                        key = { idx, item -> "${playerState.queueState.playOrder.getOrNull(idx) ?: idx}_${item.id}" }
+                    ) { index, qTrack ->
                         ReorderableQueueRow(
                             index = index,
                             track = qTrack,
@@ -727,6 +747,17 @@ fun PlayerOverlay(
 
     // Estudio de clips en pantalla completa (online y local) sin ventanas encima del video
     if (showClipTrimmerSheet && track != null) {
+        val trimmerPosMs = if (positionMsFlow != null) {
+            positionMsFlow.collectAsStateWithLifecycle().value
+        } else {
+            playerState.positionMs
+        }
+        LaunchedEffect(trimmerPosMs, previewLoopRange) {
+            val range = previewLoopRange ?: return@LaunchedEffect
+            if (trimmerPosMs >= range.second) {
+                onSeekTo(range.first)
+            }
+        }
         val durationSec = (playerState.durationMs / 1000L).coerceAtLeast(30L)
         ClipTrimmerBottomSheet(
             sourceTitle = track.title,
@@ -738,7 +769,7 @@ fun PlayerOverlay(
             coverPath = track.thumbnailUrl,
             externalExoPlayer = exoPlayer,
             isSourceVideo = track.isVideo,
-            currentPositionMs = livePositionMs,
+            currentPositionMs = trimmerPosMs,
             isPlayingExternal = playerState.isPlaying,
             isPreviewLooping = previewLoopRange != null,
             onSeekPreviewTo = onSeekTo,
@@ -812,6 +843,7 @@ fun PlayerOverlay(
     if (showSleepTimerSheet && track != null) {
         SleepTimerBottomSheet(
             sleepTimer = playerState.sleepTimer,
+            sleepTimerRemainingSecondsFlow = sleepTimerRemainingSecondsFlow,
             onDismiss = { showSleepTimerSheet = false },
             onSelectMinutes = { mins ->
                 showSleepTimerSheet = false
@@ -858,11 +890,13 @@ fun PlayerOverlay(
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun YouTubeStyleVideoStage(
     track: PlayableTrack,
     playerState: PlayerUiState,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>?,
+    sleepTimerRemainingSecondsFlow: StateFlow<Long>?,
     exoPlayer: ExoPlayer?,
     isFullscreen: Boolean,
     attachVideoSurface: Boolean,
@@ -895,7 +929,6 @@ private fun YouTubeStyleVideoStage(
 
     var controlsVisible by remember(track.id) { mutableStateOf(true) }
     var dragging by remember(track.id) { mutableStateOf(false) }
-    var dragPos by remember(track.id) { mutableFloatStateOf(0f) }
     var videoBoxSize by remember { mutableStateOf(IntSize.Zero) }
     var videoDragDownY by remember(track.id) { mutableFloatStateOf(0f) }
 
@@ -935,7 +968,6 @@ private fun YouTubeStyleVideoStage(
     }
 
     val duration = playerState.durationMs.coerceAtLeast(1L)
-    val sliderPos = if (dragging) dragPos else positionMs.toFloat().coerceIn(0f, duration.toFloat())
     val stageAspect = if (playerState.isVerticalVideo) 1.1f else (16f / 9f)
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val animatedTopInset = lerpDp(statusTopPadding, 0.dp, fullscreenProgress)
@@ -1229,46 +1261,19 @@ private fun YouTubeStyleVideoStage(
 
                         // Barra inferior sobre video: slider integrado en pantalla completa, o tiempo + botón expandir en normal
                         if (isFullscreen) {
-                            Column(
+                            VideoFullscreenSeekSection(
+                                positionMsFlow = positionMsFlow,
+                                fallbackPositionMs = playerState.positionMs,
+                                durationMs = playerState.durationMs,
+                                duration = duration,
+                                enabled = !playerState.isResolvingStream && playerState.durationMs > 0L,
+                                onDraggingChanged = { dragging = it },
+                                onSeekTo = onSeekTo,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .align(Alignment.BottomCenter)
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Slider(
-                                    value = sliderPos,
-                                    onValueChange = {
-                                        dragging = true
-                                        dragPos = it
-                                    },
-                                    onValueChangeFinished = {
-                                        onSeekTo(dragPos.toLong())
-                                        dragging = false
-                                    },
-                                    valueRange = 0f..duration.toFloat(),
-                                    enabled = !playerState.isResolvingStream && playerState.durationMs > 0L,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = MaterialTheme.colorScheme.primary,
-                                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                                    )
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = formatEta(sliderPos.toLong() / 1000L),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = if (playerState.durationMs > 0L) formatEta(duration / 1000L) else "--:--",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = Color.White.copy(alpha = 0.8f)
-                                    )
-                                }
-                            }
+                            )
                         } else {
                             Row(
                                 modifier = Modifier
@@ -1278,11 +1283,10 @@ private fun YouTubeStyleVideoStage(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val durLabel = if (playerState.durationMs > 0L) formatEta(playerState.durationMs / 1000L) else "--:--"
-                                Text(
-                                    text = "${formatEta(sliderPos.toLong() / 1000L)} / $durLabel",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = Color.White
+                                VideoInlineTimeLabel(
+                                    positionMsFlow = positionMsFlow,
+                                    fallbackPositionMs = playerState.positionMs,
+                                    durationMs = playerState.durationMs
                                 )
                                 IconButton(
                                     onClick = { onToggleFullscreen(true) },
@@ -1318,27 +1322,13 @@ private fun YouTubeStyleVideoStage(
                         .navigationBarsPadding()
                         .graphicsLayer { alpha = lowerAlpha }
                 ) {
-                    Slider(
-                        value = sliderPos,
-                        onValueChange = {
-                            dragging = true
-                            dragPos = it
-                        },
-                        onValueChangeFinished = {
-                            onSeekTo(dragPos.toLong())
-                            dragging = false
-                        },
-                        valueRange = 0f..duration.toFloat(),
+                    VideoPortraitSeekSlider(
+                        positionMsFlow = positionMsFlow,
+                        fallbackPositionMs = playerState.positionMs,
+                        duration = duration,
                         enabled = !playerState.isResolvingStream && playerState.durationMs > 0L,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                            .padding(horizontal = 8.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                        )
+                        onDraggingChanged = { dragging = it },
+                        onSeekTo = onSeekTo
                     )
 
                     // Zona inferior desplazable con fondo OLED vivo
@@ -1450,7 +1440,10 @@ private fun YouTubeStyleVideoStage(
                                 onClick = onOpenClipTrimmer
                             )
                             SubtlePlayerActionPill(
-                                label = sleepTimerCompactLabel(playerState.sleepTimer),
+                                label = sleepTimerCompactLabel(
+                                    playerState.sleepTimer,
+                                    sleepTimerRemainingSecondsFlow
+                                ),
                                 icon = Icons.Rounded.Bedtime,
                                 iconTint = if (playerState.sleepTimer.isActive) {
                                     MaterialTheme.colorScheme.primary
@@ -1551,7 +1544,10 @@ private fun YouTubeStyleVideoStage(
                             onClick = onOpenClipTrimmer
                         )
                         SubtlePlayerActionPill(
-                            label = sleepTimerCompactLabel(playerState.sleepTimer),
+                            label = sleepTimerCompactLabel(
+                                playerState.sleepTimer,
+                                sleepTimerRemainingSecondsFlow
+                            ),
                             icon = Icons.Rounded.Bedtime,
                             iconTint = if (playerState.sleepTimer.isActive) {
                                 MaterialTheme.colorScheme.primary
@@ -1600,7 +1596,10 @@ private fun YouTubeStyleVideoStage(
                     }
                 }
 
-                itemsIndexed(orderedQueue, key = { _, item -> item.id }) { index, qTrack ->
+                itemsIndexed(
+                    orderedQueue,
+                    key = { idx, item -> "${playerState.queueState.playOrder.getOrNull(idx) ?: idx}_${item.id}" }
+                ) { index, qTrack ->
                     ReorderableQueueRow(
                         index = index,
                         track = qTrack,
@@ -1626,10 +1625,12 @@ private fun YouTubeStyleVideoStage(
 private fun AudioMusicPlayerStage(
     track: PlayableTrack,
     playerState: PlayerUiState,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>?,
+    sleepTimerRemainingSecondsFlow: StateFlow<Long>?,
     isFavorite: Boolean,
     lyricsState: TrackLyricsUiState,
     onLoadLyrics: (Boolean) -> Unit,
+    onRetryOnlineLyrics: () -> Unit,
     onSaveManualLyrics: (String) -> Unit,
     backgroundPaused: Boolean,
     reduceAnimations: Boolean,
@@ -1659,12 +1660,10 @@ private fun AudioMusicPlayerStage(
     val coverSwipeThresholdPx = with(density) { 72.dp.toPx() }
     val collapseDragThresholdPx = with(density) { 96.dp.toPx() }
 
-    var dragging by remember(track.id) { mutableStateOf(false) }
-    var dragPos by remember(track.id) { mutableFloatStateOf(0f) }
     var coverAccent by remember(track.id) { mutableStateOf<Color?>(null) }
     var coverDragX by remember(track.id) { mutableFloatStateOf(0f) }
     var stageDragDownY by remember(track.id) { mutableFloatStateOf(0f) }
-    var showLyricsView by remember(track.id) { mutableStateOf(false) }
+    var showLyricsView by remember { mutableStateOf(false) }
     var showEditLyricsDialog by remember(track.id) { mutableStateOf(false) }
     var editLyricsDraft by remember(track.id) { mutableStateOf("") }
 
@@ -1685,8 +1684,6 @@ private fun AudioMusicPlayerStage(
         label = "stageDismissY"
     )
 
-    val duration = playerState.durationMs.coerceAtLeast(1L)
-    val sliderPos = if (dragging) dragPos else positionMs.toFloat().coerceIn(0f, duration.toFloat())
     val hasPlaylistControls = track.isLocal && playerState.queueState.tracks.size > 1
     val canSwipeNext = playerState.queueState.hasNext || (!track.isLocal && playerState.relatedVideos.isNotEmpty())
     val latestCanNext by rememberUpdatedState(canSwipeNext)
@@ -1805,7 +1802,9 @@ private fun AudioMusicPlayerStage(
                                     Text(
                                         text = when (playerState.sleepTimer.mode) {
                                             SleepTimerMode.END_OF_TRACK -> "Fin"
-                                            SleepTimerMode.COUNTDOWN -> formatEta(playerState.sleepTimer.remainingSeconds)
+                                            SleepTimerMode.COUNTDOWN -> formatEta(
+                                                rememberLiveSleepSeconds(playerState.sleepTimer, sleepTimerRemainingSecondsFlow)
+                                            )
                                             SleepTimerMode.OFF -> ""
                                         },
                                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -1877,11 +1876,12 @@ private fun AudioMusicPlayerStage(
                     if (showLyricsView) {
                         ImmersiveLyricsStage(
                             lyricsState = lyricsState,
-                            positionMs = positionMs,
+                            positionMsFlow = positionMsFlow,
+                            fallbackPositionMs = playerState.positionMs,
                             accentColor = coverAccent ?: MaterialTheme.colorScheme.primary,
                             onSeekTo = onSeekTo,
                             onCloseLyrics = { showLyricsView = false },
-                            onRetryOnline = { onLoadLyrics(true) },
+                            onRetryOnline = onRetryOnlineLyrics,
                             onEditLyrics = {
                                 editLyricsDraft = lyricsState.loaded?.rawText.orEmpty()
                                 showEditLyricsDialog = true
@@ -1933,6 +1933,7 @@ private fun AudioMusicPlayerStage(
                                         modifier = Modifier.fillMaxSize(),
                                         iconSizeDp = 76,
                                         preserveOriginalAspect = useOriginalCoverAspect,
+                                        maxEdgePx = 640,
                                         onAccentExtracted = { coverAccent = it }
                                     )
                                 } else if (!track.thumbnailUrl.isNullOrBlank()) {
@@ -1941,6 +1942,7 @@ private fun AudioMusicPlayerStage(
                                         mode = MediaMode.AUDIO,
                                         modifier = Modifier.fillMaxSize(),
                                         preserveOriginalAspect = useOriginalCoverAspect,
+                                        maxEdgePx = 640,
                                         onAccentExtracted = { coverAccent = it }
                                     )
                                 } else {
@@ -1981,7 +1983,7 @@ private fun AudioMusicPlayerStage(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Compatible con texto plano o formato sincronizado .lrc ([mm:ss.xx] línea). Se guarda en caché offline.",
+                                    text = "Compatible con texto plano o formato sincronizado .lrc ([mm:ss.xx] línea). Se guarda en caché sin conexión.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2181,39 +2183,13 @@ private fun AudioMusicPlayerStage(
 
                 Spacer(Modifier.height(12.dp))
 
-                Slider(
-                    value = sliderPos,
-                    onValueChange = {
-                        dragging = true
-                        dragPos = it
-                    },
-                    onValueChangeFinished = {
-                        onSeekTo(dragPos.toLong())
-                        dragging = false
-                    },
-                    valueRange = 0f..duration.toFloat(),
+                AudioSeekControls(
+                    positionMsFlow = positionMsFlow,
+                    fallbackPositionMs = playerState.positionMs,
+                    durationMs = playerState.durationMs,
                     enabled = !playerState.isResolvingStream && playerState.durationMs > 0L,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
-                    )
+                    onSeekTo = onSeekTo
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = formatEta(sliderPos.toLong() / 1000L),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = if (playerState.durationMs > 0L) formatEta(playerState.durationMs / 1000L) else "--:--",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
 
                 Spacer(Modifier.height(10.dp))
 
@@ -2999,16 +2975,205 @@ private fun ReorderableQueueRow(
     }
 }
 
-private fun sleepTimerCompactLabel(state: SleepTimerState): String = when (state.mode) {
+@Composable
+private fun rememberLiveSleepSeconds(
+    sleepTimer: SleepTimerState,
+    flow: StateFlow<Long>?
+): Long {
+    if (sleepTimer.mode != SleepTimerMode.COUNTDOWN || flow == null) {
+        return sleepTimer.remainingSeconds
+    }
+    val live = flow.collectAsStateWithLifecycle().value
+    return if (live > 0L) live else sleepTimer.remainingSeconds
+}
+
+@Composable
+private fun sleepTimerCompactLabel(
+    state: SleepTimerState,
+    sleepTimerRemainingSecondsFlow: StateFlow<Long>? = null
+): String = when (state.mode) {
     SleepTimerMode.OFF -> "Temporizador"
     SleepTimerMode.END_OF_TRACK -> "Fin de pista"
-    SleepTimerMode.COUNTDOWN -> "Apagado ${formatEta(state.remainingSeconds)}"
+    SleepTimerMode.COUNTDOWN -> "Apagado ${formatEta(rememberLiveSleepSeconds(state, sleepTimerRemainingSecondsFlow))}"
+}
+
+@Composable
+private fun VideoFullscreenSeekSection(
+    positionMsFlow: StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    durationMs: Long,
+    duration: Long,
+    enabled: Boolean,
+    onDraggingChanged: (Boolean) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val livePos = if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
+    var dragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
+    val sliderPos = if (dragging) dragPos else livePos.toFloat().coerceIn(0f, duration.toFloat())
+    Column(modifier = modifier) {
+        Slider(
+            value = sliderPos,
+            onValueChange = {
+                if (!dragging) onDraggingChanged(true)
+                dragging = true
+                dragPos = it
+            },
+            onValueChangeFinished = {
+                onSeekTo(dragPos.toLong())
+                dragging = false
+                onDraggingChanged(false)
+            },
+            valueRange = 0f..duration.toFloat(),
+            enabled = enabled,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+            )
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatEta(sliderPos.toLong() / 1000L),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = Color.White
+            )
+            Text(
+                text = if (durationMs > 0L) formatEta(duration / 1000L) else "--:--",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = Color.White.copy(alpha = 0.8f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoInlineTimeLabel(
+    positionMsFlow: StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    durationMs: Long
+) {
+    val livePos = if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
+    val durLabel = if (durationMs > 0L) formatEta(durationMs / 1000L) else "--:--"
+    Text(
+        text = "${formatEta(livePos.coerceAtLeast(0L) / 1000L)} / $durLabel",
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+        color = Color.White
+    )
+}
+
+@Composable
+private fun VideoPortraitSeekSlider(
+    positionMsFlow: StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    duration: Long,
+    enabled: Boolean,
+    onDraggingChanged: (Boolean) -> Unit,
+    onSeekTo: (Long) -> Unit
+) {
+    val livePos = if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
+    var dragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
+    val sliderPos = if (dragging) dragPos else livePos.toFloat().coerceIn(0f, duration.toFloat())
+    Slider(
+        value = sliderPos,
+        onValueChange = {
+            if (!dragging) onDraggingChanged(true)
+            dragging = true
+            dragPos = it
+        },
+        onValueChangeFinished = {
+            onSeekTo(dragPos.toLong())
+            dragging = false
+            onDraggingChanged(false)
+        },
+        valueRange = 0f..duration.toFloat(),
+        enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .padding(horizontal = 8.dp),
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+        )
+    )
+}
+
+@Composable
+private fun AudioSeekControls(
+    positionMsFlow: StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    durationMs: Long,
+    enabled: Boolean,
+    onSeekTo: (Long) -> Unit
+) {
+    val livePos = if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
+    val duration = durationMs.coerceAtLeast(1L)
+    var dragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
+    val sliderPos = if (dragging) dragPos else livePos.toFloat().coerceIn(0f, duration.toFloat())
+    Slider(
+        value = sliderPos,
+        onValueChange = {
+            dragging = true
+            dragPos = it
+        },
+        onValueChangeFinished = {
+            onSeekTo(dragPos.toLong())
+            dragging = false
+        },
+        valueRange = 0f..duration.toFloat(),
+        enabled = enabled,
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+        )
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = formatEta(sliderPos.toLong() / 1000L),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = if (durationMs > 0L) formatEta(durationMs / 1000L) else "--:--",
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SleepTimerBottomSheet(
     sleepTimer: SleepTimerState,
+    sleepTimerRemainingSecondsFlow: StateFlow<Long>? = null,
     onDismiss: () -> Unit,
     onSelectMinutes: (Int) -> Unit,
     onExtendMinutes: (Int) -> Unit,
@@ -3018,6 +3183,7 @@ private fun SleepTimerBottomSheet(
     var customMinutes by remember { mutableStateOf(20) }
     val presetsRow1 = listOf(5, 10, 15)
     val presetsRow2 = listOf(30, 45, 60)
+    val liveSeconds = rememberLiveSleepSeconds(sleepTimer, sleepTimerRemainingSecondsFlow)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -3051,7 +3217,7 @@ private fun SleepTimerBottomSheet(
                         text = when (sleepTimer.mode) {
                             SleepTimerMode.OFF -> "Pausa automática con desvanecimiento suave de audio"
                             SleepTimerMode.END_OF_TRACK -> "Activo • Se pausará al finalizar esta pista"
-                            SleepTimerMode.COUNTDOWN -> "Activo • Se pausará en ${formatEta(sleepTimer.remainingSeconds)}"
+                            SleepTimerMode.COUNTDOWN -> "Activo • Se pausará en ${formatEta(liveSeconds)}"
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = if (sleepTimer.isActive) {
@@ -3818,31 +3984,48 @@ private fun shareLocalPlayerTrack(context: Context, track: PlayableTrack) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Compartir archivo"))
+    }.onFailure {
+        Toast.makeText(context, "No se pudo compartir este archivo", Toast.LENGTH_SHORT).show()
     }
 }
 
 @Composable
 private fun ImmersiveLyricsStage(
     lyricsState: TrackLyricsUiState,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>?,
+    fallbackPositionMs: Long,
     accentColor: Color,
     onSeekTo: (Long) -> Unit,
     onCloseLyrics: () -> Unit,
     onRetryOnline: () -> Unit,
     onEditLyrics: () -> Unit
 ) {
+    val positionMs = if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
     val loaded = lyricsState.loaded
     val listState = rememberLazyListState()
+    var lastManualScrollElapsedMs by remember { mutableStateOf(0L) }
     val activeIdx = remember(loaded, positionMs) {
         val lines = loaded?.parsed?.syncedLines.orEmpty()
         if (lines.isEmpty()) -1 else LyricsParser.findActiveLineIndex(lines, positionMs)
     }
 
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            lastManualScrollElapsedMs = android.os.SystemClock.elapsedRealtime()
+        }
+    }
+
     LaunchedEffect(activeIdx) {
-        if (activeIdx >= 0) {
+        val recentlyScrolled = (android.os.SystemClock.elapsedRealtime() - lastManualScrollElapsedMs) < 3_000L
+        if (activeIdx >= 0 && !listState.isScrollInProgress && !recentlyScrolled) {
             runCatching {
                 listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
             }

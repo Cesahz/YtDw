@@ -640,12 +640,12 @@ private fun AddonsSubScreen(
     }
 
     SectionCard(
-        title = "Normalización de volumen (loudnorm)",
+        title = "Normalización de volumen",
         icon = Icons.Rounded.GraphicEq
     ) {
         ToggleRow(
             title = "Nivelar volumen de canciones al descargar",
-            subtitle = "Iguala pistas antiguas y modernas a -14 LUFS mediante FFmpeg para escuchar playlists sin saltos bruscos de volumen (requiere un poco más de CPU al finalizar).",
+            subtitle = "Equilibra pistas antiguas y recientes para escuchar playlists sin saltos bruscos de volumen (toma unos instantes extra al finalizar).",
             checked = config.enableAudioNormalization,
             onCheckedChange = { enabled -> onUpdateConfig { it.copy(enableAudioNormalization = enabled) } }
         )
@@ -990,7 +990,7 @@ private fun StorageSubScreen(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Usa la carpeta oculta appDataFolder de tu Google Drive (invisible en Mi unidad, sin servidores externos). Fusiona playlists, estadísticas de por vida, metadatos y letras sin borrar nada. Totalmente aislada de YouTube.",
+            text = "Usa el almacenamiento privado oculto para aplicaciones de tu Google Drive (invisible en Mi unidad, sin servidores externos). Fusiona playlists, estadísticas, metadatos y letras sin borrar nada. Totalmente aislado de YouTube.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1053,7 +1053,7 @@ private fun StorageSubScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Datos de firma y configuración (Google Cloud)",
+                text = "Información técnica para compilaciones propias",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1358,7 +1358,7 @@ private fun UpdatesSubScreen(
                 enabled = engineState.phase != EnginePhase.UPDATING,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("Nightly")
+                Text("Canal diario")
             }
         }
     }
@@ -1717,10 +1717,10 @@ private fun AboutSubScreen(
 
     SettingsCategoryRow(
         title = "Historial de cambios",
-        subtitle = if (changelogCount > 0) {
-            "$changelogCount versión(es) documentadas sin conexión"
-        } else {
-            "Consultar novedades por versión"
+        subtitle = when (changelogCount) {
+            0 -> "Consultar novedades por versión"
+            1 -> "1 versión documentada sin conexión"
+            else -> "$changelogCount versiones documentadas sin conexión"
         },
         icon = Icons.Rounded.History,
         onClick = onOpenChangelogs

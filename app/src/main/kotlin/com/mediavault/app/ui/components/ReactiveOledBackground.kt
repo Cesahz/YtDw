@@ -41,10 +41,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private data class StardustParticle(
     val xSeed: Float,
@@ -137,13 +137,13 @@ fun rememberIsPowerSaveMode(): Boolean {
 }
 
 /**
- * Fondo OLED vivo inspirado en consolas de nueva generación (PS5 / Xbox):
- * - Base negro puro (#000000) con 3 cintas de seda luminosas carmesí en flujo diagonal continuo.
+ * Fondo animado adaptable de alto contraste:
+ * - Base de fondo del tema activo con 3 cintas de seda luminosas en flujo diagonal continuo.
  * - 30 partículas tipo polvo estelar / bokeh en 3 planos de profundidad ascendiendo suavemente.
  * - Paralaje orgánico al cambiar de pestaña, pulso energético ante música/descargas activas
  *   y destello breve al completar descargas.
- * - Cero asignaciones pesadas por frame (Paths reutilizados), 0% consumo en segundo plano
- *   y soporte total para el ajuste "Reducir animaciones".
+ * - Cero asignaciones pesadas por frame (Paths y buffers reutilizados), pausa automática en
+ *   segundo plano y soporte total para el ajuste "Reducir animaciones".
  */
 @Composable
 fun ReactiveOledBackground(
@@ -180,6 +180,8 @@ fun ReactiveOledBackground(
     val ribbonPathA = remember { Path() }
     val ribbonPathB = remember { Path() }
     val ribbonPathC = remember { Path() }
+    val constellationX = remember { FloatArray(22) }
+    val constellationY = remember { FloatArray(22) }
 
     val isUiVisible = rememberIsAppForegroundOrWindowVisible()
     val isPowerSave = rememberIsPowerSaveMode()
@@ -491,35 +493,40 @@ fun ReactiveOledBackground(
                     BackgroundStyle.CONSTELLATION -> {
                         // Campo estelar sereno con enlaces geométricos sutiles entre nodos cercanos
                         val starCount = 22
-                        val starPositions = Array(starCount) { idx ->
+                        for (idx in 0 until starCount) {
                             val p = particles[idx]
                             val orbitAngle = waveClock + p.swayPhase
                             val ox = w * p.xSeed + cos(orbitAngle) * (w * 0.04f) - parallaxX * (0.5f * p.depth)
                             val oy = h * p.ySeed + sin(orbitAngle) * (h * 0.03f)
-                            Offset(
-                                x = ((ox % w) + w) % w,
-                                y = ((oy % h) + h) % h
-                            )
+                            constellationX[idx] = ((ox % w) + w) % w
+                            constellationY[idx] = ((oy % h) + h) % h
                         }
                         val maxLinkDist = w * 0.32f
+                        val maxLinkDistSq = maxLinkDist * maxLinkDist
+                        val strokeW = 1.dp.toPx()
                         for (i in 0 until starCount) {
-                            val a = starPositions[i]
+                            val ax = constellationX[i]
+                            val ay = constellationY[i]
                             for (j in i + 1 until starCount) {
-                                val b = starPositions[j]
-                                val d = hypot(a.x - b.x, a.y - b.y)
-                                if (d < maxLinkDist) {
+                                val bx = constellationX[j]
+                                val by = constellationY[j]
+                                val dx = ax - bx
+                                val dy = ay - by
+                                val dSq = dx * dx + dy * dy
+                                if (dSq < maxLinkDistSq) {
+                                    val d = sqrt(dSq)
                                     val lineAlpha = ((1f - d / maxLinkDist) * 0.24f * energyBoost).coerceIn(0f, 0.34f)
                                     drawLine(
                                         color = primary.copy(alpha = lineAlpha),
-                                        start = a,
-                                        end = b,
-                                        strokeWidth = 1.dp.toPx()
+                                        start = Offset(ax, ay),
+                                        end = Offset(bx, by),
+                                        strokeWidth = strokeW
                                     )
                                 }
                             }
                         }
                         for (i in 0 until starCount) {
-                            val pos = starPositions[i]
+                            val pos = Offset(constellationX[i], constellationY[i])
                             val p = particles[i]
                             val twinkle = 0.55f + 0.45f * sin(shimmerClock + p.swayPhase)
                             val r = (2.2f + (i % 3) * 1.1f).dp.toPx() * (0.85f + 0.25f * twinkle)

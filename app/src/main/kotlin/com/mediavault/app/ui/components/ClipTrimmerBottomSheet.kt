@@ -103,6 +103,7 @@ private enum class TimelineDragTarget {
  * - Funciona de forma idéntica tanto para streams online desde el reproductor como para archivos
  *   locales de la Bóveda (creando un ExoPlayer local dedicado si no viene uno activo).
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun ClipTrimmerBottomSheet(
     sourceTitle: String,
@@ -267,6 +268,19 @@ fun ClipTrimmerBottomSheet(
     }
     var startInput by remember(startSec) { mutableStateOf(ClipRange.formatShortTimestamp(startSec)) }
     var endInput by remember(endSec) { mutableStateOf(ClipRange.formatShortTimestamp(endSec)) }
+
+    LaunchedEffect(totalSeconds) {
+        val clampedStart = startSec.coerceIn(0L, (totalSeconds - 1L).coerceAtLeast(0L))
+        val clampedEnd = endSec.coerceIn(clampedStart + 1L, totalSeconds.coerceAtLeast(clampedStart + 1L))
+        if (clampedStart != startSec) {
+            startSec = clampedStart
+            startInput = ClipRange.formatShortTimestamp(clampedStart)
+        }
+        if (clampedEnd != endSec) {
+            endSec = clampedEnd
+            endInput = ClipRange.formatShortTimestamp(clampedEnd)
+        }
+    }
     var customTitle by remember(sourceTitle) { mutableStateOf("") }
     var exactCut by remember(sourceTitle) { mutableStateOf(false) }
     var keepOriginal by remember(sourceTitle) { mutableStateOf(true) }
@@ -613,7 +627,8 @@ fun ClipTrimmerBottomSheet(
                                             label = "Fin aquí",
                                             icon = Icons.AutoMirrored.Rounded.LastPage,
                                             onClick = {
-                                                val clamped = playheadSec.coerceIn(startSec + 1L, totalSeconds)
+                                                val safeMaxEnd = totalSeconds.coerceAtLeast(startSec + 1L)
+                                                val clamped = playheadSec.coerceIn(startSec + 1L, safeMaxEnd)
                                                 endSec = clamped
                                                 endInput = ClipRange.formatShortTimestamp(clamped)
                                             },
@@ -838,7 +853,8 @@ private fun ClipTimelineScrubber(
                                 latestOnStart(clamped)
                             }
                             TimelineDragTarget.END_HANDLE -> {
-                                val clamped = sec.coerceIn(latestStart + 1L, latestTotal)
+                                val safeMaxEnd = latestTotal.coerceAtLeast(latestStart + 1L)
+                                val clamped = sec.coerceIn(latestStart + 1L, safeMaxEnd)
                                 latestOnEnd(clamped)
                             }
                             TimelineDragTarget.PLAYHEAD -> latestOnScrub(sec)

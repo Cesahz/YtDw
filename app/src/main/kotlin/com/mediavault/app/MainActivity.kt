@@ -71,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,6 +117,12 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* manejado silenciosamente */ }
 
+    private val legacyStoragePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshStoragePermission()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -127,7 +134,10 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        handleIncomingIntent(intent)
+        viewModel.ensureForegroundServicesInitialized()
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            handleIncomingIntent(intent)
+        }
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -185,7 +195,16 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val action = intent.action
-        val mime = intent.type.orEmpty().lowercase()
+        val streamExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        val resolvedType = intent.type
+            ?: intent.data?.let { contentResolver.getType(it) }
+            ?: streamExtra?.let { contentResolver.getType(it) }
+        val mime = resolvedType.orEmpty().lowercase()
 
         if (action == Intent.ACTION_VIEW && intent.data != null) {
             val uri = intent.data!!
@@ -202,19 +221,13 @@ class MainActivity : ComponentActivity() {
         }
 
         if (action == Intent.ACTION_SEND) {
-            if (mime.contains("csv")) {
-                val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-                if (streamUri != null) {
-                    viewModel.importPlaylistFromCsvUri(streamUri)
+            if (mime.contains("csv") || streamExtra?.toString()?.lowercase()?.contains(".csv") == true) {
+                if (streamExtra != null) {
+                    viewModel.importPlaylistFromCsvUri(streamExtra)
                     return
                 }
             }
-            if (mime == "text/plain") {
+            if (mime == "text/plain" || mime.isBlank()) {
                 val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
                 if (!shared.isNullOrBlank()) {
                     viewModel.receiveSharedText(shared)
@@ -230,8 +243,23 @@ class MainActivity : ComponentActivity() {
                 Uri.parse("package:$packageName")
             )
             runCatching { startActivity(intent) }.onFailure {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }.onFailure {
+                    Toast.makeText(
+                        this,
+                        "No se pudo abrir los ajustes de almacenamiento del sistema",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
+        } else {
+            legacyStoragePermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
         }
     }
 
@@ -278,70 +306,21 @@ private fun YtDwRoot(
     val activity = context as? Activity
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
-    val vaultSubTab by viewModel.vaultSubTab.collectAsStateWithLifecycle()
-    val vaultOpenFolder by viewModel.vaultOpenFolder.collectAsStateWithLifecycle()
-    val vaultOpenPlaylistId by viewModel.vaultOpenPlaylistId.collectAsStateWithLifecycle()
-    val suggestedLocalFolders by viewModel.suggestedLocalFolders.collectAsStateWithLifecycle()
-    val minMappedAudioDurationSec by viewModel.minMappedAudioDurationSec.collectAsStateWithLifecycle()
-    val excludeNoisyFolders by viewModel.excludeNoisyFolders.collectAsStateWithLifecycle()
     val settingsSection by viewModel.settingsSection.collectAsStateWithLifecycle()
-    val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
-    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
-    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
-    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
-    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
-    val isResolvingLinks by viewModel.isResolvingLinks.collectAsStateWithLifecycle()
-    val pendingConflicts by viewModel.pendingConflicts.collectAsStateWithLifecycle()
-    val config by viewModel.config.collectAsStateWithLifecycle()
-    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
-    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
-    val changelogs by viewModel.changelogs.collectAsStateWithLifecycle()
-    val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
-    val includePrereleases by viewModel.includePrereleases.collectAsStateWithLifecycle()
     val reduceAnimations by viewModel.reduceAnimations.collectAsStateWithLifecycle()
-    val useOriginalCoverAspect by viewModel.useOriginalCoverAspect.collectAsStateWithLifecycle()
     val completedPulseCount by viewModel.completedPulseCount.collectAsStateWithLifecycle()
-    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
-    val pinnedFolders by viewModel.pinnedFolders.collectAsStateWithLifecycle()
-    val vaultSortOrder by viewModel.vaultSortOrder.collectAsStateWithLifecycle()
-    val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
-    val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val hasActiveDownloads by viewModel.hasActiveDownloads.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
-    val activeExoPlayer by viewModel.activeExoPlayer.collectAsStateWithLifecycle()
-    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
-    val quickShareUrl by viewModel.quickShareDownloadUrl.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val pendingConflicts by viewModel.pendingConflicts.collectAsStateWithLifecycle()
     val spotifyImportState by viewModel.spotifyImportState.collectAsStateWithLifecycle()
-    val isScanningMissingCovers by viewModel.isScanningMissingCovers.collectAsStateWithLifecycle()
-    val coverScanProgress by viewModel.coverScanProgress.collectAsStateWithLifecycle()
-    val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
-    val statsWindow by viewModel.statsWindow.collectAsStateWithLifecycle()
-    val cloudSyncEnabled by viewModel.cloudSyncEnabled.collectAsStateWithLifecycle()
-    val lastCloudSyncMillis by viewModel.lastCloudSyncMillis.collectAsStateWithLifecycle()
-    val isSyncingCloud by viewModel.isSyncingCloud.collectAsStateWithLifecycle()
-    val cloudSyncLastError by viewModel.cloudSyncLastError.collectAsStateWithLifecycle()
     val pendingDriveConsent by viewModel.pendingDriveConsentIntent.collectAsStateWithLifecycle()
     val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsStateWithLifecycle()
+
     val hasAvailableUpdate = appUpdateState.phase == AppUpdatePhase.UPDATE_AVAILABLE ||
         appUpdateState.phase == AppUpdatePhase.READY_TO_INSTALL
 
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) viewModel.exportVaultBackup(uri)
-    }
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) viewModel.importVaultBackup(uri)
-    }
-    val importCsvLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) viewModel.importPlaylistFromCsvUri(uri)
-    }
     val driveConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -350,6 +329,7 @@ private fun YtDwRoot(
 
     LaunchedEffect(pendingDriveConsent) {
         val sender = pendingDriveConsent ?: return@LaunchedEffect
+        viewModel.consumePendingDriveConsentIntent()
         runCatching {
             driveConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
         }.onFailure { err ->
@@ -390,25 +370,15 @@ private fun YtDwRoot(
         snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
     }
 
-    val activeTasks = remember(tasks) {
-        tasks.filter {
-            it.status == DownloadStatus.DOWNLOADING ||
-                it.status == DownloadStatus.POST_PROCESSING ||
-                it.status == DownloadStatus.QUEUED
-        }
-    }
-    val currentTransfer = remember(activeTasks) {
-        activeTasks.firstOrNull {
-            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.POST_PROCESSING
-        } ?: activeTasks.firstOrNull()
-    }
+    val backgroundPaused = playerState.isExpanded || spotifyImportState.isOpen || pendingConflicts.isNotEmpty()
+    val saveableStateHolder = rememberSaveableStateHolder()
 
     ReactiveOledBackground(
         selectedTabIndex = selectedTab.ordinal,
-        isActivityActive = activeTasks.isNotEmpty() || playerState.isPlaying,
+        isActivityActive = hasActiveDownloads || playerState.isPlaying,
         completionPulseCount = completedPulseCount,
         reduceAnimations = reduceAnimations,
-        paused = playerState.isExpanded
+        paused = backgroundPaused
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
@@ -423,12 +393,7 @@ private fun YtDwRoot(
                 bottomBar = {
                     if (!useRail) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            ActiveTransferBar(
-                                activeTask = currentTransfer,
-                                activeCount = activeTasks.size,
-                                onClick = { viewModel.selectTab(VaultTab.QUEUE) },
-                                isVisible = selectedTab != VaultTab.QUEUE
-                            )
+                            RootTransferBar(viewModel = viewModel, selectedTab = selectedTab)
                             MiniPlayerBar(
                                 playerState = playerState,
                                 positionMsFlow = viewModel.playbackPositionMs,
@@ -523,12 +488,7 @@ private fun YtDwRoot(
                                 .widthIn(max = 760.dp)
                         ) {
                             if (useRail) {
-                                ActiveTransferBar(
-                                    activeTask = currentTransfer,
-                                    activeCount = activeTasks.size,
-                                    onClick = { viewModel.selectTab(VaultTab.QUEUE) },
-                                    isVisible = selectedTab != VaultTab.QUEUE
-                                )
+                                RootTransferBar(viewModel = viewModel, selectedTab = selectedTab)
                                 MiniPlayerBar(
                                     playerState = playerState,
                                     positionMsFlow = viewModel.playbackPositionMs,
@@ -557,225 +517,25 @@ private fun YtDwRoot(
                                 },
                                 label = "tabTransition"
                             ) { tab ->
-                                when (tab) {
-                                    VaultTab.HOME -> {
-                                        val foldersForMode = if (config.mode == MediaMode.AUDIO) {
-                                            libraryState.audioFolders
-                                        } else {
-                                            libraryState.videoFolders
-                                        }
-                                        HomeScreen(
-                                            urlInput = urlInput,
-                                            searchQuery = searchQuery,
-                                            searchSuggestions = searchSuggestions,
-                                            searchResults = searchResults,
-                                            recentSearches = recentSearches,
-                                            isSearching = isSearching,
-                                            searchError = searchError,
-                                            isResolvingLinks = isResolvingLinks,
-                                            config = config,
-                                            engineState = engineState,
+                                saveableStateHolder.SaveableStateProvider(tab) {
+                                    when (tab) {
+                                        VaultTab.HOME -> HomeRoute(
+                                            viewModel = viewModel,
                                             appUpdateState = appUpdateState,
-                                            tasks = tasks,
-                                            vaultItemCount = libraryState.items.size,
-                                            foldersForMode = foldersForMode,
-                                            audioFolders = libraryState.audioFolders,
-                                            videoFolders = libraryState.videoFolders,
-                                            hasStoragePermission = hasStoragePermission,
-                                            onUrlChange = viewModel::updateUrlInput,
-                                            onSearchQueryChange = viewModel::updateSearchQuery,
-                                            onSelectSuggestion = { viewModel.submitSearch(it) },
-                                            onSubmitSearch = viewModel::submitSearch,
-                                            onClearSearch = viewModel::clearSearch,
-                                            onClearRecentSearches = viewModel::clearRecentSearches,
-                                            onMoveSearchToLinks = viewModel::moveSearchQueryToLinks,
-                                            onMoveLinksToSearch = viewModel::moveLinkInputToSearch,
-                                            onPlaySearchResult = viewModel::playSearchResult,
-                                            onDownloadSearchResult = viewModel::downloadSearchResult,
-                                            onDownloadSearchResultWithConfig = viewModel::downloadSearchResultWithConfig,
-                                            onUpdateConfig = viewModel::updateConfig,
-                                            onEnqueue = viewModel::enqueueFromInput,
-                                            onCreateFolder = viewModel::createFolder,
-                                            onRequestStoragePermission = onRequestStoragePermission,
-                                            onOpenUpdates = { viewModel.openSettingsSection(SettingsSection.UPDATES) },
-                                            onOpenQueue = { viewModel.selectTab(VaultTab.QUEUE) },
-                                            onOpenVault = { viewModel.selectTab(VaultTab.VAULT) }
+                                            reduceAnimations = reduceAnimations,
+                                            onRequestStoragePermission = onRequestStoragePermission
                                         )
-                                    }
-
-                                    VaultTab.QUEUE -> {
-                                        QueueScreen(
-                                            tasks = tasks,
-                                            onCancel = viewModel::cancelTask,
-                                            onRetry = viewModel::retryTask,
-                                            onRetryAllFailed = viewModel::retryAllFailedTasks,
-                                            onOpenCompletedTask = viewModel::openCompletedTask,
-                                            onClearFinished = viewModel::clearFinishedTasks
-                                        )
-                                    }
-
-                                    VaultTab.VAULT -> {
-                                        VaultScreen(
-                                            libraryState = libraryState,
-                                            pinnedFolders = pinnedFolders,
-                                            sortOrder = vaultSortOrder,
-                                            selectedSubTab = vaultSubTab,
-                                            onSelectSubTab = viewModel::setVaultSubTab,
-                                            hoistedOpenFolder = vaultOpenFolder,
-                                            onChangeOpenFolder = viewModel::setVaultOpenFolder,
-                                            hoistedOpenPlaylistId = vaultOpenPlaylistId,
-                                            onChangeOpenPlaylistId = viewModel::setVaultOpenPlaylistId,
-                                            suggestedLocalFolders = suggestedLocalFolders,
-                                            minMappedAudioDurationSec = minMappedAudioDurationSec,
-                                            excludeNoisyFolders = excludeNoisyFolders,
-                                            onPlayItem = viewModel::playVaultItem,
-                                            onPlaySelection = viewModel::playVaultSelection,
-                                            onPlayNextItems = viewModel::playNextVaultItems,
-                                            onEnqueueItems = viewModel::enqueueVaultItems,
-                                            onShufflePlay = viewModel::shufflePlayVault,
-                                            onTogglePinFolder = viewModel::togglePinnedFolder,
-                                            onChangeSortOrder = viewModel::setVaultSortOrder,
-                                            onCreateFolder = viewModel::createFolder,
-                                            onRenameFolder = viewModel::renameVaultFolder,
-                                            onDeleteFolder = viewModel::deleteVaultFolder,
-                                            onMoveItem = viewModel::moveItem,
-                                            onMoveItems = viewModel::moveItems,
-                                            onCopyItem = viewModel::copyItem,
-                                            onCopyItems = viewModel::copyItems,
-                                            onDeleteItem = viewModel::deleteItem,
-                                            onDeleteItems = viewModel::deleteItems,
-                                            onCleanDuplicatesInFolder = viewModel::cleanDuplicatesInFolder,
-                                            onCleanGlobalDuplicates = viewModel::cleanGlobalDuplicates,
-                                            onTrimLocalItem = viewModel::trimLocalVaultItem,
-                                            onRebuildPlaylists = viewModel::rebuildPlaylists,
-                                            onToggleFavorite = viewModel::toggleFavorite,
-                                            onCreateVirtualPlaylist = viewModel::createVirtualPlaylist,
-                                            onRenameVirtualPlaylist = viewModel::renameVirtualPlaylist,
-                                            onDeleteVirtualPlaylist = viewModel::deleteVirtualPlaylist,
-                                            onAddTracksToPlaylist = viewModel::addTracksToPlaylist,
-                                            onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
-                                            onReorderPlaylistTrack = viewModel::reorderVirtualPlaylistTrack,
-                                            onPlayVirtualPlaylist = viewModel::playVirtualPlaylist,
-                                            onExportVirtualPlaylistM3u8 = viewModel::exportVirtualPlaylistM3u8,
-                                            onSyncVirtualPlaylist = viewModel::syncVirtualPlaylist,
-                                            onImportLocalFilesToFolder = viewModel::importLocalFilesToFolder,
-                                            onLinkLocalFolder = { path, label, includeVideo ->
-                                                viewModel.linkLocalFolder(path, label, includeAudio = true, includeVideo = includeVideo)
-                                            },
-                                            onUnlinkLocalFolder = viewModel::unlinkLocalFolder,
-                                            onSetMinMappedAudioDurationSec = viewModel::setMinMappedAudioDurationSec,
-                                            onSetExcludeNoisyFolders = viewModel::setExcludeNoisyFolders,
-                                            onUpdateTrackMetadata = viewModel::updateTrackMetadata,
-                                            onUpdateTrackCover = viewModel::updateTrackCustomCover,
-                                            onRestoreOriginalCover = viewModel::restoreOriginalTrackCover,
-                                            onDiscoverAudioFolders = viewModel::discoverAudioFoldersOnDevice,
-                                            onOpenSpotifyImporter = { viewModel.openSpotifyImporter("") },
-                                            onPreviewMetadataCleanup = viewModel::previewMetadataCleanup,
-                                            onApplyMetadataCleanup = viewModel::applyMetadataCleanup
-                                        )
-                                    }
-
-                                    VaultTab.SETTINGS -> {
-                                        SettingsScreen(
-                                            section = settingsSection,
-                                            config = config,
+                                        VaultTab.QUEUE -> QueueRoute(viewModel = viewModel)
+                                        VaultTab.VAULT -> VaultRoute(viewModel = viewModel)
+                                        VaultTab.SETTINGS -> SettingsRoute(
+                                            viewModel = viewModel,
+                                            activity = activity,
                                             themeMode = themeMode,
                                             accentColorArgb = accentColorArgb,
                                             backgroundStyle = backgroundStyle,
                                             reduceAnimations = reduceAnimations,
-                                            useOriginalCoverAspect = useOriginalCoverAspect,
-                                            engineState = engineState,
                                             appUpdateState = appUpdateState,
-                                            changelogs = changelogs,
-                                            githubRepo = githubRepo,
-                                            includePrereleases = includePrereleases,
-                                            vaultRootPath = viewModel.vaultRootPath,
-                                            freeStorageGb = libraryState.freeStorageGb,
-                                            cacheSizeBytes = libraryState.cacheSizeBytes,
-                                            hasStoragePermission = hasStoragePermission,
-                                            minMappedAudioDurationSec = minMappedAudioDurationSec,
-                                            excludeNoisyFolders = excludeNoisyFolders,
-                                            hiddenByNoiseShieldCount = libraryState.hiddenByNoiseShieldCount,
-                                            globalDuplicateCount = libraryState.globalDuplicateReport.redundantCount,
-                                            globalDuplicateBytes = libraryState.globalDuplicateReport.totalReclaimableBytes,
-                                            isCleaningDuplicates = libraryState.isCleaningDuplicates,
-                                            semanticDuplicateGroups = libraryState.semanticDuplicateGroups,
-                                            isScanningSemanticDuplicates = libraryState.isScanningSemanticDuplicates,
-                                            onScanSemanticDuplicates = viewModel::scanSemanticDuplicates,
-                                            onPreviewSemanticPath = { path ->
-                                                libraryState.items.firstOrNull { it.path == path }?.let { item ->
-                                                    viewModel.playVaultItem(item, listOf(item))
-                                                }
-                                            },
-                                            onDeleteSemanticPath = { path ->
-                                                libraryState.items.firstOrNull { it.path == path }?.let { item ->
-                                                    viewModel.deleteSemanticDuplicateItem(item)
-                                                }
-                                            },
-                                            onExportBackup = {
-                                                exportBackupLauncher.launch("YtDw-backup.ytdw-backup")
-                                            },
-                                            onImportBackup = {
-                                                importBackupLauncher.launch(arrayOf("*/*"))
-                                            },
-                                            cloudSyncEnabled = cloudSyncEnabled,
-                                            lastCloudSyncMillis = lastCloudSyncMillis,
-                                            isSyncingCloud = isSyncingCloud,
-                                            cloudSyncLastError = cloudSyncLastError,
-                                            installedSigningSha1 = viewModel.installedSigningSha1,
-                                            onSyncGoogleDrive = { viewModel.startGoogleDriveSync(activity) },
-                                            onDisconnectGoogleDrive = viewModel::disconnectGoogleDriveSync,
-                                            isScanningMissingCovers = isScanningMissingCovers,
-                                            coverScanProgress = coverScanProgress,
-                                            onScanMissingHdCovers = viewModel::scanMissingHdCovers,
-                                            listeningStats = listeningStats,
-                                            selectedStatsWindow = statsWindow,
-                                            onSelectStatsWindow = viewModel::setStatsWindow,
-                                            onSelectSection = viewModel::setSettingsSection,
-                                            onUpdateConfig = viewModel::updateConfig,
-                                            onThemeChange = viewModel::setThemeMode,
-                                            onAccentColorChange = viewModel::setAccentColorArgb,
-                                            onBackgroundStyleChange = viewModel::setBackgroundStyle,
-                                            onToggleReduceAnimations = viewModel::setReduceAnimations,
-                                            onToggleUseOriginalCoverAspect = viewModel::setUseOriginalCoverAspect,
-                                            onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
-                                            onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
-                                            onInstallDownloadedApk = viewModel::triggerInstallDownloadedApk,
-                                            onSaveGithubRepo = viewModel::saveGithubRepo,
-                                            onTogglePrereleases = viewModel::setIncludePrereleases,
-                                            onUpdateYtDlp = viewModel::updateYtDlp,
-                                            onRepairSplitVideos = viewModel::repairSplitVideos,
-                                            onClearCache = viewModel::clearCacheAndTemp,
-                                            onSetMinMappedAudioDurationSec = viewModel::setMinMappedAudioDurationSec,
-                                            onSetExcludeNoisyFolders = viewModel::setExcludeNoisyFolders,
-                                            onCleanGlobalDuplicates = viewModel::cleanGlobalDuplicates,
-                                            onRequestStoragePermission = onRequestStoragePermission,
-                                            onClearDiagnostics = viewModel::clearDiagnosticLogs,
-                                            onExportDiagnostics = {
-                                                runCatching {
-                                                    val reportFile = viewModel.exportDiagnosticReportFile()
-                                                    val uri = FileProvider.getUriForFile(
-                                                        context,
-                                                        "${context.packageName}.fileprovider",
-                                                        reportFile
-                                                    )
-                                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                        type = "text/plain"
-                                                        putExtra(Intent.EXTRA_SUBJECT, "Reporte de diagnóstico YtDw")
-                                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                    }
-                                                    context.startActivity(
-                                                        Intent.createChooser(shareIntent, "Exportar reporte de diagnóstico")
-                                                    )
-                                                }.onFailure {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "No se pudo exportar el reporte de diagnóstico",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                            }
+                                            onRequestStoragePermission = onRequestStoragePermission
                                         )
                                     }
                                 }
@@ -785,61 +545,12 @@ private fun YtDwRoot(
                 }
             }
 
-            // Reproductor nativo expandido (estilo YouTube para video + modo música para audio/Bóveda)
-            PlayerOverlay(
+            PlayerOverlayHost(
+                viewModel = viewModel,
                 playerState = playerState,
-                positionMsFlow = viewModel.playbackPositionMs,
-                exoPlayer = activeExoPlayer,
-                reduceAnimations = reduceAnimations,
-                useOriginalCoverAspect = useOriginalCoverAspect,
-                downloadConfig = config,
-                audioFolders = libraryState.audioFolders,
-                videoFolders = libraryState.videoFolders,
-                favoritePaths = libraryState.favoritePaths,
-                playlists = libraryState.playlists,
-                lyricsState = lyricsState,
-                onLoadLyrics = viewModel::loadLyricsForTrack,
-                onSaveManualLyrics = viewModel::saveManualLyricsForTrack,
-                onCollapse = { viewModel.setPlayerExpanded(false) },
-                onClose = viewModel::closePlayer,
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onSeekTo = viewModel::seekPlayerTo,
-                onSeekBy = viewModel::seekPlayerBy,
-                onNext = viewModel::playerNext,
-                onPrevious = viewModel::playerPrevious,
-                onToggleShuffle = viewModel::togglePlayerShuffle,
-                onCycleRepeat = viewModel::cyclePlayerRepeat,
-                onJumpToQueuePosition = viewModel::jumpToQueuePosition,
-                onMoveQueueItem = viewModel::moveQueueItem,
-                onToggleFullscreen = viewModel::setPlayerFullscreen,
-                onSwitchOnlineMode = viewModel::switchOnlinePlayerMode,
-                onSelectQuality = viewModel::selectPlayerQuality,
-                onRetryStream = viewModel::retryOnlinePlayer,
-                onPlayRelatedVideo = viewModel::playSearchResult,
-                onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig,
-                onDownloadOnlineClip = viewModel::downloadOnlineClip,
-                onTrimLocalTrack = viewModel::trimPlayingLocalTrack,
-                onMoveLocalTrack = viewModel::movePlayingLocalTrack,
-                onSaveEphemeralToVault = viewModel::saveEphemeralTrackToVault,
-                onToggleFavorite = viewModel::toggleFavorite,
-                onAddTrackToPlaylist = { playlistId, path ->
-                    viewModel.addTracksToPlaylist(playlistId, listOf(path))
-                },
-                onCreatePlaylistWithTrack = { name, path ->
-                    viewModel.createVirtualPlaylist(name, listOf(path))
-                },
-                onCreateFolder = viewModel::createFolder,
-                onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
-                onExtendSleepTimerMinutes = viewModel::extendSleepTimerMinutes,
-                onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,
-                onCancelSleepTimer = viewModel::cancelSleepTimer,
-                audioSessionId = viewModel.activeAudioSessionId(),
-                onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
-                onSetEqualizerPreset = viewModel::setEqualizerPreset,
-                onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds
+                reduceAnimations = reduceAnimations
             )
 
-            // Diálogo de resolución de duplicados estilo Windows (global para Inicio, Buscador y Reproductor)
             val currentConflict = pendingConflicts.firstOrNull()
             if (currentConflict != null) {
                 DuplicateConflictDialog(
@@ -850,7 +561,6 @@ private fun YtDwRoot(
                 )
             }
 
-            // Aviso global de nueva versión (visible aunque la app abra directo en Bóveda)
             val availableRelease = appUpdateState.release
             val showGlobalUpdatePopup = availableRelease != null &&
                 hasAvailableUpdate &&
@@ -932,99 +642,12 @@ private fun YtDwRoot(
                 )
             }
 
-            // Importador Inteligente de Playlists de Spotify (v0.4.0)
             if (spotifyImportState.isOpen) {
-                SpotifyPlaylistImporterDialog(
-                    state = spotifyImportState,
-                    vaultFolders = libraryState.audioFolders,
-                    onDismiss = viewModel::dismissSpotifyImporter,
-                    onAnalyzeUrl = viewModel::analyzeSpotifyPlaylistUrl,
-                    onOpenExportify = {
-                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://exportify.net/"))
-                        runCatching { context.startActivity(browserIntent) }.onFailure {
-                            Toast.makeText(context, "No se pudo abrir el navegador", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onPickCsvFile = {
-                        importCsvLauncher.launch(
-                            arrayOf(
-                                "text/csv",
-                                "text/comma-separated-values",
-                                "application/csv",
-                                "text/plain",
-                                "*/*"
-                            )
-                        )
-                    },
-                    onImportDetectedCsv = viewModel::importPlaylistFromDetectedCsv,
-                    onDismissDetectedCsv = viewModel::dismissDetectedCsv,
-                    onToggleSelectItem = viewModel::toggleSpotifyImportItem,
-                    onSelectAllSuggestedReview = viewModel::selectAllSuggestedSpotifyReviewItems,
-                    onSelectCandidateForItem = viewModel::selectSpotifyCandidateForItem,
-                    onIterateVersionsForItem = viewModel::iterateSpotifyVersionsForItem,
-                    onTogglePreviewSpotify = viewModel::togglePreviewSpotifyAudio,
-                    onTogglePreviewYouTube = viewModel::togglePreviewYouTubeAudio,
-                    onStopPreview = viewModel::stopImportPreview,
-                    onConfirmImport = viewModel::confirmSpotifyPlaylistImport
-                )
+                SpotifyImportHost(viewModel = viewModel, spotifyImportState = spotifyImportState)
             }
 
-            // Hoja directa de 1 toque al compartir desde TikTok (Solo Audio / Video MP4)
-            quickShareUrl?.let { sharedTikTokUrl ->
-                var selectedMode by remember(sharedTikTokUrl) { mutableStateOf(MediaMode.VIDEO) }
-                val targetFolder = config.customFolder ?: "General"
-                ModalBottomSheet(
-                    onDismissRequest = viewModel::dismissQuickShareSheet,
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "Descargar desde TikTok",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = sharedTikTokUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        MediaModeSegmentedSwitch(
-                            selectedMode = selectedMode,
-                            onSelectMode = { selectedMode = it }
-                        )
-                        Button(
-                            onClick = {
-                                viewModel.enqueueQuickShareDownload(
-                                    url = sharedTikTokUrl,
-                                    mode = selectedMode,
-                                    folderName = targetFolder
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                if (selectedMode == MediaMode.AUDIO) {
-                                    "Descargar Solo Audio en $targetFolder"
-                                } else {
-                                    "Descargar Video MP4 en $targetFolder"
-                                }
-                            )
-                        }
-                    }
-                }
-            }
+            QuickShareHost(viewModel = viewModel)
 
-            // Confirmaciones visibles también encima del reproductor expandido (ej. Favoritas, Playlists)
             if (playerState.isExpanded) {
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -1033,6 +656,506 @@ private fun YtDwRoot(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RootTransferBar(
+    viewModel: VaultViewModel,
+    selectedTab: VaultTab
+) {
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val activeTasks = remember(tasks) {
+        tasks.filter {
+            it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.POST_PROCESSING ||
+                it.status == DownloadStatus.QUEUED
+        }
+    }
+    val currentTransfer = remember(activeTasks) {
+        activeTasks.firstOrNull {
+            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.POST_PROCESSING
+        } ?: activeTasks.firstOrNull()
+    }
+    ActiveTransferBar(
+        activeTask = currentTransfer,
+        activeCount = activeTasks.size,
+        onClick = { viewModel.selectTab(VaultTab.QUEUE) },
+        isVisible = selectedTab != VaultTab.QUEUE
+    )
+}
+
+@Composable
+private fun HomeRoute(
+    viewModel: VaultViewModel,
+    appUpdateState: com.mediavault.app.update.AppUpdateState,
+    reduceAnimations: Boolean,
+    onRequestStoragePermission: () -> Unit
+) {
+    val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val isResolvingLinks by viewModel.isResolvingLinks.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
+
+    val foldersForMode = if (config.mode == MediaMode.AUDIO) {
+        libraryState.audioFolders
+    } else {
+        libraryState.videoFolders
+    }
+    HomeScreen(
+        urlInput = urlInput,
+        searchQuery = searchQuery,
+        searchSuggestions = searchSuggestions,
+        searchResults = searchResults,
+        recentSearches = recentSearches,
+        isSearching = isSearching,
+        searchError = searchError,
+        isResolvingLinks = isResolvingLinks,
+        config = config,
+        engineState = engineState,
+        appUpdateState = appUpdateState,
+        tasks = tasks,
+        vaultItemCount = libraryState.items.size,
+        foldersForMode = foldersForMode,
+        audioFolders = libraryState.audioFolders,
+        videoFolders = libraryState.videoFolders,
+        hasStoragePermission = hasStoragePermission,
+        onUrlChange = viewModel::updateUrlInput,
+        onSearchQueryChange = viewModel::updateSearchQuery,
+        onSelectSuggestion = { viewModel.submitSearch(it) },
+        onSubmitSearch = viewModel::submitSearch,
+        onClearSearch = viewModel::clearSearch,
+        onClearRecentSearches = viewModel::clearRecentSearches,
+        onMoveSearchToLinks = viewModel::moveSearchQueryToLinks,
+        onMoveLinksToSearch = viewModel::moveLinkInputToSearch,
+        onPlaySearchResult = viewModel::playSearchResult,
+        onDownloadSearchResult = viewModel::downloadSearchResult,
+        onDownloadSearchResultWithConfig = viewModel::downloadSearchResultWithConfig,
+        onUpdateConfig = viewModel::updateConfig,
+        onEnqueue = viewModel::enqueueFromInput,
+        onCreateFolder = viewModel::createFolder,
+        onRequestStoragePermission = onRequestStoragePermission,
+        onOpenUpdates = { viewModel.openSettingsSection(SettingsSection.UPDATES) },
+        onOpenQueue = { viewModel.selectTab(VaultTab.QUEUE) },
+        onOpenVault = { viewModel.selectTab(VaultTab.VAULT) },
+        reduceAnimations = reduceAnimations
+    )
+}
+
+@Composable
+private fun QueueRoute(viewModel: VaultViewModel) {
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    QueueScreen(
+        tasks = tasks,
+        onCancel = viewModel::cancelTask,
+        onRetry = viewModel::retryTask,
+        onRetryAllFailed = viewModel::retryAllFailedTasks,
+        onOpenCompletedTask = viewModel::openCompletedTask,
+        onClearFinished = viewModel::clearFinishedTasks
+    )
+}
+
+@Composable
+private fun VaultRoute(viewModel: VaultViewModel) {
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val pinnedFolders by viewModel.pinnedFolders.collectAsStateWithLifecycle()
+    val vaultSortOrder by viewModel.vaultSortOrder.collectAsStateWithLifecycle()
+    val vaultSubTab by viewModel.vaultSubTab.collectAsStateWithLifecycle()
+    val vaultOpenFolder by viewModel.vaultOpenFolder.collectAsStateWithLifecycle()
+    val vaultOpenPlaylistId by viewModel.vaultOpenPlaylistId.collectAsStateWithLifecycle()
+    val suggestedLocalFolders by viewModel.suggestedLocalFolders.collectAsStateWithLifecycle()
+    val minMappedAudioDurationSec by viewModel.minMappedAudioDurationSec.collectAsStateWithLifecycle()
+    val excludeNoisyFolders by viewModel.excludeNoisyFolders.collectAsStateWithLifecycle()
+
+    VaultScreen(
+        libraryState = libraryState,
+        pinnedFolders = pinnedFolders,
+        sortOrder = vaultSortOrder,
+        selectedSubTab = vaultSubTab,
+        onSelectSubTab = viewModel::setVaultSubTab,
+        hoistedOpenFolder = vaultOpenFolder,
+        onChangeOpenFolder = viewModel::setVaultOpenFolder,
+        hoistedOpenPlaylistId = vaultOpenPlaylistId,
+        onChangeOpenPlaylistId = viewModel::setVaultOpenPlaylistId,
+        suggestedLocalFolders = suggestedLocalFolders,
+        minMappedAudioDurationSec = minMappedAudioDurationSec,
+        excludeNoisyFolders = excludeNoisyFolders,
+        onPlayItem = viewModel::playVaultItem,
+        onPlaySelection = viewModel::playVaultSelection,
+        onPlayNextItems = viewModel::playNextVaultItems,
+        onEnqueueItems = viewModel::enqueueVaultItems,
+        onShufflePlay = viewModel::shufflePlayVault,
+        onTogglePinFolder = viewModel::togglePinnedFolder,
+        onChangeSortOrder = viewModel::setVaultSortOrder,
+        onCreateFolder = viewModel::createFolder,
+        onRenameFolder = viewModel::renameVaultFolder,
+        onDeleteFolder = viewModel::deleteVaultFolder,
+        onMoveItem = viewModel::moveItem,
+        onMoveItems = viewModel::moveItems,
+        onCopyItem = viewModel::copyItem,
+        onCopyItems = viewModel::copyItems,
+        onDeleteItem = viewModel::deleteItem,
+        onDeleteItems = viewModel::deleteItems,
+        onCleanDuplicatesInFolder = viewModel::cleanDuplicatesInFolder,
+        onCleanGlobalDuplicates = viewModel::cleanGlobalDuplicates,
+        onTrimLocalItem = viewModel::trimLocalVaultItem,
+        onRebuildPlaylists = viewModel::rebuildPlaylists,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onCreateVirtualPlaylist = viewModel::createVirtualPlaylist,
+        onRenameVirtualPlaylist = viewModel::renameVirtualPlaylist,
+        onDeleteVirtualPlaylist = viewModel::deleteVirtualPlaylist,
+        onAddTracksToPlaylist = viewModel::addTracksToPlaylist,
+        onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
+        onReorderPlaylistTrack = viewModel::reorderVirtualPlaylistTrack,
+        onPlayVirtualPlaylist = viewModel::playVirtualPlaylist,
+        onExportVirtualPlaylistM3u8 = viewModel::exportVirtualPlaylistM3u8,
+        onSyncVirtualPlaylist = viewModel::syncVirtualPlaylist,
+        onImportLocalFilesToFolder = viewModel::importLocalFilesToFolder,
+        onLinkLocalFolder = { path, label, includeVideo ->
+            viewModel.linkLocalFolder(path, label, includeAudio = true, includeVideo = includeVideo)
+        },
+        onLinkLocalFoldersBatch = viewModel::linkLocalFoldersBatch,
+        onUnlinkLocalFolder = viewModel::unlinkLocalFolder,
+        onSetMinMappedAudioDurationSec = viewModel::setMinMappedAudioDurationSec,
+        onSetExcludeNoisyFolders = viewModel::setExcludeNoisyFolders,
+        onUpdateTrackMetadata = viewModel::updateTrackMetadata,
+        onUpdateTrackCover = viewModel::updateTrackCustomCover,
+        onRestoreOriginalCover = viewModel::restoreOriginalTrackCover,
+        onDiscoverAudioFolders = viewModel::discoverAudioFoldersOnDevice,
+        onOpenSpotifyImporter = { viewModel.openSpotifyImporter("") },
+        onPreviewMetadataCleanup = viewModel::previewMetadataCleanup,
+        onApplyMetadataCleanup = viewModel::applyMetadataCleanup
+    )
+}
+
+@Composable
+private fun SettingsRoute(
+    viewModel: VaultViewModel,
+    activity: Activity?,
+    themeMode: ThemeMode,
+    accentColorArgb: Int,
+    backgroundStyle: com.mediavault.app.data.BackgroundStyle,
+    reduceAnimations: Boolean,
+    appUpdateState: com.mediavault.app.update.AppUpdateState,
+    onRequestStoragePermission: () -> Unit
+) {
+    val context = LocalContext.current
+    val settingsSection by viewModel.settingsSection.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val useOriginalCoverAspect by viewModel.useOriginalCoverAspect.collectAsStateWithLifecycle()
+    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val changelogs by viewModel.changelogs.collectAsStateWithLifecycle()
+    val githubRepo by viewModel.githubRepo.collectAsStateWithLifecycle()
+    val includePrereleases by viewModel.includePrereleases.collectAsStateWithLifecycle()
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val hasStoragePermission by viewModel.hasStoragePermission.collectAsStateWithLifecycle()
+    val minMappedAudioDurationSec by viewModel.minMappedAudioDurationSec.collectAsStateWithLifecycle()
+    val excludeNoisyFolders by viewModel.excludeNoisyFolders.collectAsStateWithLifecycle()
+    val isScanningMissingCovers by viewModel.isScanningMissingCovers.collectAsStateWithLifecycle()
+    val coverScanProgress by viewModel.coverScanProgress.collectAsStateWithLifecycle()
+    val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
+    val statsWindow by viewModel.statsWindow.collectAsStateWithLifecycle()
+    val cloudSyncEnabled by viewModel.cloudSyncEnabled.collectAsStateWithLifecycle()
+    val lastCloudSyncMillis by viewModel.lastCloudSyncMillis.collectAsStateWithLifecycle()
+    val isSyncingCloud by viewModel.isSyncingCloud.collectAsStateWithLifecycle()
+    val cloudSyncLastError by viewModel.cloudSyncLastError.collectAsStateWithLifecycle()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportVaultBackup(uri)
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importVaultBackup(uri)
+    }
+
+    SettingsScreen(
+        section = settingsSection,
+        config = config,
+        themeMode = themeMode,
+        accentColorArgb = accentColorArgb,
+        backgroundStyle = backgroundStyle,
+        reduceAnimations = reduceAnimations,
+        useOriginalCoverAspect = useOriginalCoverAspect,
+        engineState = engineState,
+        appUpdateState = appUpdateState,
+        changelogs = changelogs,
+        githubRepo = githubRepo,
+        includePrereleases = includePrereleases,
+        vaultRootPath = viewModel.vaultRootPath,
+        freeStorageGb = libraryState.freeStorageGb,
+        cacheSizeBytes = libraryState.cacheSizeBytes,
+        hasStoragePermission = hasStoragePermission,
+        minMappedAudioDurationSec = minMappedAudioDurationSec,
+        excludeNoisyFolders = excludeNoisyFolders,
+        hiddenByNoiseShieldCount = libraryState.hiddenByNoiseShieldCount,
+        globalDuplicateCount = libraryState.globalDuplicateReport.redundantCount,
+        globalDuplicateBytes = libraryState.globalDuplicateReport.totalReclaimableBytes,
+        isCleaningDuplicates = libraryState.isCleaningDuplicates,
+        semanticDuplicateGroups = libraryState.semanticDuplicateGroups,
+        isScanningSemanticDuplicates = libraryState.isScanningSemanticDuplicates,
+        onScanSemanticDuplicates = viewModel::scanSemanticDuplicates,
+        onPreviewSemanticPath = { path ->
+            libraryState.items.firstOrNull { it.path == path }?.let { item ->
+                viewModel.playVaultItem(item, listOf(item))
+            }
+        },
+        onDeleteSemanticPath = { path ->
+            libraryState.items.firstOrNull { it.path == path }?.let { item ->
+                viewModel.deleteSemanticDuplicateItem(item)
+            }
+        },
+        onExportBackup = {
+            exportBackupLauncher.launch("YtDw-backup.ytdw-backup")
+        },
+        onImportBackup = {
+            importBackupLauncher.launch(arrayOf("*/*"))
+        },
+        cloudSyncEnabled = cloudSyncEnabled,
+        lastCloudSyncMillis = lastCloudSyncMillis,
+        isSyncingCloud = isSyncingCloud,
+        cloudSyncLastError = cloudSyncLastError,
+        installedSigningSha1 = viewModel.installedSigningSha1,
+        onSyncGoogleDrive = { viewModel.startGoogleDriveSync(activity) },
+        onDisconnectGoogleDrive = viewModel::disconnectGoogleDriveSync,
+        isScanningMissingCovers = isScanningMissingCovers,
+        coverScanProgress = coverScanProgress,
+        onScanMissingHdCovers = viewModel::scanMissingHdCovers,
+        listeningStats = listeningStats,
+        selectedStatsWindow = statsWindow,
+        onSelectStatsWindow = viewModel::setStatsWindow,
+        onSelectSection = viewModel::setSettingsSection,
+        onUpdateConfig = viewModel::updateConfig,
+        onThemeChange = viewModel::setThemeMode,
+        onAccentColorChange = viewModel::setAccentColorArgb,
+        onBackgroundStyleChange = viewModel::setBackgroundStyle,
+        onToggleReduceAnimations = viewModel::setReduceAnimations,
+        onToggleUseOriginalCoverAspect = viewModel::setUseOriginalCoverAspect,
+        onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
+        onDownloadAndInstallAppUpdate = viewModel::downloadAndInstallAppUpdate,
+        onInstallDownloadedApk = viewModel::triggerInstallDownloadedApk,
+        onSaveGithubRepo = viewModel::saveGithubRepo,
+        onTogglePrereleases = viewModel::setIncludePrereleases,
+        onUpdateYtDlp = viewModel::updateYtDlp,
+        onRepairSplitVideos = viewModel::repairSplitVideos,
+        onClearCache = viewModel::clearCacheAndTemp,
+        onSetMinMappedAudioDurationSec = viewModel::setMinMappedAudioDurationSec,
+        onSetExcludeNoisyFolders = viewModel::setExcludeNoisyFolders,
+        onCleanGlobalDuplicates = viewModel::cleanGlobalDuplicates,
+        onRequestStoragePermission = onRequestStoragePermission,
+        onClearDiagnostics = viewModel::clearDiagnosticLogs,
+        onExportDiagnostics = {
+            runCatching {
+                val reportFile = viewModel.exportDiagnosticReportFile()
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    reportFile
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Reporte de diagnóstico YtDw")
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(
+                    Intent.createChooser(shareIntent, "Exportar reporte de diagnóstico")
+                )
+            }.onFailure {
+                Toast.makeText(
+                    context,
+                    "No se pudo exportar el reporte de diagnóstico",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    )
+}
+
+@Composable
+private fun PlayerOverlayHost(
+    viewModel: VaultViewModel,
+    playerState: com.mediavault.app.player.PlayerUiState,
+    reduceAnimations: Boolean
+) {
+    val activeExoPlayer by viewModel.activeExoPlayer.collectAsStateWithLifecycle()
+    val useOriginalCoverAspect by viewModel.useOriginalCoverAspect.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+
+    PlayerOverlay(
+        playerState = playerState,
+        positionMsFlow = viewModel.playbackPositionMs,
+        sleepTimerRemainingSecondsFlow = viewModel.sleepTimerRemainingSeconds,
+        exoPlayer = activeExoPlayer,
+        reduceAnimations = reduceAnimations,
+        useOriginalCoverAspect = useOriginalCoverAspect,
+        downloadConfig = config,
+        audioFolders = libraryState.audioFolders,
+        videoFolders = libraryState.videoFolders,
+        favoritePaths = libraryState.favoritePaths,
+        playlists = libraryState.playlists,
+        lyricsState = lyricsState,
+        onLoadLyrics = viewModel::loadLyricsForTrack,
+        onRetryOnlineLyrics = viewModel::retryOnlineLyricsForTrack,
+        onSaveManualLyrics = viewModel::saveManualLyricsForTrack,
+        onCollapse = { viewModel.setPlayerExpanded(false) },
+        onClose = viewModel::closePlayer,
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onSeekTo = viewModel::seekPlayerTo,
+        onSeekBy = viewModel::seekPlayerBy,
+        onNext = viewModel::playerNext,
+        onPrevious = viewModel::playerPrevious,
+        onToggleShuffle = viewModel::togglePlayerShuffle,
+        onCycleRepeat = viewModel::cyclePlayerRepeat,
+        onJumpToQueuePosition = viewModel::jumpToQueuePosition,
+        onMoveQueueItem = viewModel::moveQueueItem,
+        onToggleFullscreen = viewModel::setPlayerFullscreen,
+        onSwitchOnlineMode = viewModel::switchOnlinePlayerMode,
+        onSelectQuality = viewModel::selectPlayerQuality,
+        onRetryStream = viewModel::retryOnlinePlayer,
+        onPlayRelatedVideo = viewModel::playSearchResult,
+        onDownloadOnlineWithConfig = viewModel::downloadOnlineTrackWithConfig,
+        onDownloadOnlineClip = viewModel::downloadOnlineClip,
+        onTrimLocalTrack = viewModel::trimPlayingLocalTrack,
+        onMoveLocalTrack = viewModel::movePlayingLocalTrack,
+        onSaveEphemeralToVault = viewModel::saveEphemeralTrackToVault,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onAddTrackToPlaylist = { playlistId, path ->
+            viewModel.addTracksToPlaylist(playlistId, listOf(path))
+        },
+        onCreatePlaylistWithTrack = { name, path ->
+            viewModel.createVirtualPlaylist(name, listOf(path))
+        },
+        onCreateFolder = viewModel::createFolder,
+        onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
+        onExtendSleepTimerMinutes = viewModel::extendSleepTimerMinutes,
+        onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,
+        onCancelSleepTimer = viewModel::cancelSleepTimer,
+        audioSessionId = playerState.audioSessionId,
+        onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
+        onSetEqualizerPreset = viewModel::setEqualizerPreset,
+        onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds
+    )
+}
+
+@Composable
+private fun SpotifyImportHost(
+    viewModel: VaultViewModel,
+    spotifyImportState: com.mediavault.app.ui.SpotifyImportUiState
+) {
+    val context = LocalContext.current
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val importCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importPlaylistFromCsvUri(uri)
+    }
+
+    SpotifyPlaylistImporterDialog(
+        state = spotifyImportState,
+        vaultFolders = libraryState.audioFolders,
+        onDismiss = viewModel::dismissSpotifyImporter,
+        onAnalyzeUrl = viewModel::analyzeSpotifyPlaylistUrl,
+        onOpenExportify = {
+            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://exportify.net/"))
+            runCatching { context.startActivity(browserIntent) }.onFailure {
+                Toast.makeText(context, "No se pudo abrir el navegador", Toast.LENGTH_SHORT).show()
+            }
+        },
+        onPickCsvFile = {
+            importCsvLauncher.launch(
+                arrayOf(
+                    "text/csv",
+                    "text/comma-separated-values",
+                    "application/csv",
+                    "text/plain",
+                    "*/*"
+                )
+            )
+        },
+        onImportDetectedCsv = viewModel::importPlaylistFromDetectedCsv,
+        onDismissDetectedCsv = viewModel::dismissDetectedCsv,
+        onToggleSelectItem = viewModel::toggleSpotifyImportItem,
+        onSelectAllSuggestedReview = viewModel::selectAllSuggestedSpotifyReviewItems,
+        onSelectCandidateForItem = viewModel::selectSpotifyCandidateForItem,
+        onIterateVersionsForItem = viewModel::iterateSpotifyVersionsForItem,
+        onTogglePreviewSpotify = viewModel::togglePreviewSpotifyAudio,
+        onTogglePreviewYouTube = viewModel::togglePreviewYouTubeAudio,
+        onStopPreview = viewModel::stopImportPreview,
+        onConfirmImport = viewModel::confirmSpotifyPlaylistImport
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickShareHost(viewModel: VaultViewModel) {
+    val quickShareUrl by viewModel.quickShareDownloadUrl.collectAsStateWithLifecycle()
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    quickShareUrl?.let { sharedTikTokUrl ->
+        var selectedMode by remember(sharedTikTokUrl) { mutableStateOf(MediaMode.VIDEO) }
+        val targetFolder = config.customFolder ?: "General"
+        ModalBottomSheet(
+            onDismissRequest = viewModel::dismissQuickShareSheet,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Descargar desde TikTok",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = sharedTikTokUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                MediaModeSegmentedSwitch(
+                    selectedMode = selectedMode,
+                    onSelectMode = { selectedMode = it }
+                )
+                Button(
+                    onClick = {
+                        viewModel.enqueueQuickShareDownload(
+                            url = sharedTikTokUrl,
+                            mode = selectedMode,
+                            folderName = targetFolder
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (selectedMode == MediaMode.AUDIO) {
+                            "Descargar Solo Audio en $targetFolder"
+                        } else {
+                            "Descargar Video MP4 en $targetFolder"
+                        }
+                    )
+                }
             }
         }
     }

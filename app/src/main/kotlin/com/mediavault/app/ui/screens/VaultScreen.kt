@@ -1,12 +1,17 @@
 package com.mediavault.app.ui.screens
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,7 +32,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -93,6 +100,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -207,6 +215,9 @@ fun VaultScreen(
     onSyncVirtualPlaylist: (UserPlaylistUi) -> Unit = {},
     onImportLocalFilesToFolder: (List<String>, String, Boolean) -> Unit = { _, _, _ -> },
     onLinkLocalFolder: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onLinkLocalFoldersBatch: (List<Triple<String, String, Boolean>>) -> Unit = { batch ->
+        batch.forEach { (dirPath, label, includeVideo) -> onLinkLocalFolder(dirPath, label, includeVideo) }
+    },
     onUnlinkLocalFolder: (String) -> Unit = {},
     onSetMinMappedAudioDurationSec: (Int) -> Unit = {},
     onSetExcludeNoisyFolders: (Boolean) -> Unit = {},
@@ -215,11 +226,12 @@ fun VaultScreen(
     onRestoreOriginalCover: (VaultMediaItem) -> Unit = {},
     onDiscoverAudioFolders: suspend (includeVideo: Boolean, minAudioDurationSec: Int, excludeNoisyFolders: Boolean) -> List<DetectedLocalAudioFolder> = { _, _, _ -> emptyList() },
     onOpenSpotifyImporter: () -> Unit = {},
-    onPreviewMetadataCleanup: () -> List<MetadataCleanProposal> = { emptyList() },
+    onPreviewMetadataCleanup: suspend () -> List<MetadataCleanProposal> = { emptyList() },
     onApplyMetadataCleanup: (List<MetadataCleanProposal>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
 
     var localSubTab by remember { mutableStateOf(VaultSubTab.FOLDERS) }
     val activeSubTab = selectedSubTab ?: localSubTab
@@ -252,12 +264,13 @@ fun VaultScreen(
     var renameFolderDraft by remember { mutableStateOf("") }
     var metadataCleanupPreview by remember { mutableStateOf<List<MetadataCleanProposal>?>(null) }
     var showUnidentifiedSheet by remember { mutableStateOf(false) }
-    var pendingCoverEditTarget by remember { mutableStateOf<VaultMediaItem?>(null) }
+    var pendingCoverEditPath by rememberSaveable { mutableStateOf<String?>(null) }
     val coverImagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        val item = pendingCoverEditTarget
-        pendingCoverEditTarget = null
+        val path = pendingCoverEditPath
+        pendingCoverEditPath = null
+        val item = path?.let { targetPath -> libraryState.items.firstOrNull { it.path == targetPath } }
         if (uri != null && item != null) {
             onUpdateTrackCover(item, uri)
         }
@@ -322,7 +335,26 @@ fun VaultScreen(
         }
     }
 
-    val folderCards = remember(libraryState, pinnedFolders, sortOrder) {
+    val needsFolderCards = activeSubTab == VaultSubTab.FOLDERS
+    val showingFoldersLevel = activeSubTab == VaultSubTab.FOLDERS &&
+        openedFolder == null &&
+        query.isBlank() &&
+        durationFilter == DurationFilter.ALL &&
+        !onlyDuplicatesFilter
+    val showingPlaylistsLevel = activeSubTab == VaultSubTab.PLAYLISTS && openedPlaylist == null
+    val showingArtistsLevel = activeSubTab == VaultSubTab.ARTISTS && openedArtist == null
+
+    val playlistsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val artistsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val foldersListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val songsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val videosListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val clipsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val openedFolderListState = rememberSaveable(openedFolder ?: "", saver = LazyListState.Saver) { LazyListState() }
+    val openedArtistListState = rememberSaveable(openedArtist ?: "", saver = LazyListState.Saver) { LazyListState() }
+
+    val folderCards = remember(needsFolderCards, libraryState, pinnedFolders, sortOrder) {
+        if (!needsFolderCards) return@remember emptyList()
         val rawFolders = libraryState.audioFolders + libraryState.videoFolders
         val itemsByFolder = libraryState.items.groupBy { it.folderName }
         val grouped = rawFolders.groupBy { it.name }
@@ -392,7 +424,8 @@ fun VaultScreen(
         aggregated.sortedWith(comparator)
     }
 
-    val artistGroups = remember(libraryState.items, query) {
+    val artistGroups = remember(showingArtistsLevel, libraryState.items, query) {
+        if (!showingArtistsLevel) return@remember emptyList()
         libraryState.items
             .filter { it.mode == MediaMode.AUDIO }
             .groupBy { it.artist?.takeIf { a -> a.isNotBlank() } ?: "Artista desconocido" }
@@ -471,14 +504,6 @@ fun VaultScreen(
             }
         }
     }
-
-    val showingFoldersLevel = activeSubTab == VaultSubTab.FOLDERS &&
-        openedFolder == null &&
-        query.isBlank() &&
-        durationFilter == DurationFilter.ALL &&
-        !onlyDuplicatesFilter
-    val showingPlaylistsLevel = activeSubTab == VaultSubTab.PLAYLISTS && openedPlaylist == null
-    val showingArtistsLevel = activeSubTab == VaultSubTab.ARTISTS && openedArtist == null
 
     val selectedItems = remember(filteredItems, selectedPaths) {
         if (selectedPaths.isEmpty()) emptyList()
@@ -1098,11 +1123,12 @@ fun VaultScreen(
                     )
                 } else {
                     LazyColumn(
+                        state = playlistsListState,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(filteredPlaylists, key = { it.id }) { pl ->
+                        items(filteredPlaylists, key = { it.id }, contentType = { "playlist_card" }) { pl ->
                             VirtualPlaylistCard(
                                 playlist = pl,
                                 previewMediaPath = pl.trackPaths.firstOrNull(),
@@ -1123,11 +1149,12 @@ fun VaultScreen(
                     )
                 } else {
                     LazyColumn(
+                        state = artistsListState,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(artistGroups, key = { it.name }) { group ->
+                        items(artistGroups, key = { it.name }, contentType = { "artist_card" }) { group ->
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1202,11 +1229,12 @@ fun VaultScreen(
                     )
                 } else {
                     LazyColumn(
+                        state = foldersListState,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(folderCards, key = { it.name }) { folder ->
+                        items(folderCards, key = { it.name }, contentType = { "folder_card" }) { folder ->
                             VaultFolderCard(
                                 folder = folder,
                                 onOpen = {
@@ -1263,12 +1291,21 @@ fun VaultScreen(
                         }
                     }
                 } else {
+                    val activeItemsListState = when {
+                        openedFolder != null -> openedFolderListState
+                        openedArtist != null -> openedArtistListState
+                        activeSubTab == VaultSubTab.SONGS -> songsListState
+                        activeSubTab == VaultSubTab.VIDEOS -> videosListState
+                        activeSubTab == VaultSubTab.CLIPS -> clipsListState
+                        else -> songsListState
+                    }
                     LazyColumn(
+                        state = activeItemsListState,
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(filteredItems, key = { it.path }) { item ->
+                        items(filteredItems, key = { it.path }, contentType = { "vault_item" }) { item ->
                             val isSelected = item.path in selectedPaths
                             val showDupTag = onlyDuplicatesFilter || (openedFolder != null && !activeDuplicateReport.isEmpty)
                             val dupRole = when {
@@ -1470,6 +1507,7 @@ fun VaultScreen(
             onSetMinMappedAudioDurationSec = onSetMinMappedAudioDurationSec,
             onSetExcludeNoisyFolders = onSetExcludeNoisyFolders,
             onLinkFolder = onLinkLocalFolder,
+            onLinkFoldersBatch = onLinkLocalFoldersBatch,
             onUnlinkFolder = onUnlinkLocalFolder,
             onCreateVaultFolder = onCreateFolder,
             onImportFilesToFolder = onImportLocalFilesToFolder,
@@ -1654,7 +1692,9 @@ fun VaultScreen(
                             tint = MaterialTheme.colorScheme.primary,
                             onClick = {
                                 showSortSheet = false
-                                metadataCleanupPreview = onPreviewMetadataCleanup()
+                                coroutineScope.launch {
+                                    metadataCleanupPreview = onPreviewMetadataCleanup()
+                                }
                             }
                         )
                         if (libraryState.unidentifiedItems.isNotEmpty()) {
@@ -1901,7 +1941,7 @@ fun VaultScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        pendingCoverEditTarget = target
+                                        pendingCoverEditPath = target.path
                                         coverImagePicker.launch("image/*")
                                     },
                                     modifier = Modifier.weight(1f)
@@ -2468,7 +2508,7 @@ fun VaultScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Estos archivos tienen nombres crudos y no traían etiquetas ID3/MP4. Toca reproducir para identificarlos o editar para asignarles título y artista.",
+                    text = "Estos archivos tienen nombres crudos y no incluían metadatos internos (título o artista). Toca reproducir para identificarlos o editar para completarlos.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -3227,6 +3267,8 @@ private fun openMediaExternally(context: Context, item: VaultMediaItem) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Abrir con"))
+    }.onFailure {
+        Toast.makeText(context, "No se pudo abrir este archivo externamente", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -3238,8 +3280,11 @@ private fun shareMediaExternally(context: Context, item: VaultMediaItem) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Compartir archivo"))
+    }.onFailure {
+        Toast.makeText(context, "No se pudo compartir este archivo", Toast.LENGTH_SHORT).show()
     }
 }

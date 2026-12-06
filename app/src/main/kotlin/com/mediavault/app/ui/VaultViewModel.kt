@@ -91,8 +91,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -311,6 +315,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val desiredFavoriteState = ConcurrentHashMap<String, Boolean>()
     private val contentSignatureCache = ConcurrentHashMap<String, String>()
     private var debouncedRefreshJob: Job? = null
+    private var debouncedSessionSaveJob: Job? = null
     private var metadataIndexJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var playlistOrderSaveJob: Job? = null
@@ -320,6 +325,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private var legacyMigrationChecked = false
     @Volatile
     private var lastLibraryRefreshElapsedMs: Long = 0L
+    @Volatile
+    private var statsDirty = false
 
     val engineState: StateFlow<EngineState> = app.engineBridge.state
 
@@ -327,9 +334,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val tasks: StateFlow<List<DownloadTask>> = app.queueEngine.tasks
 
+    val hasActiveDownloads: StateFlow<Boolean> = app.queueEngine.tasks
+        .map { list ->
+            list.any {
+                it.status == DownloadStatus.DOWNLOADING ||
+                    it.status == DownloadStatus.POST_PROCESSING ||
+                    it.status == DownloadStatus.QUEUED
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val playerState: StateFlow<PlayerUiState> = app.playerController.uiState
 
     val playbackPositionMs: StateFlow<Long> = app.playerController.playbackPositionMs
+
+    val sleepTimerRemainingSeconds: StateFlow<Long> = app.playerController.sleepTimerRemainingSeconds
 
     val activeExoPlayer: StateFlow<ExoPlayer?> = app.playerController.activeExoPlayer
 
@@ -398,6 +418,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val vaultRootPath: String get() = app.vaultPolicy.rootDir
 
+    fun ensureForegroundServicesInitialized() {
+        app.ensureForegroundServicesInitialized()
+    }
+
     init {
         restoreSessionAndLoadLibrary()
         loadChangelogs()
@@ -406,13 +430,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         observeCoverArtUpdates()
         observePlayerSessionPersistence()
         observeListeningEvents()
-        refreshListeningStats()
     }
 
     private fun restoreSessionAndLoadLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
-            // 1. Restaurar instantáneamente pestaña/carpeta/playlist (~2 ms) sin bloquear por escaneos externos
-            val snapshot = runCatching { app.configRepo.sessionSnapshotFlow.first() }.getOrNull()
+            // 1. Restaurar instantáneamente pestaña/carpeta/playlist sin bloquear por escaneos externos
+            val snapshot = app.configRepo.loadSessionSnapshotOnce()
             if (snapshot != null) {
                 runCatching { VaultTab.valueOf(snapshot.tabName) }.getOrNull()?.let { tab ->
                     if (_urlInput.value.isBlank()) _selectedTab.value = tab
@@ -477,23 +500,29 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         var lastTrackId: String? = null
         var lastPlaying = false
         viewModelScope.launch(Dispatchers.IO) {
-            playerState.collect { st ->
-                if (!sessionRestored) return@collect
-                if (st.currentTrack?.isEphemeral == true) return@collect
-                val trackId = st.currentTrack?.id
-                val trackChanged = trackId != null && trackId != lastTrackId
-                val pausedJustNow = lastPlaying && !st.isPlaying && trackId != null
-                lastTrackId = trackId
-                lastPlaying = st.isPlaying
-                if (trackChanged || pausedJustNow) {
-                    persistSessionSnapshotNow()
+            playerState
+                .map { st -> Triple(st.currentTrack?.id, st.currentTrack?.isEphemeral == true, st.isPlaying) }
+                .distinctUntilChanged()
+                .collect { (trackId, isEphemeral, isPlaying) ->
+                    if (!sessionRestored || isEphemeral) return@collect
+                    val trackChanged = trackId != null && trackId != lastTrackId
+                    val pausedJustNow = lastPlaying && !isPlaying && trackId != null
+                    lastTrackId = trackId
+                    lastPlaying = isPlaying
+                    if (trackChanged || pausedJustNow) {
+                        debouncedSessionSaveJob?.cancel()
+                        debouncedSessionSaveJob = viewModelScope.launch(Dispatchers.IO) {
+                            delay(2_500L)
+                            persistSessionSnapshotNow()
+                        }
+                    }
                 }
-            }
         }
     }
 
     fun persistSessionSnapshot() {
-        syncLiveListeningStatsNow()
+        syncLiveListeningStatsNow(refreshUi = false)
+        debouncedSessionSaveJob?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
             persistSessionSnapshotNow()
         }
@@ -503,14 +532,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val st = playerState.value
         val track = st.currentTrack
         if (track?.isEphemeral == true) return
-        val queuePaths = if (track != null && track.isLocal) {
+        val fullPaths = if (track != null && track.isLocal) {
             st.queueState.orderedTracks.filter { it.isLocal && !it.isEphemeral }.map { it.sourceUri }
         } else {
             emptyList()
         }
-        val currentIdx = if (queuePaths.isNotEmpty()) {
-            st.queueState.orderPosition.coerceIn(0, queuePaths.lastIndex)
+        val maxPaths = SessionSnapshot.MAX_PERSISTED_QUEUE_ITEMS
+        val rawIdx = if (fullPaths.isNotEmpty()) {
+            st.queueState.orderPosition.coerceIn(0, fullPaths.lastIndex)
         } else 0
+        // Ventana centrada alrededor de la pista actual cuando la cola excede el límite de sesión
+        val (queuePaths, currentIdx) = if (fullPaths.size <= maxPaths) {
+            fullPaths to rawIdx
+        } else {
+            val start = (rawIdx - 50).coerceIn(0, fullPaths.size - maxPaths)
+            fullPaths.subList(start, start + maxPaths) to (rawIdx - start)
+        }
         val snapshot = SessionSnapshot(
             tabName = _selectedTab.value.name,
             vaultSubTabName = _vaultSubTab.value.name,
@@ -771,7 +808,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _quickShareDownloadUrl.value = null
     }
 
+    private fun ensureStoragePermissionForDownload(): Boolean {
+        val granted = checkStoragePermission()
+        _hasStoragePermission.value = granted
+        if (!granted) {
+            _feedbackMessage.value = "Concede permiso de almacenamiento para descargar en tu Bóveda"
+        }
+        return granted
+    }
+
     fun enqueueQuickShareDownload(url: String, mode: MediaMode, folderName: String) {
+        if (!ensureStoragePermissionForDownload()) return
         _quickShareDownloadUrl.value = null
         val safeFolder = VaultPathPolicy.sanitizeFolderName(folderName)
         val overrideConfig = config.value.copy(
@@ -793,10 +840,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val lyricsState: StateFlow<TrackLyricsUiState> = _lyricsState.asStateFlow()
     private var lyricsLoadJob: Job? = null
 
-    fun loadLyricsForTrack(track: PlayableTrack, allowOnline: Boolean = true) {
+    fun loadLyricsForTrack(
+        track: PlayableTrack,
+        allowOnline: Boolean = true,
+        forceRefresh: Boolean = false
+    ) {
         val localPath = track.sourceUri.takeIf { track.isLocal }
         val trackKey = localPath ?: track.id
-        if (_lyricsState.value.trackId == trackKey && _lyricsState.value.loaded != null && !allowOnline) return
+        if (!forceRefresh && _lyricsState.value.trackId == trackKey && _lyricsState.value.loaded != null && !allowOnline) return
+        val cleanedArtist = track.subtitle
+            .substringBefore(" • ")
+            .trim()
+            .takeIf {
+                it.isNotBlank() &&
+                    it != track.folderName &&
+                    !it.equals("Clips", ignoreCase = true) &&
+                    !it.equals("General", ignoreCase = true) &&
+                    !it.contains("archivo externo", ignoreCase = true)
+            }
         lyricsLoadJob?.cancel()
         _lyricsState.value = TrackLyricsUiState(trackId = trackKey, isLoading = true)
         lyricsLoadJob = viewModelScope.launch(Dispatchers.IO) {
@@ -804,9 +865,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 app.lyricsRepo.loadLyrics(
                     filePath = localPath,
                     title = track.title,
-                    artist = track.subtitle.takeIf { it.isNotBlank() && it != track.folderName },
+                    artist = cleanedArtist,
                     durationMs = playerState.value.durationMs,
-                    allowOnlineLookup = allowOnline
+                    allowOnlineLookup = allowOnline,
+                    forceRefresh = forceRefresh
                 )
             }.getOrNull()
             _lyricsState.value = TrackLyricsUiState(
@@ -816,6 +878,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 errorMessage = if (loaded == null) "Sin letra disponible todavía para esta pista" else null
             )
         }
+    }
+
+    fun retryOnlineLyricsForTrack(track: PlayableTrack) {
+        loadLyricsForTrack(track = track, allowOnline = true, forceRefresh = true)
     }
 
     fun saveManualLyricsForTrack(track: PlayableTrack, rawLyrics: String) {
@@ -842,7 +908,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val wasGranted = _hasStoragePermission.value
         val nowGranted = checkStoragePermission()
         _hasStoragePermission.value = nowGranted
-        if (!nowGranted) return
+        if (!nowGranted) {
+            if (wasGranted) {
+                _feedbackMessage.value = "Permiso de almacenamiento revocado. Actívalo para acceder a tu Bóveda."
+            }
+            return
+        }
 
         val justGranted = !wasGranted
         if (justGranted || !legacyMigrationChecked) {
@@ -1009,6 +1080,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun enqueueFromInput() {
+        if (!ensureStoragePermissionForDownload()) return
         val urls = UrlExtractor.extract(_urlInput.value)
         if (urls.isEmpty()) {
             _feedbackMessage.value = "No se detectaron enlaces http/https válidos"
@@ -1593,9 +1665,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun refreshLibraryInternal(skipIndexing: Boolean = false) = libraryRefreshMutex.withLock {
         app.libraryRepo.ensureBaseDirectories()
-        val rawAudioFolders = app.libraryRepo.listFolders(MediaMode.AUDIO)
-        val rawVideoFolders = app.libraryRepo.listFolders(MediaMode.VIDEO)
-        val vaultItems = app.libraryRepo.listAllItems(null)
+        val diskSnapshot = app.libraryRepo.scanVaultSnapshot()
+        val rawAudioFolders = diskSnapshot.audioFolders
+        val rawVideoFolders = diskSnapshot.videoFolders
+        val vaultItems = diskSnapshot.items
 
         val mappedFolderEntities = runCatching { app.database.mappedFolderDao().getAllOnce() }
             .getOrDefault(emptyList())
@@ -1872,7 +1945,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             if (indexed > 0) {
                 refreshLibraryInternal(skipIndexing = true)
             } else {
-                _libraryState.value = _libraryState.value.copy(isIndexingMetadata = false)
+                _libraryState.update { it.copy(isIndexingMetadata = false) }
             }
         }
     }
@@ -2062,17 +2135,21 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val reordered = PlaylistOrderHelper.reorder(current.trackPaths, fromIndex, toIndex)
         if (reordered == current.trackPaths) return
 
-        // Actualización optimista inmediata para arrastre 100 % fluido incluso con 120+ pistas
-        _libraryState.value = _libraryState.value.copy(
-            playlists = _libraryState.value.playlists.map { pl ->
-                if (pl.id == playlistId) pl.copy(trackPaths = reordered) else pl
-            }
-        )
+        // Actualización optimista inmediata para arrastre 100 % fluido
+        _libraryState.update { state ->
+            state.copy(
+                playlists = state.playlists.map { pl ->
+                    if (pl.id == playlistId) pl.copy(trackPaths = reordered) else pl
+                }
+            )
+        }
         // Escritura serializada y con debounce corto para evitar colisiones SQLite al arrastrar rápido
         playlistOrderSaveJob?.cancel()
         playlistOrderSaveJob = viewModelScope.launch(Dispatchers.IO) {
             delay(180L)
-            app.database.userPlaylistDao().replaceOrder(playlistId, reordered, System.currentTimeMillis())
+            playlistsMutationMutex.withLock {
+                app.database.userPlaylistDao().replaceOrder(playlistId, reordered, System.currentTimeMillis())
+            }
         }
     }
 
@@ -2138,6 +2215,37 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun linkLocalFoldersBatch(folders: List<Triple<String, String, Boolean>>) {
+        if (folders.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val valid = folders.mapNotNull { (dirPath, displayName, includeVideo) ->
+            val dir = File(dirPath)
+            if (!dir.isDirectory) return@mapNotNull null
+            val cleanName = displayName.trim().ifEmpty { dir.name.ifBlank { "Carpeta local" } }
+            MappedFolderEntity(
+                dirPath = dir.absolutePath,
+                displayName = cleanName,
+                includeAudio = true,
+                includeVideo = includeVideo,
+                addedAtMillis = now
+            )
+        }
+        if (valid.isEmpty()) {
+            _feedbackMessage.value = "Ninguna de las carpetas seleccionadas está disponible"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = app.database.mappedFolderDao()
+            valid.forEach { dao.upsert(it) }
+            refreshLibraryInternal(skipIndexing = false)
+            _feedbackMessage.value = if (valid.size == 1) {
+                "Carpeta '${valid.first().displayName}' vinculada sin duplicar archivos"
+            } else {
+                "${valid.size} carpetas vinculadas sin duplicar archivos"
+            }
+        }
+    }
+
     fun linkDocumentTreeUri(treeUri: Uri, includeAudio: Boolean = true, includeVideo: Boolean = false) {
         val resolved = app.libraryRepo.resolveDocumentTreeUriToPath(treeUri)
         if (resolved == null) {
@@ -2189,6 +2297,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val mediaDao = app.database.downloadedMediaDao()
         val metaDao = app.database.localMediaMetadataDao()
         val playlistDao = app.database.userPlaylistDao()
+        val lyricsDao = app.database.lyricsCacheDao()
+        val remappedForPlayer = LinkedHashMap<String, String>()
 
         for ((oldPath, newPath) in summary.transferredPaths) {
             mediaDao.updateLocation(
@@ -2197,15 +2307,32 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 newPath = newPath,
                 updatedAt = now
             )
-            metaDao.updateFilePath(oldPath, newPath)
-            playlistDao.updateFilePathInEntries(oldPath, newPath)
-            playlistDao.deletePathFromAllPlaylists(oldPath)
+            if (oldPath != newPath) {
+                metaDao.updateFilePath(oldPath, newPath)
+                metaDao.deleteByPath(oldPath)
+                runCatching { lyricsDao.updateFilePath(oldPath, newPath) }
+                remappedForPlayer[oldPath] = newPath
+            }
         }
         for ((oldPath, existingPath) in summary.deduplicatedPaths) {
             mediaDao.deleteByPath(oldPath)
             metaDao.deleteByPath(oldPath)
-            playlistDao.updateFilePathInEntries(oldPath, existingPath)
-            playlistDao.deletePathFromAllPlaylists(oldPath)
+            if (oldPath != existingPath) {
+                remappedForPlayer[oldPath] = existingPath
+            }
+        }
+        playlistsMutationMutex.withLock {
+            for ((oldPath, newPath) in summary.transferredPaths) {
+                playlistDao.updateFilePathInEntries(oldPath, newPath)
+                playlistDao.deletePathFromAllPlaylists(oldPath)
+            }
+            for ((oldPath, existingPath) in summary.deduplicatedPaths) {
+                playlistDao.updateFilePathInEntries(oldPath, existingPath)
+                playlistDao.deletePathFromAllPlaylists(oldPath)
+            }
+        }
+        if (remappedForPlayer.isNotEmpty()) {
+            app.playerController.remapLocalTrackPaths(remappedForPlayer)
         }
     }
 
@@ -2490,10 +2617,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     LocalFileTransferSummary(transferredPaths = result.remappedPaths),
                     targetFolder = result.newFolderName
                 )
-                val lyricsDao = app.database.lyricsCacheDao()
-                for ((oldPath, newPath) in result.remappedPaths) {
-                    runCatching { lyricsDao.updateFilePath(oldPath, newPath) }
-                }
             }
             if (result.renamed) {
                 val resolvedNew = result.newFolderName
@@ -2514,9 +2637,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun previewMetadataCleanup(): List<MetadataCleanProposal> {
+    suspend fun previewMetadataCleanup(): List<MetadataCleanProposal> = withContext(Dispatchers.Default) {
         val items = _libraryState.value.items
         val knownArtists = items.mapNotNull { it.artist?.takeIf { a -> a.isNotBlank() } }.toSet()
+        val normalizedKnownArtists = MetadataCleaner.normalizeKnownArtistSet(knownArtists)
         val proposals = ArrayList<MetadataCleanProposal>()
         for (item in items) {
             val cleaned = MetadataCleaner.clean(
@@ -2524,7 +2648,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 embeddedTitle = item.cleanTitle,
                 embeddedArtist = item.artist,
                 existingVariantTag = item.variantTag,
-                knownArtists = knownArtists
+                preNormalizedKnownArtists = normalizedKnownArtists
             )
             if (cleaned.isUnidentified) continue
             val currentDisplay = item.displayTitle
@@ -2542,7 +2666,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        return proposals
+        proposals
     }
 
     fun applyMetadataCleanup(proposals: List<MetadataCleanProposal>) {
@@ -2585,7 +2709,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanSemanticDuplicates() {
         if (_libraryState.value.isScanningSemanticDuplicates) return
-        _libraryState.value = _libraryState.value.copy(isScanningSemanticDuplicates = true)
+        _libraryState.update { it.copy(isScanningSemanticDuplicates = true) }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val state = _libraryState.value
@@ -2613,17 +2737,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     candidates = candidates,
                     exactDuplicatePathsToSkip = exactRedundant
                 )
-                _libraryState.value = _libraryState.value.copy(
-                    semanticDuplicateGroups = groups,
-                    isScanningSemanticDuplicates = false
-                )
+                _libraryState.update {
+                    it.copy(
+                        semanticDuplicateGroups = groups,
+                        isScanningSemanticDuplicates = false
+                    )
+                }
                 _feedbackMessage.value = if (groups.isEmpty()) {
                     "No se encontraron duplicados similares por título y duración"
                 } else {
                     "${groups.size} grupo(s) de canciones similares detectado(s)"
                 }
             } catch (_: Throwable) {
-                _libraryState.value = _libraryState.value.copy(isScanningSemanticDuplicates = false)
+                _libraryState.update { it.copy(isScanningSemanticDuplicates = false) }
             }
         }
     }
@@ -2634,7 +2760,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             if (deleted) {
                 runCatching { app.database.downloadedMediaDao().deleteByPath(item.path) }
                 runCatching { app.database.localMediaMetadataDao().deleteByPath(item.path) }
-                runCatching { app.database.userPlaylistDao().deletePathFromAllPlaylists(item.path) }
+                playlistsMutationMutex.withLock {
+                    runCatching { app.database.userPlaylistDao().deletePathFromAllPlaylists(item.path) }
+                }
+                app.playerController.removeLocalTrackPaths(setOf(item.path))
                 refreshLibraryInternal(skipIndexing = true)
                 scanSemanticDuplicates()
                 _feedbackMessage.value = "Archivo eliminado: ${item.displayTitle}"
@@ -2668,15 +2797,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 val mediaDao = app.database.downloadedMediaDao()
                 val metaDao = app.database.localMediaMetadataDao()
                 val playlistDao = app.database.userPlaylistDao()
-                for (removedPath in result.deletedPaths) {
-                    mediaDao.deleteByPath(removedPath)
-                    metaDao.deleteByPath(removedPath)
-                    playlistDao.deletePathFromAllPlaylists(removedPath)
-                    existingItemsByPath[removedPath]?.let { oldItem ->
-                        oldItem.videoId?.takeIf { it.isNotBlank() }?.let { vid ->
-                            app.libraryRepo.removeVideoIdFromArchive(oldItem.mode, vid)
+                playlistsMutationMutex.withLock {
+                    for (removedPath in result.deletedPaths) {
+                        mediaDao.deleteByPath(removedPath)
+                        metaDao.deleteByPath(removedPath)
+                        playlistDao.deletePathFromAllPlaylists(removedPath)
+                        existingItemsByPath[removedPath]?.let { oldItem ->
+                            oldItem.videoId?.takeIf { it.isNotBlank() }?.let { vid ->
+                                app.libraryRepo.removeVideoIdFromArchive(oldItem.mode, vid)
+                            }
                         }
                     }
+                }
+                if (result.deletedPaths.isNotEmpty()) {
+                    app.playerController.removeLocalTrackPaths(result.deletedPaths.toSet())
                 }
             }
 
@@ -2721,7 +2855,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _feedbackMessage.value = "No hay duplicados por limpiar en $scopeLabel"
             return
         }
-        _libraryState.value = _libraryState.value.copy(isCleaningDuplicates = true)
+        _libraryState.update { it.copy(isCleaningDuplicates = true) }
         _feedbackMessage.value = "Limpiando ${report.redundantCount} duplicado(s)..."
 
         duplicateCleanJob = viewModelScope.launch(Dispatchers.IO) {
@@ -2731,6 +2865,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
             var deletedCount = 0
             var reclaimedBytes = 0L
+            val remappedForPlayer = LinkedHashMap<String, String>()
 
             try {
                 for (group in report.groups) {
@@ -2743,20 +2878,28 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }.getOrDefault(emptyList())
 
-                    for (deletedPath in deletedInGroup) {
-                        runCatching {
-                            playlistDao.updateFilePathInEntries(deletedPath, keeperPath)
-                            playlistDao.deletePathFromAllPlaylists(deletedPath)
-                            mediaDao.deleteByPath(deletedPath)
-                            metaDao.deleteByPath(deletedPath)
+                    if (deletedInGroup.isNotEmpty()) {
+                        playlistsMutationMutex.withLock {
+                            for (deletedPath in deletedInGroup) {
+                                runCatching {
+                                    playlistDao.updateFilePathInEntries(deletedPath, keeperPath)
+                                    playlistDao.deletePathFromAllPlaylists(deletedPath)
+                                    mediaDao.deleteByPath(deletedPath)
+                                    metaDao.deleteByPath(deletedPath)
+                                }
+                                remappedForPlayer[deletedPath] = keeperPath
+                                deletedCount++
+                                reclaimedBytes += sizeByPath[deletedPath] ?: group.sizeBytes
+                            }
                         }
-                        deletedCount++
-                        reclaimedBytes += sizeByPath[deletedPath] ?: group.sizeBytes
                     }
+                }
+                if (remappedForPlayer.isNotEmpty()) {
+                    app.playerController.remapLocalTrackPaths(remappedForPlayer)
                 }
             } finally {
                 refreshLibraryInternal(skipIndexing = true)
-                _libraryState.value = _libraryState.value.copy(isCleaningDuplicates = false)
+                _libraryState.update { it.copy(isCleaningDuplicates = false) }
                 _feedbackMessage.value = if (deletedCount > 0) {
                     val mb = reclaimedBytes / (1024.0 * 1024.0)
                     val sizeLabel = if (mb >= 1.0) "%.1f MB".format(mb) else "${reclaimedBytes / 1024L} KB"
@@ -2776,13 +2919,25 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (items.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             var deletedCount = 0
+            val deletedPaths = mutableListOf<String>()
             for (item in items) {
                 if (app.libraryRepo.deleteItem(item)) {
-                    app.database.downloadedMediaDao().deleteByPath(item.path)
-                    app.database.localMediaMetadataDao().deleteByPath(item.path)
-                    app.database.userPlaylistDao().deletePathFromAllPlaylists(item.path)
+                    deletedPaths += item.path
                     deletedCount++
                 }
+            }
+            if (deletedPaths.isNotEmpty()) {
+                val mediaDao = app.database.downloadedMediaDao()
+                val metaDao = app.database.localMediaMetadataDao()
+                val playlistDao = app.database.userPlaylistDao()
+                playlistsMutationMutex.withLock {
+                    for (path in deletedPaths) {
+                        mediaDao.deleteByPath(path)
+                        metaDao.deleteByPath(path)
+                        playlistDao.deletePathFromAllPlaylists(path)
+                    }
+                }
+                app.playerController.removeLocalTrackPaths(deletedPaths.toSet())
             }
             refreshLibraryInternal()
             _feedbackMessage.value = when {
@@ -2838,6 +2993,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private var spotifyAnalyzeJob: Job? = null
     private var previewPrefetchJob: Job? = null
+    private var previewResolveJob: Job? = null
     private var previewExoPlayer: ExoPlayer? = null
     private var previewAutoStopJob: Job? = null
     private var activeDetectedCsvFilePath: String? = null
@@ -3182,78 +3338,84 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSpotifyImportItem(trackIndex: Int) {
-        val cur = _spotifyImportState.value
-        val next = cur.items.map { item ->
-            if (item.source.index == trackIndex && item.bucket != ImportItemBucket.IN_VAULT && item.selectedCandidate != null) {
-                item.copy(isSelectedForDownload = !item.isSelectedForDownload)
-            } else {
-                item
+        _spotifyImportState.update { cur ->
+            val next = cur.items.map { item ->
+                if (item.source.index == trackIndex && item.bucket != ImportItemBucket.IN_VAULT && item.selectedCandidate != null) {
+                    item.copy(isSelectedForDownload = !item.isSelectedForDownload)
+                } else {
+                    item
+                }
             }
+            cur.copy(items = next)
         }
-        _spotifyImportState.value = cur.copy(items = next)
     }
 
     fun selectAllSuggestedSpotifyReviewItems() {
-        val cur = _spotifyImportState.value
-        val next = cur.items.map { item ->
-            if ((item.bucket == ImportItemBucket.NEEDS_REVIEW || item.bucket == ImportItemBucket.NOT_FOUND) &&
-                item.selectedCandidate != null
-            ) {
-                item.copy(isSelectedForDownload = true)
-            } else {
-                item
+        _spotifyImportState.update { cur ->
+            val next = cur.items.map { item ->
+                if ((item.bucket == ImportItemBucket.NEEDS_REVIEW || item.bucket == ImportItemBucket.NOT_FOUND) &&
+                    item.selectedCandidate != null
+                ) {
+                    item.copy(isSelectedForDownload = true)
+                } else {
+                    item
+                }
             }
+            cur.copy(items = next)
         }
-        _spotifyImportState.value = cur.copy(items = next)
     }
 
     fun selectSpotifyCandidateForItem(trackIndex: Int, candidate: SearchResult) {
-        val cur = _spotifyImportState.value
-        val next = cur.items.map { item ->
-            if (item.source.index == trackIndex) {
-                item.copy(
-                    selectedCandidate = candidate,
-                    isSelectedForDownload = true,
-                    matchReason = "Seleccionada manualmente: ${candidate.channelName}"
-                )
-            } else {
-                item
+        _spotifyImportState.update { cur ->
+            val next = cur.items.map { item ->
+                if (item.source.index == trackIndex) {
+                    item.copy(
+                        selectedCandidate = candidate,
+                        isSelectedForDownload = true,
+                        matchReason = "Seleccionada manualmente: ${candidate.channelName}"
+                    )
+                } else {
+                    item
+                }
             }
+            cur.copy(items = next)
         }
-        _spotifyImportState.value = cur.copy(items = next)
     }
 
     fun iterateSpotifyVersionsForItem(trackIndex: Int, mode: VersionIteratorMode) {
         val targetItem = _spotifyImportState.value.items.firstOrNull { it.source.index == trackIndex } ?: return
-        _spotifyImportState.value = _spotifyImportState.value.copy(
-            items = _spotifyImportState.value.items.map {
-                if (it.source.index == trackIndex) it.copy(isIteratingVersions = true) else it
-            }
-        )
+        _spotifyImportState.update { cur ->
+            cur.copy(
+                items = cur.items.map {
+                    if (it.source.index == trackIndex) it.copy(isIteratingVersions = true) else it
+                }
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val query = PlaylistImportMatcher.buildSearchQuery(targetItem.source, mode)
             val results = app.searchRepo.search(query, maxResults = 8).getOrDefault(emptyList())
             val ranked = results.map { PlaylistImportMatcher.scoreCandidate(targetItem.source, it) }
                 .sortedByDescending { it.score }
                 .take(6)
-            val cur = _spotifyImportState.value
-            _spotifyImportState.value = cur.copy(
-                items = cur.items.map { item ->
-                    if (item.source.index == trackIndex) {
-                        item.copy(
-                            alternatives = ranked.ifEmpty { item.alternatives },
-                            isIteratingVersions = false,
-                            matchReason = if (ranked.isNotEmpty()) {
-                                "Mostrando ${ranked.size} resultado(s) de ${mode.label}"
-                            } else {
-                                "Sin resultados para ${mode.label}"
-                            }
-                        )
-                    } else {
-                        item
+            _spotifyImportState.update { cur ->
+                cur.copy(
+                    items = cur.items.map { item ->
+                        if (item.source.index == trackIndex) {
+                            item.copy(
+                                alternatives = ranked.ifEmpty { item.alternatives },
+                                isIteratingVersions = false,
+                                matchReason = if (ranked.isNotEmpty()) {
+                                    "Mostrando ${ranked.size} resultado(s) de ${mode.label}"
+                                } else {
+                                    "Sin resultados para ${mode.label}"
+                                }
+                            )
+                        } else {
+                            item
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
 
@@ -3277,11 +3439,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             playSnippetUrl(previewKey = candidateKey, streamUrl = cached)
             return
         }
-        _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = candidateKey)
-        viewModelScope.launch(Dispatchers.IO) {
+        _spotifyImportState.update { it.copy(loadingPreviewKey = candidateKey) }
+        previewResolveJob = viewModelScope.launch(Dispatchers.IO) {
             val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
             if (directUrl.isNullOrBlank()) {
-                _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = null)
+                _spotifyImportState.update { it.copy(loadingPreviewKey = null) }
                 _feedbackMessage.value = "No se pudo preescuchar este candidato"
                 return@launch
             }
@@ -3295,7 +3457,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (playerState.value.isPlaying) {
             app.playerController.togglePlayPause()
         }
-        _spotifyImportState.value = _spotifyImportState.value.copy(loadingPreviewKey = previewKey)
+        _spotifyImportState.update { it.copy(loadingPreviewKey = previewKey) }
         viewModelScope.launch(Dispatchers.Main) {
             try {
                 val player = ExoPlayer.Builder(app).build().apply {
@@ -3303,10 +3465,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             when (playbackState) {
                                 Player.STATE_READY -> {
-                                    _spotifyImportState.value = _spotifyImportState.value.copy(
-                                        activePreviewKey = previewKey,
-                                        loadingPreviewKey = null
-                                    )
+                                    _spotifyImportState.update {
+                                        it.copy(
+                                            activePreviewKey = previewKey,
+                                            loadingPreviewKey = null
+                                        )
+                                    }
                                 }
                                 Player.STATE_ENDED -> stopImportPreview()
                             }
@@ -3334,6 +3498,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopImportPreview() {
+        previewResolveJob?.cancel()
+        previewResolveJob = null
         previewAutoStopJob?.cancel()
         previewAutoStopJob = null
         val existing = previewExoPlayer
@@ -3346,13 +3512,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        val cur = _spotifyImportState.value
-        if (cur.activePreviewKey != null || cur.loadingPreviewKey != null) {
-            _spotifyImportState.value = cur.copy(activePreviewKey = null, loadingPreviewKey = null)
+        _spotifyImportState.update { cur ->
+            if (cur.activePreviewKey != null || cur.loadingPreviewKey != null) {
+                cur.copy(activePreviewKey = null, loadingPreviewKey = null)
+            } else {
+                cur
+            }
         }
     }
 
     fun confirmSpotifyPlaylistImport(targetFolder: String, playlistName: String) {
+        if (!ensureStoragePermissionForDownload()) return
         val state = _spotifyImportState.value
         if (state.items.isEmpty()) return
         val csvPathToCleanup = activeDetectedCsvFilePath
@@ -3444,13 +3614,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (immediateVaultPaths.isNotEmpty()) {
-                playlistDao.replaceOrder(playlistId, immediateVaultPaths.distinct(), now)
+                playlistsMutationMutex.withLock {
+                    playlistDao.replaceOrder(playlistId, immediateVaultPaths.distinct(), now)
+                }
             }
 
             var enqueuedCount = 0
             if (downloadsToEnqueue.isNotEmpty()) {
                 pendingSpotifyPlans += PendingSpotifyPlaylistPlan(playlistId, orderedTokens)
-                // Encolado instantáneo (<0.2s) con metadatos precargados y deduplicación en vuelo en Cola
+                // Encolado instantáneo con metadatos precargados y deduplicación en vuelo en Cola
                 enqueuedCount = app.enqueueDownloads(
                     urls = downloadsToEnqueue.map { it.first },
                     config = baseAudioConfig,
@@ -3709,7 +3881,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setStatsWindow(window: StatsTimeWindow) {
         _statsWindow.value = window
-        syncLiveListeningStatsNow()
+        syncLiveListeningStatsNow(refreshUi = true)
     }
 
     fun refreshListeningStats() {
@@ -3718,7 +3890,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncLiveListeningStatsNow() {
+    fun syncLiveListeningStatsNow(refreshUi: Boolean = true) {
         viewModelScope.launch(Dispatchers.IO) {
             listeningStatsMutex.withLock {
                 val playingStart = statsPlayingSinceElapsedMs
@@ -3727,13 +3899,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     0L
                 }
-                persistCurrentListenLocked(liveTotal)
+                if (persistCurrentListenLocked(liveTotal)) {
+                    statsDirty = true
+                }
             }
-            refreshListeningStatsInternal()
+            if (refreshUi) {
+                refreshListeningStatsInternal()
+            }
         }
     }
 
     private suspend fun refreshListeningStatsInternal() {
+        statsDirty = false
         val rows = runCatching { app.database.listeningEventDao().getAllOnce() }.getOrDefault(emptyList())
         val records = rows.map {
             ListeningEventRecord(
@@ -3849,73 +4026,95 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (changed) {
-                refreshListeningStatsInternal()
+                if (_selectedTab.value == VaultTab.SETTINGS && _settingsSection.value == SettingsSection.STATS) {
+                    refreshListeningStatsInternal()
+                } else {
+                    statsDirty = true
+                }
             }
         }
     }
 
+    private data class ListeningSessionSnapshot(
+        val track: PlayableTrack?,
+        val isPlaying: Boolean,
+        val durationMs: Long,
+        val token: Long
+    )
+
     /**
-     * Registra escuchas reales (>= 30 s o >= 50 % en pistas cortas) en vivo usando reloj monotónico
-     * y un único temporizador exacto (sin polling continuo). También registra repeticiones en bucle
-     * (`RepeatMode.ONE`) y actualiza la duración exacta al pausar, cambiar de pista o abrir Estadísticas.
+     * Registra escuchas reales usando reloj monotónico y un único temporizador exacto (sin polling).
+     * También registra repeticiones en bucle (`RepeatMode.ONE`) y actualiza la duración exacta al
+     * pausar, cambiar de pista o abrir Estadísticas (difiriendo la relectura completa mientras UI no las muestra).
      */
     private fun observeListeningEvents() {
         viewModelScope.launch(Dispatchers.IO) {
-            combine(playerState, app.playerController.playbackSessionToken) { st, token ->
-                st to token
-            }.collect { (st, token) ->
-                val nowElapsed = SystemClock.elapsedRealtime()
-                var shouldRefresh = false
-                listeningStatsMutex.withLock {
-                    val current = st.currentTrack
-                    val isNewSession = current?.id != statsTrackedTrack?.id || token != statsTrackedSessionToken
-                    if (isNewSession) {
-                        liveListenCommitJob?.cancel()
-                        liveListenCommitJob = null
-                        val prevStart = statsPlayingSinceElapsedMs
-                        if (prevStart != null) {
-                            statsAccumulatedMs += (nowElapsed - prevStart).coerceAtLeast(0L)
-                        }
-                        if (persistCurrentListenLocked(statsAccumulatedMs)) {
-                            shouldRefresh = true
-                        }
-                        statsTrackedTrack = current
-                        statsTrackedSessionToken = token
-                        statsTrackedDurationMs = st.durationMs
-                        statsAccumulatedMs = 0L
-                        statsActiveRowId = null
-                        statsPlayingSinceElapsedMs = if (st.isPlaying && current != null) nowElapsed else null
-                        if (st.isPlaying && current != null) {
-                            scheduleLiveListenCommitLocked()
-                        }
-                    } else if (current != null) {
-                        val durationJustKnown = statsTrackedDurationMs <= 0L && st.durationMs > 0L
-                        if (st.durationMs > 0L) statsTrackedDurationMs = st.durationMs
-                        if (st.isPlaying) {
-                            if (statsPlayingSinceElapsedMs == null) {
-                                statsPlayingSinceElapsedMs = nowElapsed
-                                scheduleLiveListenCommitLocked()
-                            } else if (durationJustKnown && statsActiveRowId == null) {
-                                scheduleLiveListenCommitLocked()
-                            }
-                        } else {
+            combine(
+                playerState
+                    .map { Triple(it.currentTrack, it.isPlaying, it.durationMs) }
+                    .distinctUntilChanged(),
+                app.playerController.playbackSessionToken
+            ) { (track, isPlaying, durationMs), token ->
+                ListeningSessionSnapshot(track, isPlaying, durationMs, token)
+            }
+                .distinctUntilChanged()
+                .collect { snapshot ->
+                    val current = snapshot.track
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    var shouldRefresh = false
+                    listeningStatsMutex.withLock {
+                        val isNewSession = current?.id != statsTrackedTrack?.id || snapshot.token != statsTrackedSessionToken
+                        if (isNewSession) {
                             liveListenCommitJob?.cancel()
                             liveListenCommitJob = null
-                            val started = statsPlayingSinceElapsedMs
-                            if (started != null) {
-                                statsAccumulatedMs += (nowElapsed - started).coerceAtLeast(0L)
-                                statsPlayingSinceElapsedMs = null
+                            val prevStart = statsPlayingSinceElapsedMs
+                            if (prevStart != null) {
+                                statsAccumulatedMs += (nowElapsed - prevStart).coerceAtLeast(0L)
                             }
                             if (persistCurrentListenLocked(statsAccumulatedMs)) {
                                 shouldRefresh = true
                             }
+                            statsTrackedTrack = current
+                            statsTrackedSessionToken = snapshot.token
+                            statsTrackedDurationMs = snapshot.durationMs
+                            statsAccumulatedMs = 0L
+                            statsActiveRowId = null
+                            statsPlayingSinceElapsedMs = if (snapshot.isPlaying && current != null) nowElapsed else null
+                            if (snapshot.isPlaying && current != null) {
+                                scheduleLiveListenCommitLocked()
+                            }
+                        } else if (current != null) {
+                            val durationJustKnown = statsTrackedDurationMs <= 0L && snapshot.durationMs > 0L
+                            if (snapshot.durationMs > 0L) statsTrackedDurationMs = snapshot.durationMs
+                            if (snapshot.isPlaying) {
+                                if (statsPlayingSinceElapsedMs == null) {
+                                    statsPlayingSinceElapsedMs = nowElapsed
+                                    scheduleLiveListenCommitLocked()
+                                } else if (durationJustKnown && statsActiveRowId == null) {
+                                    scheduleLiveListenCommitLocked()
+                                }
+                            } else {
+                                liveListenCommitJob?.cancel()
+                                liveListenCommitJob = null
+                                val started = statsPlayingSinceElapsedMs
+                                if (started != null) {
+                                    statsAccumulatedMs += (nowElapsed - started).coerceAtLeast(0L)
+                                    statsPlayingSinceElapsedMs = null
+                                }
+                                if (persistCurrentListenLocked(statsAccumulatedMs)) {
+                                    shouldRefresh = true
+                                }
+                            }
+                        }
+                    }
+                    if (shouldRefresh) {
+                        if (_selectedTab.value == VaultTab.SETTINGS && _settingsSection.value == SettingsSection.STATS) {
+                            refreshListeningStatsInternal()
+                        } else {
+                            statsDirty = true
                         }
                     }
                 }
-                if (shouldRefresh) {
-                    refreshListeningStatsInternal()
-                }
-            }
         }
     }
 
@@ -4071,12 +4270,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Sincronización opcional en Google Drive appDataFolder (v0.5.0 Bloque B) ---
 
+    fun consumePendingDriveConsentIntent() {
+        _pendingDriveConsentIntent.value = null
+    }
+
     fun startGoogleDriveSync(activity: Activity? = null) {
         if (_isSyncingCloud.value) return
+        val activityRef = WeakReference(activity)
         _cloudSyncLastError.value = null
         viewModelScope.launch(Dispatchers.IO) {
             _isSyncingCloud.value = true
-            when (val auth = app.driveSyncManager.authorizeDriveAppData(activity)) {
+            when (val auth = app.driveSyncManager.authorizeDriveAppData(activityRef.get())) {
                 is DriveAuthOutcome.Authorized -> {
                     performGoogleDriveSyncWithToken(auth.accessToken)
                 }
@@ -4186,13 +4390,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _feedbackMessage.value = null
     }
 
-    private fun checkStoragePermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            true
-        }
-    }
+    private fun checkStoragePermission(): Boolean = app.hasStoragePermission()
 
     companion object {
         private const val UPDATE_RECHECK_COOLDOWN_MS = 4L * 60L * 60L * 1000L

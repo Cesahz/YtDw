@@ -339,7 +339,7 @@ private fun QueueTaskCard(
                 } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.POST_PROCESSING) {
                     if (isIndeterminate) {
                         Text(
-                            text = if (task.status == DownloadStatus.POST_PROCESSING) "FFmpeg activo" else "Preparando...",
+                            text = if (task.status == DownloadStatus.POST_PROCESSING) "Procesando archivo..." else "Preparando...",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -348,7 +348,7 @@ private fun QueueTaskCard(
                             add("${task.progressPercent.toInt()}%")
                             if (sizeLabel.isNotBlank()) add(sizeLabel)
                             task.speedLabel.takeIf { it.isNotBlank() && it != "--" }?.let { add(it) }
-                            task.etaSeconds?.let { add("ETA ${formatEta(it)}") }
+                            task.etaSeconds?.let { add("Restante: ${formatEta(it)}") }
                         }.joinToString(" • ")
                         Text(
                             text = metrics,

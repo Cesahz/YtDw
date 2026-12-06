@@ -132,6 +132,7 @@ internal fun LocalFolderExplorerDialog(
     onSetMinMappedAudioDurationSec: (Int) -> Unit,
     onSetExcludeNoisyFolders: (Boolean) -> Unit,
     onLinkFolder: (dirPath: String, displayName: String, includeVideo: Boolean) -> Unit,
+    onLinkFoldersBatch: ((List<Triple<String, String, Boolean>>) -> Unit)? = null,
     onUnlinkFolder: (dirPath: String) -> Unit,
     onCreateVaultFolder: (MediaMode, String) -> Unit,
     onImportFilesToFolder: (sourcePaths: List<String>, targetFolder: String, moveFiles: Boolean) -> Unit,
@@ -489,8 +490,15 @@ internal fun LocalFolderExplorerDialog(
                         if (!isScanningDetected && unlinkedDetectedFolders.size >= 2) {
                             TextButton(
                                 onClick = {
-                                    unlinkedDetectedFolders.forEach { folder ->
-                                        onLinkFolder(folder.dirPath, folder.displayName, includeVideo)
+                                    val batch = unlinkedDetectedFolders.map { folder ->
+                                        Triple(folder.dirPath, folder.displayName, includeVideo)
+                                    }
+                                    if (onLinkFoldersBatch != null) {
+                                        onLinkFoldersBatch(batch)
+                                    } else {
+                                        batch.forEach { (dirPath, name, incVideo) ->
+                                            onLinkFolder(dirPath, name, incVideo)
+                                        }
                                     }
                                 }
                             ) {

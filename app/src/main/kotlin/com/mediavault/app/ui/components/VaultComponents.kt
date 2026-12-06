@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.rounded.AudioFile
@@ -21,10 +22,13 @@ import androidx.compose.runtime.mutableStateOf
 import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.core.model.MediaMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -537,7 +541,8 @@ fun PrimaryActionButton(
     icon: ImageVector,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    reduceAnimations: Boolean = false
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -547,7 +552,8 @@ fun PrimaryActionButton(
         label = "ctaPressScale"
     )
 
-    val animateGlow = enabled && rememberIsAppForegroundOrWindowVisible()
+    val powerSave = rememberIsPowerSaveMode()
+    val animateGlow = enabled && !reduceAnimations && !powerSave && rememberIsAppForegroundOrWindowVisible()
     val glowAlpha: Float
     val shimmerShift: Float
     if (animateGlow) {
@@ -737,7 +743,7 @@ fun ActiveTransferBar(
                 totalBytes = activeTask.totalBytes,
                 isEstimatedTotal = activeTask.isEstimatedTotal
             )
-            val etaLabel = activeTask.etaSeconds?.let { " • ETA ${formatEta(it)}" }.orEmpty()
+            val etaLabel = activeTask.etaSeconds?.let { " • Restante: ${formatEta(it)}" }.orEmpty()
             val countLabel = if (activeCount > 1) "Descargando ($activeCount)" else "Descargando"
             val compactBadge = if (isIndeterminate) {
                 activeTask.stageLabel.ifBlank { "Preparando..." }
@@ -1146,15 +1152,43 @@ fun formatBytes(bytes: Long): String {
 }
 
 internal object ThumbnailMemoryCache {
-    private val cache = LruCache<String, ImageBitmap>(96)
-    private val accentCache = LruCache<String, Color>(96)
+    private const val MAX_CACHE_KB = 20 * 1024 // 20 MB tope real en RAM
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            val bytes = runCatching { value.asAndroidBitmap().allocationByteCount }
+                .getOrElse { value.width * value.height * 4 }
+            return (bytes / 1024).coerceAtLeast(1)
+        }
+    }
+    private val accentCache = LruCache<String, Color>(128)
+    private val failedLocalArtworkKeys = ConcurrentHashMap.newKeySet<String>()
+    internal val localDecodeSemaphore = Semaphore(3)
+
     fun get(key: String): ImageBitmap? = cache.get(key)
-    fun put(key: String, bmp: ImageBitmap) { cache.put(key, bmp) }
+    fun put(key: String, bmp: ImageBitmap) {
+        failedLocalArtworkKeys.remove(key)
+        cache.put(key, bmp)
+    }
     fun getAccent(key: String): Color? = accentCache.get(key)
     fun putAccent(key: String, color: Color) { accentCache.put(key, color) }
+    fun isKnownMissingLocal(key: String): Boolean = key in failedLocalArtworkKeys
+    fun markMissingLocal(key: String) {
+        if (failedLocalArtworkKeys.size > 2_000) failedLocalArtworkKeys.clear()
+        failedLocalArtworkKeys.add(key)
+    }
+    fun invalidateMatching(pathOrKey: String) {
+        if (pathOrKey.isBlank()) return
+        val keys = cache.snapshot().keys.filter { it.contains(pathOrKey) }
+        keys.forEach {
+            cache.remove(it)
+            accentCache.remove(it)
+        }
+        failedLocalArtworkKeys.removeIf { it.contains(pathOrKey) }
+    }
     fun clear() {
         cache.evictAll()
         accentCache.evictAll()
+        failedLocalArtworkKeys.clear()
     }
 }
 
@@ -1164,10 +1198,12 @@ fun RemoteThumbnail(
     mode: MediaMode,
     modifier: Modifier = Modifier,
     preserveOriginalAspect: Boolean = false,
+    maxEdgePx: Int = 192,
     onAccentExtracted: ((Color?) -> Unit)? = null
 ) {
-    val cacheKey = remember(thumbnailUrl, preserveOriginalAspect) {
-        thumbnailUrl?.let { if (preserveOriginalAspect) "orig:$it" else it }
+    val safeEdgePx = if (onAccentExtracted != null) maxOf(maxEdgePx, 512) else maxEdgePx
+    val cacheKey = remember(thumbnailUrl, preserveOriginalAspect, safeEdgePx) {
+        thumbnailUrl?.let { "r:${if (preserveOriginalAspect) "orig:" else ""}$safeEdgePx:$it" }
     }
     var bitmap by remember(cacheKey) {
         mutableStateOf(cacheKey?.let { ThumbnailMemoryCache.get(it) })
@@ -1196,15 +1232,20 @@ fun RemoteThumbnail(
                     connectTimeout = 5_000
                     readTimeout = 5_000
                 }
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-                val rawBytes = conn.inputStream.use { it.readBytes() }
-                val decoded = decodeBoundedBitmap(
-                    bytes = rawBytes,
-                    maxEdgePx = 640,
-                    trimLetterbox = !preserveOriginalAspect
-                ) ?: return@runCatching null
-                val accent = if (onAccentExtracted != null) LocalCoverArtStore.extractVibrantAccentColor(decoded) else null
-                decoded.asImageBitmap() to accent
+                try {
+                    if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+                    val rawBytes = conn.inputStream.use { it.readBytes() }
+                    val decoded = decodeBoundedBitmap(
+                        bytes = rawBytes,
+                        maxEdgePx = safeEdgePx,
+                        trimLetterbox = !preserveOriginalAspect
+                    ) ?: return@runCatching null
+                    val accent = if (onAccentExtracted != null) LocalCoverArtStore.extractVibrantAccentColor(decoded) else null
+                    decoded.asImageBitmap() to accent
+                } finally {
+                    runCatching { conn.errorStream?.close() }
+                    conn.disconnect()
+                }
             }.getOrNull()
         }
         if (loaded != null) {
@@ -1253,11 +1294,13 @@ fun LocalMediaThumbnail(
     iconSizeDp: Int = 24,
     coverPath: String? = null,
     preserveOriginalAspect: Boolean = false,
+    maxEdgePx: Int = 192,
     onAccentExtracted: ((Color?) -> Unit)? = null
 ) {
     val effectiveCover = coverPath?.takeIf { it.isNotBlank() }
-    val cacheKey = remember(filePath, effectiveCover, mode, preserveOriginalAspect) {
-        "local:${mode.name}:${if (preserveOriginalAspect) "orig:" else ""}${effectiveCover ?: filePath}"
+    val safeEdgePx = if (onAccentExtracted != null) maxOf(maxEdgePx, 512) else maxEdgePx
+    val cacheKey = remember(filePath, effectiveCover, mode, preserveOriginalAspect, safeEdgePx) {
+        "local:${mode.name}:${if (preserveOriginalAspect) "orig:" else ""}$safeEdgePx:${effectiveCover ?: filePath}"
     }
     var bitmap by remember(cacheKey) {
         mutableStateOf(ThumbnailMemoryCache.get(cacheKey))
@@ -1278,9 +1321,15 @@ fun LocalMediaThumbnail(
             }
             if (onAccentExtracted == null) return@LaunchedEffect
         }
+        if (ThumbnailMemoryCache.isKnownMissingLocal(cacheKey)) {
+            onAccentExtracted?.invoke(null)
+            return@LaunchedEffect
+        }
         val loaded = withContext(Dispatchers.IO) {
-            val rawBmp = decodeLocalCoverBitmap(effectiveCover, trimLetterbox = !preserveOriginalAspect)
-                ?: extractLocalMediaAndroidBitmap(filePath, mode, trimLetterbox = !preserveOriginalAspect)
+            val rawBmp = decodeLocalCoverBitmap(effectiveCover, maxEdgePx = safeEdgePx, trimLetterbox = !preserveOriginalAspect)
+                ?: ThumbnailMemoryCache.localDecodeSemaphore.withPermit {
+                    extractLocalMediaAndroidBitmap(filePath, mode, maxEdgePx = safeEdgePx, trimLetterbox = !preserveOriginalAspect)
+                }
                 ?: return@withContext null
             val accent = if (onAccentExtracted != null) LocalCoverArtStore.extractVibrantAccentColor(rawBmp) else null
             rawBmp.asImageBitmap() to accent
@@ -1291,6 +1340,7 @@ fun LocalMediaThumbnail(
             bitmap = loaded.first
             onAccentExtracted?.invoke(loaded.second)
         } else {
+            ThumbnailMemoryCache.markMissingLocal(cacheKey)
             onAccentExtracted?.invoke(null)
         }
     }
@@ -1319,12 +1369,12 @@ fun LocalMediaThumbnail(
     }
 }
 
-private fun decodeLocalCoverBitmap(coverPath: String?, trimLetterbox: Boolean = true): Bitmap? {
+private fun decodeLocalCoverBitmap(coverPath: String?, maxEdgePx: Int, trimLetterbox: Boolean = true): Bitmap? {
     if (coverPath.isNullOrBlank()) return null
     val coverFile = File(coverPath)
     if (!coverFile.isFile || coverFile.length() < 512L) return null
     return runCatching {
-        decodeBoundedBitmap(coverFile.readBytes(), maxEdgePx = 640, trimLetterbox = trimLetterbox)
+        decodeBoundedBitmap(coverFile.readBytes(), maxEdgePx = maxEdgePx, trimLetterbox = trimLetterbox)
     }.getOrNull()
 }
 
@@ -1333,17 +1383,28 @@ private fun decodeBoundedBitmap(bytes: ByteArray, maxEdgePx: Int, trimLetterbox:
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
-    while (bounds.outWidth / sample > maxEdgePx * 2 || bounds.outHeight / sample > maxEdgePx * 2) {
+    while (bounds.outWidth / sample > maxEdgePx || bounds.outHeight / sample > maxEdgePx) {
         sample *= 2
     }
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        if (bounds.outMimeType.equals("image/jpeg", ignoreCase = true)) {
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+    }
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-    return if (trimLetterbox) LocalCoverArtStore.trimBlackLetterboxBars(decoded) else decoded
+    if (!trimLetterbox) return decoded
+    val trimmed = LocalCoverArtStore.trimBlackLetterboxBars(decoded)
+    if (trimmed !== decoded) {
+        decoded.recycle()
+    }
+    return trimmed
 }
 
 private fun extractLocalMediaAndroidBitmap(
     filePath: String,
     mode: MediaMode,
+    maxEdgePx: Int,
     trimLetterbox: Boolean = true
 ): Bitmap? {
     if (filePath.isBlank()) return null
@@ -1355,22 +1416,24 @@ private fun extractLocalMediaAndroidBitmap(
         if (mode == MediaMode.AUDIO) {
             val embedded = retriever.embeddedPicture
             if (embedded != null && embedded.isNotEmpty()) {
-                decodeBoundedBitmap(embedded, maxEdgePx = 640, trimLetterbox = trimLetterbox)
+                decodeBoundedBitmap(embedded, maxEdgePx = maxEdgePx, trimLetterbox = trimLetterbox)
             } else {
                 null
             }
         } else {
+            val targetW = maxOf(192, maxEdgePx)
+            val targetH = (targetW * 9) / 16
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     2_000_000L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    320,
-                    180
+                    targetW,
+                    targetH
                 ) ?: retriever.getScaledFrameAtTime(
                     0L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    320,
-                    180
+                    targetW,
+                    targetH
                 )
             } else {
                 retriever.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)

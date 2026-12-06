@@ -150,7 +150,8 @@ fun HomeScreen(
     onRequestStoragePermission: () -> Unit,
     onOpenUpdates: () -> Unit,
     onOpenQueue: () -> Unit,
-    onOpenVault: () -> Unit
+    onOpenVault: () -> Unit,
+    reduceAnimations: Boolean = false
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -715,7 +716,8 @@ fun HomeScreen(
                     text = ctaLabel,
                     icon = Icons.Rounded.Download,
                     enabled = engineState.phase == EnginePhase.READY && !isResolvingLinks,
-                    onClick = onEnqueue
+                    onClick = onEnqueue,
+                    reduceAnimations = reduceAnimations
                 )
             } else {
                 // Botón sobrio cuando no hay enlace pegado para no ser insistente al usar YtDw como reproductor

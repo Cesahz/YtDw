@@ -34,6 +34,12 @@ data class FolderDeleteResult(
     val deletedPaths: List<String> = emptyList()
 )
 
+data class VaultDiskSnapshot(
+    val audioFolders: List<VaultFolderInfo>,
+    val videoFolders: List<VaultFolderInfo>,
+    val items: List<VaultMediaItem>
+)
+
 data class VaultFolderInfo(
     val mode: MediaMode,
     val name: String,
@@ -269,29 +275,52 @@ class VaultLibraryRepository(
         val modes = if (modeFilter != null) listOf(modeFilter) else listOf(MediaMode.AUDIO, MediaMode.VIDEO)
         val result = mutableListOf<VaultMediaItem>()
         for (mode in modes) {
-            for (folder in listFolders(mode)) {
-                result += listItems(folder.path, mode)
-            }
-            // Incluir clips recortados bajo `clips/audio/` y `clips/video/`
-            val clipsDir = File(policy.clipsRoot(mode))
-            if (clipsDir.isDirectory) {
-                clipsDir.listFiles()
-                    ?.filter { it.isFile && isMediaFile(it, mode) }
-                    ?.map { f ->
-                        VaultMediaItem(
-                            mode = mode,
-                            folderName = VaultPathPolicy.CLIPS_FOLDER_NAME,
-                            name = f.name,
-                            path = f.absolutePath,
-                            sizeBytes = f.length(),
-                            lastModified = f.lastModified(),
-                            isClip = true
-                        )
-                    }
-                    ?.let { result += it }
-            }
+            result += listItemsFromFolders(listFolders(mode), mode)
         }
         return result.sortedByDescending { it.lastModified }
+    }
+
+    /**
+     * Escanea carpetas de audio, carpetas de video y todos los ítems de la Bóveda en una sola
+     * pasada sobre el sistema de archivos.
+     */
+    fun scanVaultSnapshot(): VaultDiskSnapshot {
+        val audioFolders = listFolders(MediaMode.AUDIO)
+        val videoFolders = listFolders(MediaMode.VIDEO)
+        val items = ArrayList<VaultMediaItem>(audioFolders.sumOf { it.itemCount } + videoFolders.sumOf { it.itemCount } + 8)
+        items += listItemsFromFolders(audioFolders, MediaMode.AUDIO)
+        items += listItemsFromFolders(videoFolders, MediaMode.VIDEO)
+        items.sortByDescending { it.lastModified }
+        return VaultDiskSnapshot(
+            audioFolders = audioFolders,
+            videoFolders = videoFolders,
+            items = items
+        )
+    }
+
+    private fun listItemsFromFolders(folders: List<VaultFolderInfo>, mode: MediaMode): List<VaultMediaItem> {
+        val result = mutableListOf<VaultMediaItem>()
+        for (folder in folders) {
+            result += listItems(folder.path, mode)
+        }
+        val clipsDir = File(policy.clipsRoot(mode))
+        if (clipsDir.isDirectory) {
+            clipsDir.listFiles()
+                ?.filter { it.isFile && isMediaFile(it, mode) }
+                ?.map { f ->
+                    VaultMediaItem(
+                        mode = mode,
+                        folderName = VaultPathPolicy.CLIPS_FOLDER_NAME,
+                        name = f.name,
+                        path = f.absolutePath,
+                        sizeBytes = f.length(),
+                        lastModified = f.lastModified(),
+                        isClip = true
+                    )
+                }
+                ?.let { result += it }
+        }
+        return result
     }
 
     fun createFolder(mode: MediaMode, rawName: String): File? {
@@ -417,20 +446,27 @@ class VaultLibraryRepository(
      * Limpia un ID del archivo `archive_*.txt` al eliminar un archivo en Bóveda para que pueda
      * volver a descargarse sin bloqueos silenciosos incluso dentro de playlists.
      */
+    private val archiveLock = Any()
+
     fun removeVideoIdFromArchive(mode: MediaMode, videoId: String) {
         val archiveFile = File(policy.archiveFile(mode))
-        if (!archiveFile.isFile) return
-        runCatching {
-            val lines = archiveFile.readLines(Charsets.UTF_8)
-            val filtered = lines.filterNot { line ->
-                val trimmed = line.trim()
-                trimmed.endsWith(" $videoId") || trimmed == videoId
-            }
-            if (filtered.size != lines.size) {
-                archiveFile.writeText(
-                    if (filtered.isEmpty()) "" else filtered.joinToString("\n") + "\n",
-                    Charsets.UTF_8
-                )
+        synchronized(archiveLock) {
+            if (!archiveFile.isFile) return
+            runCatching {
+                val lines = archiveFile.readLines(Charsets.UTF_8)
+                val filtered = lines.filterNot { line ->
+                    val trimmed = line.trim()
+                    trimmed.endsWith(" $videoId") || trimmed == videoId
+                }
+                if (filtered.size != lines.size) {
+                    val content = if (filtered.isEmpty()) "" else filtered.joinToString("\n") + "\n"
+                    val tmpFile = File(archiveFile.parentFile, "${archiveFile.name}.tmp")
+                    tmpFile.writeText(content, Charsets.UTF_8)
+                    if (!tmpFile.renameTo(archiveFile)) {
+                        archiveFile.writeText(content, Charsets.UTF_8)
+                        tmpFile.delete()
+                    }
+                }
             }
         }
     }
