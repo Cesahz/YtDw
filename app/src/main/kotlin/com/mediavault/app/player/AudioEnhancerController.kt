@@ -26,6 +26,7 @@ class AudioEnhancerController {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var currentPreset: AudioEqualizerPreset = AudioEqualizerPreset.NORMAL
+    private var playbackActive: Boolean = true
 
     fun attachToSession(audioSessionId: Int, preset: AudioEqualizerPreset = currentPreset) {
         currentPreset = preset
@@ -52,7 +53,8 @@ class AudioEnhancerController {
             return
         }
 
-        ensureEffectsCreated(boundSessionId)
+        val strength: Short = bassStrengthForPreset(preset)
+        ensureEffectsCreated(boundSessionId, needsBassBoost = strength > 0)
         val eq = equalizer
         if (eq != null) {
             runCatching {
@@ -65,30 +67,44 @@ class AudioEnhancerController {
                     val gainMb = targetGainMillibels(preset, centerHz).coerceIn(minLevel, maxLevel)
                     eq.setBandLevel(bandIdx.toShort(), gainMb.toShort())
                 }
-                eq.enabled = true
+                eq.enabled = playbackActive
             }
         }
 
+        if (strength > 0) {
+            val bass = bassBoost
+            if (bass != null) {
+                runCatching {
+                    if (bass.strengthSupported) {
+                        bass.setStrength(strength)
+                        bass.enabled = playbackActive
+                    } else {
+                        bass.enabled = false
+                    }
+                }
+            }
+        } else {
+            runCatching { bassBoost?.enabled = false }
+            runCatching { bassBoost?.release() }
+            bassBoost = null
+        }
+    }
+
+    fun setPlaybackActive(active: Boolean) {
+        playbackActive = active
+        if (currentPreset == AudioEqualizerPreset.NORMAL || boundSessionId <= 0) return
+        runCatching { equalizer?.enabled = active }
         val bass = bassBoost
         if (bass != null) {
             runCatching {
-                val strength: Short = when (preset) {
-                    AudioEqualizerPreset.BASS_BOOST -> 380
-                    AudioEqualizerPreset.ELECTRONIC -> 260
-                    AudioEqualizerPreset.DYNAMIC -> 180
-                    else -> 0
-                }
-                if (strength > 0 && bass.strengthSupported) {
-                    bass.setStrength(strength)
-                    bass.enabled = true
-                } else {
-                    bass.enabled = false
-                }
+                bass.enabled = active && bassStrengthForPreset(currentPreset) > 0 && bass.strengthSupported
             }
         }
     }
 
     fun release() {
+        runCatching { equalizer?.enabled = false }
+        runCatching { bassBoost?.enabled = false }
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         equalizer = null
@@ -96,11 +112,18 @@ class AudioEnhancerController {
         boundSessionId = 0
     }
 
-    private fun ensureEffectsCreated(sessionId: Int) {
+    private fun bassStrengthForPreset(preset: AudioEqualizerPreset): Short = when (preset) {
+        AudioEqualizerPreset.BASS_BOOST -> 380
+        AudioEqualizerPreset.ELECTRONIC -> 260
+        AudioEqualizerPreset.DYNAMIC -> 180
+        else -> 0
+    }
+
+    private fun ensureEffectsCreated(sessionId: Int, needsBassBoost: Boolean) {
         if (equalizer == null) {
             equalizer = runCatching { Equalizer(0, sessionId) }.getOrNull()
         }
-        if (bassBoost == null) {
+        if (needsBassBoost && bassBoost == null) {
             bassBoost = runCatching { BassBoost(0, sessionId) }.getOrNull()
         }
     }

@@ -1,8 +1,15 @@
 package com.mediavault.app
 
+import android.Manifest
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Environment
+import androidx.core.content.ContextCompat
 import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.DownloadRecordEntity
@@ -45,12 +52,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class MediaVaultApp : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val metadataSemaphore = Semaphore(4)
+    private val foregroundServicesStarted = AtomicBoolean(false)
 
     private val _coverArtRevision = MutableStateFlow(0)
     val coverArtRevision: StateFlow<Int> = _coverArtRevision.asStateFlow()
@@ -161,7 +170,7 @@ class MediaVaultApp : Application() {
             }
         }
 
-        // Arranque eficiente: migración segura media -> YtDw, playlist Favoritas base, limpieza y motor
+        // Arranque ligero: migración segura media -> YtDw y playlist Favoritas base sin spawnear Python/red
         appScope.launch {
             runCatching {
                 val fav = database.userPlaylistDao().getFavoritesPlaylistOnce()
@@ -181,48 +190,6 @@ class MediaVaultApp : Application() {
             runCatching {
                 val moved = libraryRepo.migrateLegacyVaultRootIfNeeded(downloadsRoot, database.downloadedMediaDao())
                 if (moved > 0) notifyCoverArtUpdated()
-            }
-            appUpdateManager.cleanupStaleApks()
-            TempStorageCleaner.cleanDirectory(
-                dir = File(vaultPolicy.tempDir()),
-                maxAgeMillis = 12L * 60L * 60L * 1000L
-            )
-            if (engineBridge.ensureInitialized()) {
-                val ver = engineBridge.state.value.ytdlpVersion
-                if (EngineDiagnostics.isVersionOutdated(ver)) {
-                    engineBridge.updateYtDlp(nightly = false)
-                }
-            }
-        }
-
-        // Recuperar en paralelo (una sola vez) portadas en disco para canciones ya descargadas
-        appScope.launch {
-            val fromIndex = runCatching { database.downloadedMediaDao().getAll().map { it.videoId } }
-                .getOrDefault(emptyList())
-            val fromRecords = runCatching {
-                database.downloadRecordDao().getCompletedOnce()
-                    .mapNotNull { UrlExtractor.extractYouTubeVideoId(it.url) }
-            }.getOrDefault(emptyList())
-
-            val missingIds = (fromIndex + fromRecords)
-                .distinct()
-                .filter { it.isNotBlank() && coverArtStore.existingCoverFile(it) == null }
-
-            if (missingIds.isNotEmpty()) {
-                val savedCount = AtomicInteger(0)
-                missingIds.map { vid ->
-                    async {
-                        metadataSemaphore.withPermit {
-                            val file = coverArtStore.saveCoverForVideoId(vid)
-                            if (file != null && savedCount.incrementAndGet() % 6 == 0) {
-                                notifyCoverArtUpdated()
-                            }
-                        }
-                    }
-                }.awaitAll()
-                if (savedCount.get() > 0) {
-                    notifyCoverArtUpdated()
-                }
             }
         }
 
@@ -268,6 +235,70 @@ class MediaVaultApp : Application() {
         }
     }
 
+    /**
+     * Inicializa el motor de descargas, limpieza temporal y recuperación de portadas únicamente
+     * cuando el usuario abre la interfaz o solicita una descarga, manteniendo el arranque de
+     * `PlaybackService` en segundo plano ultraligero.
+     */
+    fun ensureForegroundServicesInitialized() {
+        if (!foregroundServicesStarted.compareAndSet(false, true)) return
+        appScope.launch {
+            appUpdateManager.cleanupStaleApks()
+            TempStorageCleaner.cleanDirectory(
+                dir = File(vaultPolicy.tempDir()),
+                maxAgeMillis = 12L * 60L * 60L * 1000L
+            )
+            if (engineBridge.ensureInitialized()) {
+                val now = System.currentTimeMillis()
+                val lastCheck = configRepo.getLastYtDlpUpdateCheckMillis()
+                val staleCheck = (now - lastCheck) >= YTDLP_AUTO_UPDATE_INTERVAL_MS
+                val ver = engineBridge.state.value.ytdlpVersion
+                if (staleCheck && EngineDiagnostics.isVersionOutdated(ver) && isNetworkConnected()) {
+                    configRepo.saveLastYtDlpUpdateCheckMillis(now)
+                    engineBridge.updateYtDlp(nightly = false)
+                }
+            }
+        }
+        appScope.launch {
+            if (!isNetworkConnected()) return@launch
+            val fromIndex = runCatching { database.downloadedMediaDao().getAll().map { it.videoId } }
+                .getOrDefault(emptyList())
+            val fromRecords = runCatching {
+                database.downloadRecordDao().getCompletedOnce()
+                    .mapNotNull { UrlExtractor.extractYouTubeVideoId(it.url) }
+            }.getOrDefault(emptyList())
+
+            val missingIds = (fromIndex + fromRecords)
+                .distinct()
+                .filter { it.isNotBlank() && coverArtStore.existingCoverFile(it) == null }
+
+            if (missingIds.isNotEmpty()) {
+                val savedCount = AtomicInteger(0)
+                missingIds.map { vid ->
+                    async {
+                        metadataSemaphore.withPermit {
+                            val file = coverArtStore.saveCoverForVideoId(vid)
+                            if (file != null && savedCount.incrementAndGet() % 6 == 0) {
+                                notifyCoverArtUpdated()
+                            }
+                        }
+                    }
+                }.awaitAll()
+                if (savedCount.get() > 0) {
+                    notifyCoverArtUpdated()
+                }
+            }
+        }
+    }
+
+    private fun isNetworkConnected(): Boolean = runCatching {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching false
+        val network = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(false)
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
@@ -301,13 +332,27 @@ class MediaVaultApp : Application() {
         )
     }
 
+    fun hasStoragePermission(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun enqueueDownloads(
         urls: List<String>,
         config: DownloadConfig,
         bypassArchive: Boolean = false,
         prefilledMeta: Map<String, Pair<String, String?>> = emptyMap()
     ): Int {
-        if (urls.isEmpty()) return 0
+        if (urls.isEmpty() || !hasStoragePermission()) return 0
+        ensureForegroundServicesInitialized()
         val created = queueEngine.enqueue(urls, config, bypassArchive = bypassArchive)
         if (created.isEmpty()) return 0
         DownloadForegroundService.start(this)
@@ -329,15 +374,21 @@ class MediaVaultApp : Application() {
 
     fun retryDownload(taskId: String) {
         val existing = queueEngine.tasks.value.firstOrNull { it.id == taskId } ?: return
-        DownloadForegroundService.start(this)
-        if (queueEngine.retry(taskId) && existing.title.isBlank()) {
-            appScope.launch {
-                metadataSemaphore.withPermit {
-                    val meta = MediaMetadataResolver.resolve(existing.url)
-                    queueEngine.updateMetadata(existing.id, meta.title, meta.thumbnailUrl)
+        if (queueEngine.retry(taskId)) {
+            DownloadForegroundService.start(this)
+            if (existing.title.isBlank()) {
+                appScope.launch {
+                    metadataSemaphore.withPermit {
+                        val meta = MediaMetadataResolver.resolve(existing.url)
+                        queueEngine.updateMetadata(existing.id, meta.title, meta.thumbnailUrl)
+                    }
                 }
             }
         }
+    }
+
+    companion object {
+        private const val YTDLP_AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
     }
 
     fun retryAllFailedDownloads(): Int {

@@ -93,7 +93,7 @@ class PlaybackQueueState(
         val nextPos = orderPosition + 1
         return when {
             nextPos < playOrder.size -> copyState(orderPosition = nextPos)
-            repeatMode == RepeatMode.ALL -> copyState(orderPosition = 0)
+            repeatMode == RepeatMode.ALL || repeatMode == RepeatMode.ONE -> copyState(orderPosition = 0)
             else -> this
         }
     }
@@ -103,7 +103,7 @@ class PlaybackQueueState(
         val prevPos = orderPosition - 1
         return when {
             prevPos >= 0 -> copyState(orderPosition = prevPos)
-            repeatMode == RepeatMode.ALL -> copyState(orderPosition = playOrder.lastIndex)
+            repeatMode != RepeatMode.OFF -> copyState(orderPosition = playOrder.lastIndex)
             else -> this
         }
     }
@@ -194,6 +194,79 @@ class PlaybackQueueState(
         )
     }
 
+    fun remapLocalPaths(remapped: Map<String, String>): PlaybackQueueState {
+        if (tracks.isEmpty() || remapped.isEmpty()) return this
+        var changed = false
+        val updatedTracks = tracks.map { track ->
+            if (!track.isLocal || track.isEphemeral) {
+                track
+            } else {
+                val newPath = remapped[track.sourceUri] ?: remapped[track.id]
+                if (newPath != null && newPath != track.sourceUri) {
+                    changed = true
+                    val newFolder = java.io.File(newPath).parentFile?.name ?: track.folderName
+                    track.copy(
+                        id = if (track.id == track.sourceUri) newPath else track.id,
+                        sourceUri = newPath,
+                        folderName = newFolder
+                    )
+                } else {
+                    track
+                }
+            }
+        }
+        return if (changed) {
+            PlaybackQueueState(
+                tracks = updatedTracks,
+                playOrder = playOrder,
+                orderPosition = orderPosition,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode
+            )
+        } else {
+            this
+        }
+    }
+
+    fun removeLocalPaths(deletedPaths: Set<String>): PlaybackQueueState {
+        if (tracks.isEmpty() || deletedPaths.isEmpty()) return this
+        val indexMapping = HashMap<Int, Int>(tracks.size)
+        val keptTracks = ArrayList<PlayableTrack>(tracks.size)
+        for (i in tracks.indices) {
+            val t = tracks[i]
+            val shouldRemove = t.isLocal && !t.isEphemeral && (t.sourceUri in deletedPaths || t.id in deletedPaths)
+            if (!shouldRemove) {
+                indexMapping[i] = keptTracks.size
+                keptTracks.add(t)
+            }
+        }
+        if (keptTracks.size == tracks.size) return this
+        if (keptTracks.isEmpty()) {
+            return PlaybackQueueState(shuffleEnabled = shuffleEnabled, repeatMode = repeatMode)
+        }
+        val newOrder = ArrayList<Int>(playOrder.size)
+        var removedBeforeCurrent = 0
+        for (pos in playOrder.indices) {
+            val mappedIdx = indexMapping[playOrder[pos]]
+            if (mappedIdx != null) {
+                newOrder.add(mappedIdx)
+            } else if (pos < orderPosition) {
+                removedBeforeCurrent++
+            }
+        }
+        if (newOrder.isEmpty()) {
+            return PlaybackQueueState(shuffleEnabled = shuffleEnabled, repeatMode = repeatMode)
+        }
+        val newOrderPos = (orderPosition - removedBeforeCurrent).coerceIn(0, newOrder.lastIndex)
+        return PlaybackQueueState(
+            tracks = keptTracks,
+            playOrder = newOrder,
+            orderPosition = newOrderPos,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode
+        )
+    }
+
     private fun copyState(
         orderPosition: Int = this.orderPosition,
         shuffleEnabled: Boolean = this.shuffleEnabled,
@@ -218,6 +291,29 @@ class PlaybackQueueState(
                 repeatMode = repeatMode
             )
             return if (shuffle) base.toggleShuffle(random) else base
+        }
+
+        /**
+         * Restaura una cola persistida preservando exactamente su orden guardado y la posición
+         * actual (sin re-barajar cuando el modo aleatorio estaba activo en la sesión anterior).
+         */
+        fun restoreExactOrder(
+            tracks: List<PlayableTrack>,
+            orderPosition: Int = 0,
+            shuffleEnabled: Boolean = false,
+            repeatMode: RepeatMode = RepeatMode.OFF
+        ): PlaybackQueueState {
+            if (tracks.isEmpty()) {
+                return PlaybackQueueState(shuffleEnabled = shuffleEnabled, repeatMode = repeatMode)
+            }
+            val safePos = orderPosition.coerceIn(0, tracks.lastIndex)
+            return PlaybackQueueState(
+                tracks = tracks,
+                playOrder = tracks.indices.toList(),
+                orderPosition = safePos,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode
+            )
         }
     }
 }

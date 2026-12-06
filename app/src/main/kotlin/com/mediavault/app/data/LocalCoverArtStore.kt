@@ -7,6 +7,7 @@ import android.graphics.Color as AndroidColor
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
+import com.mediavault.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -22,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   metadatos ID3/MP4 en Android.
  * - Provee bytes JPEG para Media3 (`MediaMetadata.artworkData`) habilitando el fondo moderno y
  *   carátula en pantalla de bloqueo, barra de estado e isla dinámica.
- * - Extrae un acento cromático vibrante seguro para OLED a partir de cualquier portada.
+ * - Extrae un acento cromático vibrante y legible a partir de cualquier portada.
  */
 class LocalCoverArtStore(
     private val context: Context,
@@ -105,14 +106,27 @@ class LocalCoverArtStore(
     suspend fun saveCustomCoverFromUri(trackPath: String, imageUri: Uri): File? =
         withContext(Dispatchers.IO) {
             val rawBytes = runCatching {
-                context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
+                context.contentResolver.openInputStream(imageUri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_CUSTOM_COVER_INPUT_BYTES) {
+                            return@use null
+                        }
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
             }.getOrNull() ?: return@withContext null
             if (rawBytes.size < 256) return@withContext null
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+            val normalizedJpeg = transcodeBoundedJpeg(rawBytes, maxEdgePx = 800, quality = 85)
+                ?: return@withContext null
             val key = "custom_${trackPath.hashCode().toUInt().toString(16)}"
-            writeCoverBytes(key, rawBytes)
+            writeCoverBytes(key, normalizedJpeg)
         }
 
     /**
@@ -175,11 +189,11 @@ class LocalCoverArtStore(
         coverFilePath: String?,
         videoId: String?
     ): ByteArray? {
-        // 1. Archivo de portada ya cacheado en disco (instantáneo <2ms)
+        // 1. Archivo de portada ya cacheado en disco (instantáneo)
         val cached = coverFilePath?.let { File(it) }?.takeIf { it.isFile && it.length() > 1_024L }
             ?: existingCoverFile(videoId)
         if (cached != null) {
-            return runCatching { cached.readBytes() }.getOrNull()
+            return runCatching { compressArtworkForMediaSession(cached.readBytes()) }.getOrNull()
         }
 
         // 2. Carátula embebida o fotograma local vía MediaMetadataRetriever
@@ -187,14 +201,17 @@ class LocalCoverArtStore(
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(mediaFile.absolutePath)
-            retriever.embeddedPicture?.takeIf { it.size > 512 } ?: run {
+            val embedded = retriever.embeddedPicture?.takeIf { it.size > 512 }
+            if (embedded != null) {
+                compressArtworkForMediaSession(embedded)
+            } else {
                 val frame = retriever.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 if (frame != null) {
                     val out = ByteArrayOutputStream()
                     frame.compress(Bitmap.CompressFormat.JPEG, 82, out)
                     frame.recycle()
-                    out.toByteArray()
+                    compressArtworkForMediaSession(out.toByteArray())
                 } else {
                     null
                 }
@@ -208,7 +225,7 @@ class LocalCoverArtStore(
 
     suspend fun fetchUrlArtworkBytes(url: String?): ByteArray? = withContext(Dispatchers.IO) {
         if (url.isNullOrBlank() || !url.startsWith("http")) return@withContext null
-        downloadImageBytes(url)
+        downloadImageBytes(url)?.let { compressArtworkForMediaSession(it) }
     }
 
     private fun downloadImageBytes(url: String): ByteArray? = runCatching {
@@ -216,20 +233,69 @@ class LocalCoverArtStore(
             instanceFollowRedirects = true
             connectTimeout = 6_000
             readTimeout = 8_000
-            setRequestProperty("User-Agent", "YtDw/0.2")
+            setRequestProperty("User-Agent", "YtDw/${BuildConfig.VERSION_NAME}")
         }
-        if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-        val raw = conn.inputStream.use { it.readBytes() }
-        // Verificar que realmente es una imagen decodificable
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
-        if (bounds.outWidth > 0 && bounds.outHeight > 0) raw else null
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+            val raw = conn.inputStream.use { it.readBytes() }
+            // Verificar que realmente es una imagen decodificable
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) raw else null
+        } finally {
+            runCatching { conn.errorStream?.close() }
+            conn.disconnect()
+        }
     }.getOrNull()
 
     private fun sanitizeKey(raw: String): String =
         raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
 
     companion object {
+        private const val MAX_CUSTOM_COVER_INPUT_BYTES = 16 * 1024 * 1024
+        private const val MAX_MEDIA_SESSION_ARTWORK_BYTES = 120 * 1024
+
+        /**
+         * Reequilibra el peso de la carátula enviada por Binder IPC a MediaSession/SystemUI
+         * para evitar picos de memoria y `TransactionTooLargeException`.
+         */
+        fun compressArtworkForMediaSession(bytes: ByteArray): ByteArray {
+            if (bytes.size <= MAX_MEDIA_SESSION_ARTWORK_BYTES) return bytes
+            return transcodeBoundedJpeg(bytes, maxEdgePx = 512, quality = 82) ?: bytes
+        }
+
+        private fun transcodeBoundedJpeg(raw: ByteArray, maxEdgePx: Int, quality: Int): ByteArray? = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return null
+
+            var sampleSize = 1
+            while ((srcW / sampleSize) > maxEdgePx * 2 || (srcH / sampleSize) > maxEdgePx * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts) ?: return null
+            val maxDim = maxOf(decoded.width, decoded.height)
+            val scaled = if (maxDim > maxEdgePx) {
+                val ratio = maxEdgePx.toFloat() / maxDim.toFloat()
+                val dstW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                val dstH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, dstW, dstH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            scaled.recycle()
+            out.toByteArray()
+        }.getOrNull()
         /**
          * Recorta las franjas negras horizontales (letterbox 4:3 de `hqdefault.jpg`) para que todas
          * las portadas llenen las tarjetas cuadradas de borde a borde sin bandas negras.
@@ -270,7 +336,7 @@ class LocalCoverArtStore(
         }
 
         /**
-         * Extrae un color de acento vibrante y seguro para OLED a partir de una portada.
+         * Extrae un color de acento vibrante y de alto contraste a partir de una portada.
          * Si la imagen es completamente gris/blanca/negra devuelve null para conservar el tema activo.
          */
         fun extractVibrantAccentColor(bitmap: Bitmap): Color? {

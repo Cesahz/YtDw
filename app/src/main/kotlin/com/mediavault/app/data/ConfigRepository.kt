@@ -18,6 +18,7 @@ import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.model.VideoQuality
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 enum class ThemeMode(val label: String) {
@@ -65,6 +66,10 @@ private val Context.configDataStore: DataStore<Preferences> by preferencesDataSt
     name = "media_vault_config"
 )
 
+private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "ytdw_session_state"
+)
+
 class ConfigRepository(private val context: Context) {
 
     private object Keys {
@@ -96,6 +101,7 @@ class ConfigRepository(private val context: Context) {
         val SESSION_SNAPSHOT = stringPreferencesKey("session_snapshot")
         val CLOUD_SYNC_ENABLED = booleanPreferencesKey("cloud_sync_enabled")
         val LAST_CLOUD_SYNC_MILLIS = longPreferencesKey("last_cloud_sync_millis")
+        val LAST_YTDLP_UPDATE_CHECK_MILLIS = longPreferencesKey("last_ytdlp_update_check_millis")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -199,8 +205,27 @@ class ConfigRepository(private val context: Context) {
         prefs[Keys.USE_ORIGINAL_COVER_ASPECT] ?: false
     }
 
-    val sessionSnapshotFlow: Flow<SessionSnapshot?> = context.configDataStore.data.map { prefs ->
+    val sessionSnapshotFlow: Flow<SessionSnapshot?> = context.sessionDataStore.data.map { prefs ->
         SessionSnapshot.decode(prefs[Keys.SESSION_SNAPSHOT])
+    }
+
+    suspend fun loadSessionSnapshotOnce(): SessionSnapshot? {
+        val primary = runCatching {
+            SessionSnapshot.decode(context.sessionDataStore.data.first()[Keys.SESSION_SNAPSHOT])
+        }.getOrNull()
+        if (primary != null) return primary
+        // Migración única y transparente desde el DataStore global en versiones anteriores
+        val legacyRaw = runCatching {
+            context.configDataStore.data.first()[Keys.SESSION_SNAPSHOT]
+        }.getOrNull() ?: return null
+        val legacy = SessionSnapshot.decode(legacyRaw)
+        if (legacy != null) {
+            runCatching {
+                context.sessionDataStore.edit { it[Keys.SESSION_SNAPSHOT] = legacyRaw }
+                context.configDataStore.edit { it.remove(Keys.SESSION_SNAPSHOT) }
+            }
+        }
+        return legacy
     }
 
     val cloudSyncEnabledFlow: Flow<Boolean> = context.configDataStore.data.map { prefs ->
@@ -356,8 +381,18 @@ class ConfigRepository(private val context: Context) {
     }
 
     suspend fun saveSessionSnapshot(snapshot: SessionSnapshot) {
-        context.configDataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             prefs[Keys.SESSION_SNAPSHOT] = snapshot.encode()
+        }
+    }
+
+    suspend fun getLastYtDlpUpdateCheckMillis(): Long =
+        runCatching { context.configDataStore.data.first()[Keys.LAST_YTDLP_UPDATE_CHECK_MILLIS] ?: 0L }
+            .getOrDefault(0L)
+
+    suspend fun saveLastYtDlpUpdateCheckMillis(timestampMillis: Long) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.LAST_YTDLP_UPDATE_CHECK_MILLIS] = timestampMillis
         }
     }
 
