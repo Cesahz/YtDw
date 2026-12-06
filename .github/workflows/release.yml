@@ -82,7 +82,7 @@ jobs:
           for attempt in 1 2 3; do
             EXTRA_FLAGS=""
             if [ "$attempt" -gt 1 ]; then
-              EXTRA_FLAGS="--refresh-dependencies"
+              EXTRA_FLAGS="--refresh-dependencies --stacktrace"
             fi
             gradle :core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon $EXTRA_FLAGS && break
             if [ "$attempt" -eq 3 ]; then
