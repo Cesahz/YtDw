@@ -2261,4 +2261,50 @@ class YtDwUiTest {
         composeRule.waitForIdle()
         assertTrue(syncTriggered)
     }
+
+    @Test
+    fun virtualPlaylistExposesFullSongActionsSheetAndRemoveOption() {
+        var removedFromPlaylist: Pair<Long, String>? = null
+        val t1 = VaultMediaItem(MediaMode.AUDIO, "Rock", "Song One.m4a", "/vault/a/s1.m4a", 3_000_000L, 1_000L, artist = "Band A")
+        val t2 = VaultMediaItem(MediaMode.AUDIO, "Rock", "Song Two.m4a", "/vault/a/s2.m4a", 3_100_000L, 2_000L, artist = "Band B")
+        val gym = UserPlaylistUi(
+            id = 7L,
+            name = "Gym Mix",
+            isFavorites = false,
+            trackPaths = listOf(t1.path, t2.path),
+            coverPath = null
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(VaultFolderInfo(MediaMode.AUDIO, "Rock", "/vault/a", 2, 6_100_000L, true, 2_000L)),
+                        items = listOf(t1, t2),
+                        playlists = listOf(gym),
+                        freeStorageGb = 50.0
+                    ),
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {},
+                    onRemoveTrackFromPlaylist = { pid, path -> removedFromPlaylist = pid to path }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Playlists").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Gym Mix").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithContentDescription("Más opciones de canción")[0].performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Quitar de «Gym Mix»").assertIsDisplayed()
+        composeRule.onNodeWithText("Editar información").assertIsDisplayed()
+        composeRule.onNode(hasText("Quitar de «Gym Mix»") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(7L to t1.path, removedFromPlaylist)
+    }
 }

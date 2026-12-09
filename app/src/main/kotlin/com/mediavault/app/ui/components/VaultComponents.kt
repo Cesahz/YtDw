@@ -52,19 +52,34 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.animateDpAsState
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1444,5 +1459,164 @@ private fun extractLocalMediaAndroidBitmap(
         null
     } finally {
         runCatching { retriever.release() }
+    }
+}
+
+/**
+ * Barra vertical moderna de desplazamiento rápido para listas largas (playlists y Bóveda).
+ * Consistente con el lenguaje Material 3 / OLED puro de YtDw: píldora sutil en reposo que se
+ * expande e ilumina con el color de acento al deslizar, con área táctil generosa y burbuja de posición.
+ */
+@Composable
+fun VerticalFastScrollbar(
+    listState: LazyListState,
+    itemCount: Int,
+    modifier: Modifier = Modifier,
+    headerCount: Int = 0,
+    minItemsToShow: Int = 10,
+    labelForIndex: ((Int) -> String)? = null
+) {
+    if (itemCount < minItemsToShow) return
+
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragTargetIndex by remember { mutableStateOf(0) }
+
+    val scrollFraction by remember(listState, itemCount, headerCount) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val visibleItems = layoutInfo.visibleItemsInfo
+            if (visibleItems.isEmpty() || itemCount <= 1) return@derivedStateOf 0f
+            val firstDataVisible = visibleItems.firstOrNull { it.index >= headerCount } ?: visibleItems.first()
+            val visibleDataCount = visibleItems.count { it.index >= headerCount }.coerceAtLeast(1)
+            val maxFirst = (itemCount - visibleDataCount).coerceAtLeast(1)
+            val baseIndex = (firstDataVisible.index - headerCount).coerceIn(0, maxFirst).toFloat()
+            val itemFraction = if (firstDataVisible.size > 0) {
+                ((-firstDataVisible.offset).toFloat() / firstDataVisible.size.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            ((baseIndex + itemFraction) / maxFirst.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+
+    val isActive = isDragging || listState.isScrollInProgress
+    val activeFraction = if (isDragging) dragFraction else scrollFraction
+
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isDragging) 8.dp else if (isActive) 6.dp else 4.dp,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "scrollbarThumbWidth"
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (isActive) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "scrollbarThumbColor"
+    )
+    val trackAlpha by animateFloatAsState(
+        targetValue = if (isDragging) 0.28f else if (isActive) 0.14f else 0.06f,
+        animationSpec = tween(durationMillis = 180),
+        label = "scrollbarTrackAlpha"
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(30.dp)
+            .padding(vertical = 8.dp)
+    ) {
+        val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val thumbHeightDp = 46.dp
+        val thumbHeightPx = with(density) { thumbHeightDp.toPx() }.coerceAtMost(trackHeightPx * 0.5f)
+        val usableTrackPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+        val thumbOffsetPx = (activeFraction * usableTrackPx).roundToInt()
+
+        fun jumpToY(yPx: Float) {
+            val fraction = ((yPx - thumbHeightPx / 2f) / usableTrackPx).coerceIn(0f, 1f)
+            dragFraction = fraction
+            val targetIdx = (fraction * (itemCount - 1)).roundToInt().coerceIn(0, itemCount - 1)
+            dragTargetIndex = targetIdx
+            scope.launch {
+                listState.scrollToItem(targetIdx + headerCount)
+            }
+        }
+
+        // Carril vertical interactivo con zona táctil cómoda de 30 dp
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(30.dp)
+                .align(Alignment.CenterEnd)
+                .pointerInput(itemCount, headerCount, usableTrackPx) {
+                    detectTapGestures { offset ->
+                        jumpToY(offset.y)
+                    }
+                }
+                .pointerInput(itemCount, headerCount, usableTrackPx) {
+                    detectVerticalDragGestures(
+                        onDragStart = { startOffset ->
+                            isDragging = true
+                            jumpToY(startOffset.y)
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            jumpToY(change.position.y)
+                        }
+                    )
+                },
+            contentAlignment = Alignment.TopEnd
+        ) {
+            // Riel sutil de fondo
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(end = 3.dp)
+                    .width(3.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = trackAlpha))
+            )
+
+            // Píldora deslizable principal
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(x = 0, y = thumbOffsetPx) }
+                    .padding(end = 1.dp)
+                    .width(thumbWidth)
+                    .height(thumbHeightDp)
+                    .clip(CircleShape)
+                    .background(thumbColor)
+            )
+        }
+
+        // Burbuja flotante de posición mientras se arrastra la barra
+        if (isDragging) {
+            val bubbleText = labelForIndex?.invoke(dragTargetIndex) ?: "#${dragTargetIndex + 1}"
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(x = -with(density) { 36.dp.roundToPx() }, y = thumbOffsetPx) },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                shadowElevation = 6.dp
+            ) {
+                Text(
+                    text = bubbleText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
     }
 }

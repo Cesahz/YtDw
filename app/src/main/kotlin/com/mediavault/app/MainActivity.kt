@@ -18,6 +18,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -58,6 +61,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -93,6 +97,7 @@ import com.mediavault.app.ui.SettingsSection
 import com.mediavault.app.ui.VaultTab
 import com.mediavault.app.ui.VaultViewModel
 import com.mediavault.app.ui.components.ActiveTransferBar
+import com.mediavault.app.ui.components.ChipRow
 import com.mediavault.app.ui.components.MediaModeSegmentedSwitch
 import com.mediavault.app.ui.components.ReactiveOledBackground
 import com.mediavault.app.ui.screens.DuplicateConflictDialog
@@ -730,6 +735,9 @@ private fun HomeRoute(
         foldersForMode = foldersForMode,
         audioFolders = libraryState.audioFolders,
         videoFolders = libraryState.videoFolders,
+        playlistNames = remember(libraryState.playlists) {
+            libraryState.playlists.filter { !it.isFavorites }.map { it.name }
+        },
         hasStoragePermission = hasStoragePermission,
         onUrlChange = viewModel::updateUrlInput,
         onSearchQueryChange = viewModel::updateSearchQuery,
@@ -1116,9 +1124,42 @@ private fun SpotifyImportHost(
 private fun QuickShareHost(viewModel: VaultViewModel) {
     val quickShareUrl by viewModel.quickShareDownloadUrl.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
+    val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     quickShareUrl?.let { sharedTikTokUrl ->
         var selectedMode by remember(sharedTikTokUrl) { mutableStateOf(MediaMode.VIDEO) }
-        val targetFolder = config.customFolder ?: "General"
+        var selectedFolder by remember(sharedTikTokUrl) {
+            mutableStateOf(config.customFolder?.takeIf { it.isNotBlank() } ?: "General")
+        }
+        var showCreateFolderRow by remember(sharedTikTokUrl) { mutableStateOf(false) }
+        var newFolderName by remember(sharedTikTokUrl) { mutableStateOf("") }
+        var extraCreatedFolders by remember(sharedTikTokUrl) { mutableStateOf<List<String>>(emptyList()) }
+
+        val folderOptions = remember(
+            selectedMode,
+            libraryState.audioFolders,
+            libraryState.videoFolders,
+            libraryState.playlists,
+            extraCreatedFolders
+        ) {
+            val primary = if (selectedMode == MediaMode.VIDEO) {
+                libraryState.videoFolders.map { it.name }
+            } else {
+                libraryState.audioFolders.map { it.name }
+            }
+            val secondary = if (selectedMode == MediaMode.VIDEO) {
+                libraryState.audioFolders.map { it.name }
+            } else {
+                libraryState.videoFolders.map { it.name }
+            }
+            val playlistFolderSuggestions = libraryState.playlists
+                .filter { !it.isFavorites }
+                .map { it.name }
+            (listOf("General") + primary + extraCreatedFolders + secondary + playlistFolderSuggestions)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+        }
+
         ModalBottomSheet(
             onDismissRequest = viewModel::dismissQuickShareSheet,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1148,21 +1189,91 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                     selectedMode = selectedMode,
                     onSelectMode = { selectedMode = it }
                 )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Carpeta de destino",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        TextButton(onClick = { showCreateFolderRow = !showCreateFolderRow }) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(if (showCreateFolderRow) "Cerrar" else "Nueva")
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showCreateFolderRow) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = newFolderName,
+                                onValueChange = { newFolderName = it },
+                                singleLine = true,
+                                placeholder = { Text("Nombre de la carpeta") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    val clean = newFolderName.trim()
+                                    if (clean.isNotEmpty()) {
+                                        viewModel.createFolder(selectedMode, clean)
+                                        extraCreatedFolders = extraCreatedFolders + clean
+                                        selectedFolder = clean
+                                        newFolderName = ""
+                                        showCreateFolderRow = false
+                                    }
+                                },
+                                enabled = newFolderName.trim().isNotEmpty()
+                            ) {
+                                Text("Usar")
+                            }
+                        }
+                    }
+
+                    ChipRow(
+                        items = folderOptions,
+                        selected = selectedFolder,
+                        labelOf = { it },
+                        onSelect = { selectedFolder = it }
+                    )
+                }
+
                 Button(
                     onClick = {
                         viewModel.enqueueQuickShareDownload(
                             url = sharedTikTokUrl,
                             mode = selectedMode,
-                            folderName = targetFolder
+                            folderName = selectedFolder
                         )
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         if (selectedMode == MediaMode.AUDIO) {
-                            "Descargar Solo Audio en $targetFolder"
+                            "Descargar Solo Audio en $selectedFolder"
                         } else {
-                            "Descargar Video MP4 en $targetFolder"
+                            "Descargar Video MP4 en $selectedFolder"
                         }
                     )
                 }

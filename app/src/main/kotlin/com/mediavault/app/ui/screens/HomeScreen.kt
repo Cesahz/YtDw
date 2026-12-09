@@ -132,6 +132,7 @@ fun HomeScreen(
     foldersForMode: List<VaultFolderInfo>,
     audioFolders: List<VaultFolderInfo> = foldersForMode,
     videoFolders: List<VaultFolderInfo> = foldersForMode,
+    playlistNames: List<String> = emptyList(),
     hasStoragePermission: Boolean,
     onUrlChange: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit = {},
@@ -652,7 +653,7 @@ fun HomeScreen(
             MediaModeSegmentedSwitch(
                 selectedMode = config.mode,
                 onSelectMode = { chosen ->
-                    onUpdateConfig { it.copy(mode = chosen, customFolder = null) }
+                    onUpdateConfig { it.copy(mode = chosen) }
                 }
             )
 
@@ -853,8 +854,18 @@ fun HomeScreen(
                         }
                     }
                     val extraForMode = extraSheetFolders.filter { it.first == sheetConfig.mode }.map { it.second }
-                    val folderOptions = remember(sheetFolders, extraForMode) {
-                        listOf<String?>(null) + (sheetFolders.map { it.name } + extraForMode).distinct()
+                    val folderOptions = remember(sheetFolders, audioFolders, videoFolders, playlistNames, extraForMode) {
+                        val merged = (
+                            sheetFolders.map { it.name } +
+                                extraForMode +
+                                audioFolders.map { it.name } +
+                                videoFolders.map { it.name } +
+                                playlistNames
+                            )
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinctBy { it.lowercase() }
+                        listOf<String?>(null) + merged
                     }
                     ChipRow(
                         items = folderOptions,
@@ -996,8 +1007,18 @@ fun HomeScreen(
                         }
                     }
 
-                    val folderOptions = remember(foldersForMode) {
-                        listOf<String?>(null) + foldersForMode.map { it.name }
+                    val folderOptions = remember(foldersForMode, audioFolders, videoFolders, playlistNames, config.customFolder) {
+                        val mergedNames = (
+                            foldersForMode.map { it.name } +
+                                audioFolders.map { it.name } +
+                                videoFolders.map { it.name } +
+                                playlistNames +
+                                listOfNotNull(config.customFolder)
+                            )
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinctBy { it.lowercase() }
+                        listOf<String?>(null) + mergedNames
                     }
                     ChipRow(
                         items = folderOptions,

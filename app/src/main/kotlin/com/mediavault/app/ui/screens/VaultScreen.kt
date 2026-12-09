@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -126,6 +127,7 @@ import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.ScreenTitle
 import com.mediavault.app.ui.components.SheetActionRow
 import com.mediavault.app.ui.components.SubScreenHeader
+import com.mediavault.app.ui.components.VerticalFastScrollbar
 import com.mediavault.app.ui.components.ToggleRow
 import com.mediavault.app.ui.components.formatBytes
 import com.mediavault.app.ui.components.formatEta
@@ -516,7 +518,8 @@ fun VaultScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        // Si estamos dentro de una playlist virtual, delegamos a la vista dedicada con drag-and-drop persistente
+        // Si estamos dentro de una playlist virtual, delegamos a la vista dedicada con drag-and-drop,
+        // barra vertical rápida y acceso completo al menú de acciones de cada canción.
         if (openedPlaylist != null) {
             val playlistItems = remember(openedPlaylist.trackPaths, itemsByPath) {
                 openedPlaylist.trackPaths.mapNotNull { itemsByPath[it] }
@@ -529,15 +532,14 @@ fun VaultScreen(
                 onPlayFromIndex = { idx -> onPlayVirtualPlaylist(openedPlaylist, idx, false) },
                 onShufflePlay = { onPlayVirtualPlaylist(openedPlaylist, 0, true) },
                 onReorder = { from, to -> onReorderPlaylistTrack(openedPlaylist.id, from, to) },
-                onRemoveTrack = { path -> onRemoveTrackFromPlaylist(openedPlaylist.id, path) },
                 onAddTracks = { paths -> onAddTracksToPlaylist(openedPlaylist.id, paths) },
                 onRenamePlaylist = { newName -> onRenameVirtualPlaylist(openedPlaylist.id, newName) },
                 onDeletePlaylist = { onDeleteVirtualPlaylist(openedPlaylist.id) },
                 onExportM3u8 = { onExportVirtualPlaylistM3u8(openedPlaylist) },
-                onSyncPlaylist = { onSyncVirtualPlaylist(openedPlaylist) }
+                onSyncPlaylist = { onSyncVirtualPlaylist(openedPlaylist) },
+                onTrackMoreActions = { trackItem -> selectedItemForSheet = trackItem }
             )
-            return
-        }
+        } else {
 
         if (isSelectionMode && !showingFoldersLevel && !showingPlaylistsLevel && !showingArtistsLevel) {
             Row(
@@ -1299,45 +1301,65 @@ fun VaultScreen(
                         activeSubTab == VaultSubTab.CLIPS -> clipsListState
                         else -> songsListState
                     }
-                    LazyColumn(
-                        state = activeItemsListState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(filteredItems, key = { it.path }, contentType = { "vault_item" }) { item ->
-                            val isSelected = item.path in selectedPaths
-                            val showDupTag = onlyDuplicatesFilter || (openedFolder != null && !activeDuplicateReport.isEmpty)
-                            val dupRole = when {
-                                !showDupTag -> null
-                                item.path in activeDuplicateReport.keeperPaths -> "Original (protegido)"
-                                item.path in activeDuplicateReport.redundantPaths -> "Copia duplicada"
-                                else -> null
-                            }
-                            VaultItemCard(
-                                item = item,
-                                isSelectionMode = isSelectionMode,
-                                isSelected = isSelected,
-                                duplicateBadgeLabel = dupRole,
-                                isProtectedOriginal = item.path in activeDuplicateReport.keeperPaths,
-                                onOpen = {
-                                    if (isSelectionMode) {
-                                        selectedPaths = if (isSelected) selectedPaths - item.path else selectedPaths + item.path
-                                    } else {
-                                        onPlayItem(item, filteredItems)
-                                    }
-                                },
-                                onLongPress = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectedPaths = if (isSelected) selectedPaths - item.path else selectedPaths + item.path
-                                },
-                                onToggleFavorite = { onToggleFavorite(item.path) },
-                                onMoreActions = { selectedItemForSheet = item }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = activeItemsListState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(
+                                end = if (filteredItems.size >= 12) 16.dp else 0.dp,
+                                bottom = 24.dp
                             )
+                        ) {
+                            items(filteredItems, key = { it.path }, contentType = { "vault_item" }) { item ->
+                                val isSelected = item.path in selectedPaths
+                                val showDupTag = onlyDuplicatesFilter || (openedFolder != null && !activeDuplicateReport.isEmpty)
+                                val dupRole = when {
+                                    !showDupTag -> null
+                                    item.path in activeDuplicateReport.keeperPaths -> "Original (protegido)"
+                                    item.path in activeDuplicateReport.redundantPaths -> "Copia duplicada"
+                                    else -> null
+                                }
+                                VaultItemCard(
+                                    item = item,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = isSelected,
+                                    duplicateBadgeLabel = dupRole,
+                                    isProtectedOriginal = item.path in activeDuplicateReport.keeperPaths,
+                                    onOpen = {
+                                        if (isSelectionMode) {
+                                            selectedPaths = if (isSelected) selectedPaths - item.path else selectedPaths + item.path
+                                        } else {
+                                            onPlayItem(item, filteredItems)
+                                        }
+                                    },
+                                    onLongPress = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selectedPaths = if (isSelected) selectedPaths - item.path else selectedPaths + item.path
+                                    },
+                                    onToggleFavorite = { onToggleFavorite(item.path) },
+                                    onMoreActions = { selectedItemForSheet = item }
+                                )
+                            }
                         }
+                        VerticalFastScrollbar(
+                            listState = activeItemsListState,
+                            itemCount = filteredItems.size,
+                            minItemsToShow = 12,
+                            labelForIndex = { idx ->
+                                if (sortOrder == VaultSortOrder.NAME_AZ) {
+                                    filteredItems.getOrNull(idx)?.displayTitle?.firstOrNull()?.uppercase()
+                                        ?: "#${idx + 1}"
+                                } else {
+                                    "#${idx + 1}"
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
                     }
                 }
             }
+        }
         }
     }
 
@@ -1825,9 +1847,28 @@ fun VaultScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = {
                         selectedItemForSheet = null
-                        onPlayItem(target, filteredItems)
+                        val activePl = openedPlaylist
+                        if (activePl != null) {
+                            val idx = activePl.trackPaths.indexOf(target.path).coerceAtLeast(0)
+                            onPlayVirtualPlaylist(activePl, idx, false)
+                        } else {
+                            onPlayItem(target, filteredItems)
+                        }
                     }
                 )
+                if (openedPlaylist != null) {
+                    val activePl = openedPlaylist
+                    SheetActionRow(
+                        title = "Quitar de «${activePl.name}»",
+                        subtitle = "Solo la quita de esta lista; el archivo sigue en tu Bóveda",
+                        icon = Icons.Rounded.RemoveCircleOutline,
+                        tint = StatusError,
+                        onClick = {
+                            selectedItemForSheet = null
+                            onRemoveTrackFromPlaylist(activePl.id, target.path)
+                        }
+                    )
+                }
                 SheetActionRow(
                     title = if (target.isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
                     subtitle = "Acceso rápido sin duplicar el archivo",

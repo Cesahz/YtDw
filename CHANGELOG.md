@@ -2,7 +2,13 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
-## [v0.5.2-rc.1] — En validación (`develop`)
+## [v0.5.2-rc.2] — En validación (`develop`)
+
+- Barra vertical deslizable moderna (`VerticalFastScrollbar`) con burbuja de posición en playlists virtuales y listas largas de Bóveda.
+- Menú `⋮` completo de configuración por canción dentro de playlists (editar título/artista, portada, clip, Favoritas, mover/copiar, detalles y quitar de la lista).
+- Selector libre de carpeta con creación **+ Nueva** y sugerencias de carpetas/playlists en la hoja *Descargar desde TikTok* y al cambiar entre Audio y Video en Inicio.
+
+## [v0.5.2-rc.1] — Pre-release previa (`develop`)
 
 - Corrección integral del cruce de nombres y portadas en descargas paralelas e importaciones: captura exacta de ruta final tras `[MoveFiles]`/`[MV_PP]`, inyección previa de metadatos en Cola, exclusión de rutas ya reclamadas, propiedad 1 a 1 en `downloaded_media_index`, validación estricta de coincidencia antes de escribir metadatos/portadas HD y reparación automática + manual en **Ajustes → Almacenamiento**.
 

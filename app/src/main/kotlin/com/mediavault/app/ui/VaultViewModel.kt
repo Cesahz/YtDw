@@ -842,6 +842,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             customFolder = safeFolder?.takeUnless { it.equals(app.vaultPolicy.singlesFolderName, ignoreCase = true) }
         )
         viewModelScope.launch(Dispatchers.IO) {
+            if (!safeFolder.isNullOrBlank() &&
+                !safeFolder.equals(app.vaultPolicy.singlesFolderName, ignoreCase = true)
+            ) {
+                app.libraryRepo.createFolder(mode, safeFolder)
+            }
             app.enqueueDownloads(listOf(url), overrideConfig)
         }
         _selectedTab.value = VaultTab.QUEUE

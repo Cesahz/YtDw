@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
@@ -82,6 +81,7 @@ import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.SheetActionRow
 import com.mediavault.app.ui.components.SubScreenHeader
+import com.mediavault.app.ui.components.VerticalFastScrollbar
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.core.model.MediaMode
@@ -329,12 +329,12 @@ internal fun VirtualPlaylistDetailView(
     onPlayFromIndex: (Int) -> Unit,
     onShufflePlay: () -> Unit,
     onReorder: (Int, Int) -> Unit,
-    onRemoveTrack: (String) -> Unit,
     onAddTracks: (List<String>) -> Unit,
     onRenamePlaylist: (String) -> Unit,
     onDeletePlaylist: () -> Unit,
     onExportM3u8: () -> Unit,
-    onSyncPlaylist: () -> Unit = {}
+    onSyncPlaylist: () -> Unit = {},
+    onTrackMoreActions: (VaultMediaItem) -> Unit = {}
 ) {
     var showAddTracksSheet by remember(playlist.id) { mutableStateOf(false) }
     var showOptionsSheet by remember(playlist.id) { mutableStateOf(false) }
@@ -501,152 +501,170 @@ internal fun VirtualPlaylistDetailView(
                 }
             }
         } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 24.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
             ) {
-                // Ancla fija superior: impide que LazyColumn re-ancle el viewport al arrastrar el índice 0
-                item(key = "playlist_top_anchor") {
-                    Spacer(Modifier.height(1.dp))
-                }
-                itemsIndexed(resolvedItems, key = { _, item -> item.path }) { index, item ->
-                    val currentIndex by rememberUpdatedState(index)
-                    val isDragged = dragState.draggedKey == item.path
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(if (isDragged) 2f else 0f)
-                            .graphicsLayer {
-                                translationY = if (isDragged) dragState.draggedOffsetY else 0f
-                                scaleX = if (isDragged) 1.02f else 1f
-                                scaleY = if (isDragged) 1.02f else 1f
-                                shadowElevation = if (isDragged) 14f else 0f
-                            }
-                            .clickable { onPlayFromIndex(index) },
-                        shape = MaterialTheme.shapes.medium,
-                        color = if (isDragged) {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
-                        },
-                        border = BorderStroke(
-                            width = if (isDragged) 1.4.dp else 1.dp,
-                            color = if (isDragged) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
-                            }
-                        )
-                    ) {
-                        Row(
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(
+                        end = if (resolvedItems.size >= 8) 16.dp else 0.dp,
+                        bottom = 24.dp
+                    )
+                ) {
+                    // Ancla fija superior: impide que LazyColumn re-ancle el viewport al arrastrar el índice 0
+                    item(key = "playlist_top_anchor") {
+                        Spacer(Modifier.height(1.dp))
+                    }
+                    itemsIndexed(resolvedItems, key = { _, item -> item.path }) { index, item ->
+                        val currentIndex by rememberUpdatedState(index)
+                        val isDragged = dragState.draggedKey == item.path
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .pointerInput(item.path) {
-                                        detectVerticalDragGestures(
-                                            onDragStart = { dragState.startDrag(currentIndex, item.path) },
-                                            onDragEnd = { dragState.endDrag() },
-                                            onDragCancel = { dragState.endDrag() },
-                                            onVerticalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragState.onDragBy(dragAmount)
-                                            }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DragHandle,
-                                    contentDescription = "Arrastrar pista",
-                                    tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-
-                            LocalMediaThumbnail(
-                                filePath = item.path,
-                                mode = item.mode,
-                                coverPath = item.coverPath,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                iconSizeDp = 20
+                                .zIndex(if (isDragged) 2f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragged) dragState.draggedOffsetY else 0f
+                                    scaleX = if (isDragged) 1.02f else 1f
+                                    scaleY = if (isDragged) 1.02f else 1f
+                                    shadowElevation = if (isDragged) 14f else 0f
+                                }
+                                .clickable { onPlayFromIndex(index) },
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isDragged) {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+                            },
+                            border = BorderStroke(
+                                width = if (isDragged) 1.4.dp else 1.dp,
+                                color = if (isDragged) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
+                                }
                             )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .pointerInput(item.path) {
+                                            detectVerticalDragGestures(
+                                                onDragStart = { dragState.startDrag(currentIndex, item.path) },
+                                                onDragEnd = { dragState.endDrag() },
+                                                onDragCancel = { dragState.endDrag() },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragState.onDragBy(dragAmount)
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DragHandle,
+                                        contentDescription = "Arrastrar pista",
+                                        tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.cleanTitle?.takeIf { it.isNotBlank() } ?: item.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                LocalMediaThumbnail(
+                                    filePath = item.path,
+                                    mode = item.mode,
+                                    coverPath = item.coverPath,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                    iconSizeDp = 20
                                 )
-                                val sub = buildString {
-                                    append("${index + 1}. ")
-                                    append(item.artist?.takeIf { it.isNotBlank() } ?: item.folderName)
-                                    if (item.durationMs > 0L) {
-                                        append(" • ")
-                                        append(formatEta(item.durationMs / 1000L))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.cleanTitle?.takeIf { it.isNotBlank() } ?: item.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sub = buildString {
+                                        append("${index + 1}. ")
+                                        append(item.artist?.takeIf { it.isNotBlank() } ?: item.folderName)
+                                        if (item.durationMs > 0L) {
+                                            append(" • ")
+                                            append(formatEta(item.durationMs / 1000L))
+                                        }
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (index > 0) {
+                                    IconButton(
+                                        onClick = { onReorder(index, index - 1) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                                            contentDescription = "Subir en la playlist",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
-                                Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (index > 0) {
+                                if (index < resolvedItems.lastIndex) {
+                                    IconButton(
+                                        onClick = { onReorder(index, index + 1) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Bajar en la playlist",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 IconButton(
-                                    onClick = { onReorder(index, index - 1) },
+                                    onClick = { onTrackMoreActions(item) },
                                     modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                                        contentDescription = "Subir en la playlist",
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "Más opciones de canción",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
-                            }
-                            if (index < resolvedItems.lastIndex) {
-                                IconButton(
-                                    onClick = { onReorder(index, index + 1) },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Bajar en la playlist",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { onRemoveTrack(item.path) },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.RemoveCircleOutline,
-                                    contentDescription = "Quitar de la playlist",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
                         }
                     }
                 }
+
+                VerticalFastScrollbar(
+                    listState = listState,
+                    itemCount = resolvedItems.size,
+                    headerCount = 1,
+                    minItemsToShow = 8,
+                    labelForIndex = { idx -> "#${idx + 1} / ${resolvedItems.size}" },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
             }
         }
     }
@@ -776,58 +794,74 @@ internal fun VirtualPlaylistDetailView(
                     placeholder = { Text("Filtrar canciones disponibles...") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                LazyColumn(
+                val addListState = rememberLazyListState()
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .weight(1f)
                 ) {
-                    items(candidates, key = { it.path }) { cand ->
-                        val checked = cand.path in pickedPaths
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    pickedPaths = if (checked) pickedPaths - cand.path else pickedPaths + cand.path
-                                },
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (checked) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            }
-                        ) {
-                            Row(
+                    LazyColumn(
+                        state = addListState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(end = if (candidates.size >= 10) 16.dp else 0.dp)
+                    ) {
+                        items(candidates, key = { it.path }) { cand ->
+                            val checked = cand.path in pickedPaths
+                            Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .clickable {
+                                        pickedPaths = if (checked) pickedPaths - cand.path else pickedPaths + cand.path
+                                    },
+                                shape = MaterialTheme.shapes.medium,
+                                color = if (checked) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
                             ) {
-                                Icon(
-                                    imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                    contentDescription = null,
-                                    tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = cand.cleanTitle?.takeIf { it.isNotBlank() } ?: cand.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Text(
-                                        text = cand.artist?.takeIf { it.isNotBlank() } ?: cand.folderName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cand.cleanTitle?.takeIf { it.isNotBlank() } ?: cand.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = cand.artist?.takeIf { it.isNotBlank() } ?: cand.folderName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                    VerticalFastScrollbar(
+                        listState = addListState,
+                        itemCount = candidates.size,
+                        minItemsToShow = 10,
+                        labelForIndex = { idx ->
+                            candidates.getOrNull(idx)?.displayTitle?.firstOrNull()?.uppercase() ?: "#${idx + 1}"
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
                 }
                 Button(
                     onClick = {
