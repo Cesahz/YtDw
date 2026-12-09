@@ -135,6 +135,7 @@ object CommandBuilder {
         options += "--continue" to null
         options += "--newline" to null
         options += "--progress-template" to PROGRESS_TEMPLATE
+        options += "--progress-template" to YtDlpOutputParser.POSTPROCESS_TEMPLATE
 
         if (isPlaylist) {
             options += "--ignore-errors" to null

@@ -92,13 +92,15 @@ class LocalMetadataIndexer(
         indexedCount
     }
 
-    private data class ExtractedFileMeta(
+    internal data class ExtractedFileMeta(
         val durationMs: Long,
         val artist: String?,
         val album: String?,
         val embeddedTitle: String?,
         val mimeType: String?
     )
+
+    internal fun readRawEmbeddedMetadata(file: File): ExtractedFileMeta = extractFileMetadata(file)
 
     private fun extractFileMetadata(file: File): ExtractedFileMeta {
         val retriever = MediaMetadataRetriever()

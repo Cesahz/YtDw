@@ -193,6 +193,12 @@ interface DownloadedMediaDao {
     @Query("DELETE FROM downloaded_media_index WHERE filePath = :filePath")
     suspend fun deleteByPath(filePath: String)
 
+    @Query("DELETE FROM downloaded_media_index WHERE filePath = :filePath AND videoId != :videoId")
+    suspend fun deleteConflictingPathOwners(filePath: String, videoId: String)
+
+    @Query("DELETE FROM downloaded_media_index WHERE videoId = :videoId AND mode = :mode AND isClip = :isClip")
+    suspend fun deleteByKey(videoId: String, mode: String, isClip: Boolean)
+
     @Query(
         "UPDATE downloaded_media_index SET folderName = :newFolder, filePath = :newPath, updatedAtMillis = :updatedAt WHERE filePath = :oldPath"
     )

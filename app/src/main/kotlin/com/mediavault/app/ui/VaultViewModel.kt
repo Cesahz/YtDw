@@ -58,6 +58,7 @@ import com.mediavault.core.library.FolderDuplicateReport
 import com.mediavault.core.library.FolderFileCandidate
 import com.mediavault.core.library.MappedFolderNoiseFilter
 import com.mediavault.core.library.MetadataCleaner
+import com.mediavault.core.library.MetadataIntegrityGuard
 import com.mediavault.core.library.PlaylistOrderHelper
 import com.mediavault.core.library.SemanticCandidate
 import com.mediavault.core.library.SemanticDuplicateGroup
@@ -452,6 +453,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
             // 2. Poblar accesos rápidos estándar (< 1 ms, cero barrido recursivo en arranque)
             _suggestedLocalFolders.value = app.libraryRepo.quickDefaultSuggestedLocalFolders()
+
+            // 2b. Reparación única y conservadora de nombres/portadas cruzadas por descargas paralelas previas
+            if (!app.configRepo.isMetadataCrossRepairV1Done()) {
+                val repaired = runCatching { repairCrossedMetadataInternal() }.getOrDefault(0)
+                app.configRepo.markMetadataCrossRepairV1Done()
+                if (repaired > 0) {
+                    app.diagnosticLogger.log(
+                        "META_REPAIR",
+                        "Reparación automática inicial restauró $repaired pista(s) con nombre o portada cruzada"
+                    )
+                }
+            }
 
             // 3. Cargar inmediatamente la Bóveda para que aparezca al instante al abrir la app
             refreshLibraryInternal()
@@ -2630,12 +2643,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Evita asociar una portada errónea si dos descargas paralelas previas cruzaron un `filePath` en Room.
      */
-    private fun titlesAreCompatible(indexedTitle: String, fileBaseName: String): Boolean {
-        val t1 = indexedTitle.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.toSet()
-        val t2 = fileBaseName.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.toSet()
-        if (t1.isEmpty() || t2.isEmpty()) return true
-        return t1.intersect(t2).isNotEmpty()
-    }
+    private fun titlesAreCompatible(indexedTitle: String, fileBaseName: String): Boolean =
+        MetadataIntegrityGuard.areTitlesCompatible(indexedTitle, fileBaseName)
 
     fun createFolder(mode: MediaMode, name: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -3070,6 +3079,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private data class PendingSpotifyTrackMeta(
         val track: ImportedSourceTrack,
+        val youtubeTitle: String,
         val playlistId: Long,
         val targetFolder: String,
         val coverPath: String?
@@ -3103,6 +3113,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val isScanningMissingLyrics: StateFlow<Boolean> = _isScanningMissingLyrics.asStateFlow()
     private val _lyricsScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
     val lyricsScanProgress: StateFlow<Pair<Int, Int>> = _lyricsScanProgress.asStateFlow()
+
+    private val _isRepairingMetadata = MutableStateFlow(false)
+    val isRepairingMetadata: StateFlow<Boolean> = _isRepairingMetadata.asStateFlow()
 
     fun openSpotifyImporter(initialUrl: String = "") {
         val cleanUrl = initialUrl.trim()
@@ -3702,6 +3715,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         prefilledMeta[cand.url] = displayLabel to (item.source.coverUrl ?: cand.thumbnailUrl)
                         pendingSpotifyMetaByVideoId[vid] = PendingSpotifyTrackMeta(
                             track = item.source,
+                            youtubeTitle = cand.title,
                             playlistId = playlistId,
                             targetFolder = safeFolder,
                             coverPath = null
@@ -3740,7 +3754,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                                     } else {
                                         null
                                     } ?: spTrack.coverUrl
-                                        ?: fetchItunesHdArtworkUrl("${spTrack.primaryArtist} ${spTrack.cleanTitle}".trim())
+                                        ?: fetchItunesHdArtworkUrl(
+                                            title = spTrack.cleanTitle.ifBlank { spTrack.rawTitle },
+                                            artist = spTrack.primaryArtist
+                                        )
                                     if (hdCoverUrl.isNullOrBlank()) return@withPermit
 
                                     // Actualizar la miniatura individual en la tarjeta de Cola en vivo
@@ -3748,22 +3765,31 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                                         .lastOrNull { it.url == url }
                                         ?.let { task -> app.queueEngine.updateMetadata(task.id, null, hdCoverUrl) }
 
-                                    val coverFile = app.coverArtStore.saveCoverFromUrl("sp_${spTrack.sourceId}", hdCoverUrl)
+                                    val stableCoverKey = "sp_${spTrack.sourceId.takeIf { it.isNotBlank() } ?: vid}"
+                                    val coverFile = app.coverArtStore.saveCoverFromUrl(stableCoverKey, hdCoverUrl)
                                         ?: return@withPermit
-                                    pendingSpotifyMetaByVideoId[vid]?.let { current ->
+                                    val pendingRef = pendingSpotifyMetaByVideoId[vid]?.also { current ->
                                         pendingSpotifyMetaByVideoId[vid] = current.copy(coverPath = coverFile.absolutePath)
                                     }
-                                    // Si el audio ya terminó de descargarse, aplicar la portada HD inmediatamente en Room
+                                    // Si el audio ya terminó de descargarse, aplicar la portada HD solo si el archivo coincide
                                     val downloaded = runCatching {
                                         app.database.downloadedMediaDao().getAll()
                                             .firstOrNull { it.videoId == vid && File(it.filePath).isFile }
                                     }.getOrNull()
                                     if (downloaded != null) {
-                                        val metaDao = app.database.localMediaMetadataDao()
-                                        val existing = metaDao.getByPath(downloaded.filePath)
-                                        if (existing != null) {
-                                            metaDao.upsert(existing.copy(customCoverPath = coverFile.absolutePath))
-                                            updatedCovers++
+                                        val fileBase = File(downloaded.filePath).nameWithoutExtension
+                                        val expectedText = listOfNotNull(
+                                            spTrack.cleanTitle,
+                                            spTrack.primaryArtist,
+                                            pendingRef?.youtubeTitle
+                                        ).joinToString(" ")
+                                        if (MetadataIntegrityGuard.areTitlesCompatible(expectedText, fileBase)) {
+                                            val metaDao = app.database.localMediaMetadataDao()
+                                            val existing = metaDao.getByPath(downloaded.filePath)
+                                            if (existing != null) {
+                                                metaDao.upsert(existing.copy(customCoverPath = coverFile.absolutePath))
+                                                updatedCovers++
+                                            }
                                         }
                                     }
                                 }
@@ -3824,11 +3850,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 missing.map { item ->
                     async {
                         sem.withPermit {
-                            val term = buildString {
-                                item.artist?.takeIf { it.isNotBlank() }?.let { append(it).append(' ') }
-                                append(item.displayTitle)
-                            }.trim()
-                            val artUrl = fetchItunesHdArtworkUrl(term)
+                            val artUrl = fetchItunesHdArtworkUrl(
+                                title = item.displayTitle,
+                                artist = item.artist
+                            )
                             if (!artUrl.isNullOrBlank()) {
                                 val saved = app.coverArtStore.saveCoverFromUrl(
                                     key = "hd_${item.path.hashCode().toUInt().toString(16)}",
@@ -3942,12 +3967,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun fetchItunesHdArtworkUrl(query: String): String? {
+    private fun fetchItunesHdArtworkUrl(title: String, artist: String? = null): String? {
+        val cleanTitle = title.trim()
+        val cleanArtist = artist?.trim().orEmpty()
+        val query = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ")
         if (query.length < 2) return null
         var conn: java.net.HttpURLConnection? = null
         return try {
             val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-            val url = java.net.URL("https://itunes.apple.com/search?media=music&entity=song&limit=1&term=$encoded")
+            val url = java.net.URL("https://itunes.apple.com/search?media=music&entity=song&limit=5&term=$encoded")
             conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 connectTimeout = 6_000
                 readTimeout = 6_000
@@ -3956,14 +3984,193 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             if (conn.responseCode !in 200..299) return null
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val results = org.json.JSONObject(body).optJSONArray("results") ?: return null
-            if (results.length() == 0) return null
-            val art100 = results.optJSONObject(0)?.optString("artworkUrl100", "")?.trim().orEmpty()
-            art100.takeIf { it.startsWith("http") }?.replace("100x100bb", "600x600bb")
+            for (i in 0 until results.length()) {
+                val obj = results.optJSONObject(i) ?: continue
+                val rTrack = obj.optString("trackName", "").trim()
+                val rArtist = obj.optString("artistName", "").trim()
+                if (!MetadataIntegrityGuard.isItunesResultMatch(
+                        queryTitle = cleanTitle,
+                        queryArtist = cleanArtist.takeIf { it.isNotBlank() },
+                        resultTrackName = rTrack,
+                        resultArtistName = rArtist
+                    )
+                ) {
+                    continue
+                }
+                val art100 = obj.optString("artworkUrl100", "").trim()
+                if (art100.startsWith("http")) {
+                    return art100.replace("100x100bb", "600x600bb")
+                }
+            }
+            null
         } catch (_: Throwable) {
             null
         } finally {
             conn?.disconnect()
         }
+    }
+
+    /**
+     * Audita y repara de forma no destructiva filas de Room donde descargas paralelas previas
+     * cruzaron el `filePath`, el título o la portada automática entre dos canciones distintas.
+     * Respeta siempre portadas elegidas manualmente (`custom_...`) y archivos sin nombre identificable.
+     */
+    fun repairCrossedMetadata() {
+        if (_isRepairingMetadata.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isRepairingMetadata.value = true
+            try {
+                val repaired = repairCrossedMetadataInternal()
+                app.configRepo.markMetadataCrossRepairV1Done()
+                refreshLibraryInternal(skipIndexing = false)
+                _feedbackMessage.value = if (repaired > 0) {
+                    "Se restauraron $repaired pista(s) con nombre o portada cruzada"
+                } else {
+                    "Tu biblioteca no presenta nombres ni portadas cruzadas"
+                }
+            } finally {
+                _isRepairingMetadata.value = false
+            }
+        }
+    }
+
+    private suspend fun repairCrossedMetadataInternal(): Int {
+        val downloadDao = app.database.downloadedMediaDao()
+        val metaDao = app.database.localMediaMetadataDao()
+        val allIndexed = runCatching { downloadDao.getAll() }.getOrDefault(emptyList())
+        val crossedPaths = HashSet<String>()
+        var repairedCount = 0
+
+        // 1. Limpiar colisiones o entradas cruzadas en `downloaded_media_index`
+        val byPath = allIndexed.groupBy { it.filePath }
+        for ((path, records) in byPath) {
+            val file = File(path)
+            if (!file.isFile) continue
+            val fileBase = file.nameWithoutExtension
+            val hasMultiOwners = records.size > 1
+            for (rec in records) {
+                val isCompatible = MetadataIntegrityGuard.areTitlesCompatible(rec.title, fileBase)
+                val expectedHasTokens = MetadataIntegrityGuard.extractMeaningfulTokens(rec.title).isNotEmpty()
+                val fileHasTokens = MetadataIntegrityGuard.extractMeaningfulTokens(fileBase).isNotEmpty()
+                if (expectedHasTokens && fileHasTokens && !isCompatible) {
+                    runCatching { downloadDao.deleteByKey(rec.videoId, rec.mode, rec.isClip) }
+                    crossedPaths.add(path)
+                    repairedCount++
+                }
+            }
+            if (hasMultiOwners) {
+                val surviving = records.filter { rec ->
+                    val expectedHasTokens = MetadataIntegrityGuard.extractMeaningfulTokens(rec.title).isNotEmpty()
+                    val fileHasTokens = MetadataIntegrityGuard.extractMeaningfulTokens(fileBase).isNotEmpty()
+                    !(expectedHasTokens && fileHasTokens && !MetadataIntegrityGuard.areTitlesCompatible(rec.title, fileBase))
+                }
+                if (surviving.size > 1) {
+                    // Conservar únicamente el dueño más reciente si varios comparten ruta
+                    val winner = surviving.maxByOrNull { it.updatedAtMillis }
+                    for (rec in surviving) {
+                        if (rec != winner) {
+                            runCatching { downloadDao.deleteByKey(rec.videoId, rec.mode, rec.isClip) }
+                            crossedPaths.add(path)
+                            repairedCount++
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Detectar y restaurar filas cruzadas en `local_media_metadata` usando el archivo real en disco
+        val allMeta = runCatching { metaDao.getAllOnce() }.getOrDefault(emptyList())
+        val now = System.currentTimeMillis()
+        var restoredMetaRows = 0
+        val autoCoverGroups = allMeta
+            .filter { entity ->
+                val coverName = entity.customCoverPath?.replace('\\', '/')?.substringAfterLast('/').orEmpty()
+                coverName.startsWith("sp_", ignoreCase = true) || coverName.startsWith("hd_", ignoreCase = true)
+            }
+            .groupBy { it.customCoverPath.orEmpty() }
+        val sharedBrokenAutoCovers = autoCoverGroups.filter { (coverPath, rows) ->
+            val coverName = coverPath.replace('\\', '/').substringAfterLast('/')
+            if (coverName.equals("sp_.jpg", ignoreCase = true)) return@filter true
+            if (rows.size < 2) return@filter false
+            // Solo considerar portada compartida rota si las rutas que la usan corresponden a canciones distintas
+            val firstBase = File(rows.first().filePath).nameWithoutExtension
+            rows.drop(1).any { other ->
+                !MetadataIntegrityGuard.areTitlesCompatible(firstBase, File(other.filePath).nameWithoutExtension)
+            }
+        }.keys
+
+        for (entity in allMeta) {
+            val file = File(entity.filePath)
+            if (!file.isFile) continue
+            val fileBase = file.nameWithoutExtension
+            val hasBrokenSharedCover = !entity.customCoverPath.isNullOrBlank() &&
+                entity.customCoverPath in sharedBrokenAutoCovers
+            val quickTokens = MetadataIntegrityGuard.extractMeaningfulTokens(
+                listOfNotNull(entity.cleanTitle, entity.artist).joinToString(" ")
+            )
+            val fileTokens = MetadataIntegrityGuard.extractMeaningfulTokens(fileBase)
+            // Filtro rápido O(1): si ya coincide con el nombre en disco, solo limpiar portada compartida rota si aplica
+            if (quickTokens.isEmpty() || fileTokens.isEmpty() || quickTokens.intersect(fileTokens).isNotEmpty()) {
+                if (hasBrokenSharedCover) {
+                    runCatching { metaDao.upsert(entity.copy(customCoverPath = null, indexedAtMillis = now)) }
+                    restoredMetaRows++
+                    if (entity.filePath !in crossedPaths) {
+                        repairedCount++
+                    }
+                }
+                continue
+            }
+            val extracted = app.metadataIndexer.readRawEmbeddedMetadata(file)
+            val clearlyCrossed = MetadataIntegrityGuard.isMetadataClearlyCrossed(
+                rawFileBaseName = fileBase,
+                embeddedTitle = extracted.embeddedTitle,
+                embeddedArtist = extracted.artist,
+                storedCleanTitle = entity.cleanTitle,
+                storedArtist = entity.artist,
+                storedCoverPath = entity.customCoverPath,
+                hasCrossedDownloadIndex = entity.filePath in crossedPaths || hasBrokenSharedCover
+            )
+            if (!clearlyCrossed) {
+                if (hasBrokenSharedCover) {
+                    runCatching { metaDao.upsert(entity.copy(customCoverPath = null, indexedAtMillis = now)) }
+                    restoredMetaRows++
+                    if (entity.filePath !in crossedPaths) {
+                        repairedCount++
+                    }
+                }
+                continue
+            }
+
+            val cleaned = MetadataCleaner.clean(
+                rawFileName = file.name,
+                embeddedTitle = extracted.embeddedTitle,
+                embeddedArtist = extracted.artist,
+                existingVariantTag = null
+            )
+            val repairedEntity = entity.copy(
+                fileSizeBytes = file.length(),
+                lastModifiedMillis = file.lastModified(),
+                durationMs = extracted.durationMs.takeIf { it > 0L } ?: entity.durationMs,
+                artist = cleaned.artist,
+                album = extracted.album,
+                cleanTitle = cleaned.cleanTitle.takeIf { !cleaned.isUnidentified && it.isNotBlank() },
+                variantTag = cleaned.variantTag,
+                customCoverPath = null,
+                mimeType = extracted.mimeType ?: entity.mimeType,
+                indexedAtMillis = now
+            )
+            runCatching { metaDao.upsert(repairedEntity) }
+            restoredMetaRows++
+            if (entity.filePath !in crossedPaths) {
+                repairedCount++
+            }
+        }
+
+        if (repairedCount > 0 || restoredMetaRows > 0) {
+            com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
+            app.notifyCoverArtUpdated()
+        }
+        return repairedCount
     }
 
     private suspend fun applyPendingSpotifyMetadataSuspend() {
@@ -3981,6 +4188,21 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         for ((vid, pending) in pendingSpotifyMetaByVideoId.entries.toList()) {
             val path = pathByVid[vid] ?: continue
             val file = File(path)
+            val fileBase = file.nameWithoutExtension
+            val expectedReference = listOfNotNull(
+                pending.track.cleanTitle,
+                pending.track.rawTitle,
+                pending.track.primaryArtist,
+                pending.youtubeTitle
+            ).joinToString(" ")
+            if (!MetadataIntegrityGuard.areTitlesCompatible(expectedReference, fileBase)) {
+                app.diagnosticLogger.log(
+                    "META_GUARD",
+                    "Metadatos de importación omitidos por discrepancia con archivo en disco (vid=$vid)"
+                )
+                pendingSpotifyMetaByVideoId.remove(vid)
+                continue
+            }
             val existing = metaDao.getByPath(path)
             metaDao.upsert(
                 LocalMediaMetadataEntity(

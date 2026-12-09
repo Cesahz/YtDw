@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.mediavault.core.library.FolderDuplicatePolicy
 import com.mediavault.core.library.MappedFolderNoiseFilter
+import com.mediavault.core.library.MetadataIntegrityGuard
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.storage.PlaylistM3u8Builder
 import com.mediavault.core.storage.VaultPathPolicy
@@ -382,7 +383,8 @@ class VaultLibraryRepository(
         mode: MediaMode,
         folderName: String?,
         sinceMillis: Long,
-        expectedTitle: String? = null
+        expectedTitle: String? = null,
+        excludePaths: Set<String> = emptySet()
     ): File? {
         val root = File(policy.mediaRoot(mode))
         val threshold = sinceMillis - 5_000L
@@ -400,33 +402,30 @@ class VaultLibraryRepository(
         val candidates = dirsToCheck
             .asSequence()
             .flatMap { it.listFiles().orEmpty().asSequence() }
-            .filter { it.isFile && isMediaFile(it, mode) && it.lastModified() >= threshold }
+            .filter {
+                it.isFile &&
+                    isMediaFile(it, mode) &&
+                    it.lastModified() >= threshold &&
+                    it.absolutePath !in excludePaths
+            }
             .toList()
         if (candidates.isEmpty()) return null
 
-        val expectedTokens = expectedTitle
-            ?.lowercase()
-            ?.split(Regex("[^a-z0-9]+"))
-            ?.filter { it.length >= 3 }
-            ?.toSet()
-            .orEmpty()
+        val expectedTokens = MetadataIntegrityGuard.extractMeaningfulTokens(expectedTitle)
 
         if (expectedTokens.isNotEmpty()) {
             val bestMatched = candidates
                 .map { file ->
-                    val nameTokens = file.nameWithoutExtension
-                        .lowercase()
-                        .split(Regex("[^a-z0-9]+"))
-                        .filter { it.length >= 3 }
-                        .toSet()
-                    val overlap = expectedTokens.intersect(nameTokens).size
+                    val overlap = MetadataIntegrityGuard.tokenOverlapCount(expectedTitle, file.nameWithoutExtension)
                     file to overlap
                 }
                 .filter { it.second > 0 }
                 .maxWithOrNull(compareBy<Pair<File, Int>> { it.second }.thenBy { it.first.lastModified() })
             if (bestMatched != null) return bestMatched.first
+            // Con título esperado conocido, solo aceptar un único archivo no reclamado si no hay colisión concurrente
+            return if (candidates.size == 1 && excludePaths.isNotEmpty()) null else candidates.singleOrNull()
         }
-        return candidates.maxByOrNull { it.lastModified() }
+        return if (candidates.size == 1) candidates.first() else null
     }
 
     fun deleteItem(item: VaultMediaItem): Boolean {

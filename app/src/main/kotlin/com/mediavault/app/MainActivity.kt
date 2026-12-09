@@ -866,6 +866,7 @@ private fun SettingsRoute(
     val coverScanProgress by viewModel.coverScanProgress.collectAsStateWithLifecycle()
     val isScanningMissingLyrics by viewModel.isScanningMissingLyrics.collectAsStateWithLifecycle()
     val lyricsScanProgress by viewModel.lyricsScanProgress.collectAsStateWithLifecycle()
+    val isRepairingMetadata by viewModel.isRepairingMetadata.collectAsStateWithLifecycle()
     val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
     val statsWindow by viewModel.statsWindow.collectAsStateWithLifecycle()
     val cloudSyncEnabled by viewModel.cloudSyncEnabled.collectAsStateWithLifecycle()
@@ -910,6 +911,8 @@ private fun SettingsRoute(
         semanticDuplicateGroups = libraryState.semanticDuplicateGroups,
         isScanningSemanticDuplicates = libraryState.isScanningSemanticDuplicates,
         onScanSemanticDuplicates = viewModel::scanSemanticDuplicates,
+        isRepairingMetadata = isRepairingMetadata,
+        onRepairCrossedMetadata = viewModel::repairCrossedMetadata,
         onPreviewSemanticPath = { path ->
             libraryState.items.firstOrNull { it.path == path }?.let { item ->
                 viewModel.playVaultItem(item, listOf(item))

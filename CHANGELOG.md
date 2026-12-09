@@ -2,6 +2,10 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
+## [v0.5.2-rc.1] — En validación (`develop`)
+
+- Corrección integral del cruce de nombres y portadas en descargas paralelas e importaciones: captura exacta de ruta final tras `[MoveFiles]`/`[MV_PP]`, inyección previa de metadatos en Cola, exclusión de rutas ya reclamadas, propiedad 1 a 1 en `downloaded_media_index`, validación estricta de coincidencia antes de escribir metadatos/portadas HD y reparación automática + manual en **Ajustes → Almacenamiento**.
+
 ## [v0.5.1] — Estable actual (`main`)
 
 - Optimización de autonomía y reproducción en segundo plano: Audio Offload en pistas locales con ecualizador plano, pausa/liberación de efectos DSP, `WakeMode` dinámico, liberación de cola pausada y `DataStore` aislado para estado de sesión.

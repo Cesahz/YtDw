@@ -353,14 +353,16 @@ class MediaVaultApp : Application() {
     ): Int {
         if (urls.isEmpty() || !hasStoragePermission()) return 0
         ensureForegroundServicesInitialized()
-        val created = queueEngine.enqueue(urls, config, bypassArchive = bypassArchive)
+        val created = queueEngine.enqueue(
+            urls = urls,
+            config = config,
+            bypassArchive = bypassArchive,
+            prefilledMeta = prefilledMeta
+        )
         if (created.isEmpty()) return 0
         DownloadForegroundService.start(this)
         for (task in created) {
-            val known = prefilledMeta[task.url]
-            if (known != null) {
-                queueEngine.updateMetadata(task.id, known.first, known.second)
-            } else {
+            if (prefilledMeta[task.url] == null) {
                 appScope.launch {
                     metadataSemaphore.withPermit {
                         val meta = MediaMetadataResolver.resolve(task.url)

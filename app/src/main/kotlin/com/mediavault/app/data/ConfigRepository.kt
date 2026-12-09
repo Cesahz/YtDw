@@ -102,6 +102,7 @@ class ConfigRepository(private val context: Context) {
         val CLOUD_SYNC_ENABLED = booleanPreferencesKey("cloud_sync_enabled")
         val LAST_CLOUD_SYNC_MILLIS = longPreferencesKey("last_cloud_sync_millis")
         val LAST_YTDLP_UPDATE_CHECK_MILLIS = longPreferencesKey("last_ytdlp_update_check_millis")
+        val METADATA_CROSS_REPAIR_V1_DONE = booleanPreferencesKey("metadata_cross_repair_v1_done")
     }
 
     val configFlow: Flow<DownloadConfig> = context.configDataStore.data.map { prefs ->
@@ -393,6 +394,16 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveLastYtDlpUpdateCheckMillis(timestampMillis: Long) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.LAST_YTDLP_UPDATE_CHECK_MILLIS] = timestampMillis
+        }
+    }
+
+    suspend fun isMetadataCrossRepairV1Done(): Boolean =
+        runCatching { context.configDataStore.data.first()[Keys.METADATA_CROSS_REPAIR_V1_DONE] ?: false }
+            .getOrDefault(false)
+
+    suspend fun markMetadataCrossRepairV1Done() {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.METADATA_CROSS_REPAIR_V1_DONE] = true
         }
     }
 

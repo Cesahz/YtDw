@@ -12,6 +12,7 @@ import com.mediavault.core.engine.EngineDiagnostics
 import com.mediavault.core.engine.EnginePaths
 import com.mediavault.core.engine.ProgressEvent
 import com.mediavault.core.engine.ProgressParser
+import com.mediavault.core.engine.YtDlpOutputParser
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadExecutor
@@ -300,12 +301,16 @@ class AndroidEngineBridge(
             }
 
             var capturedOutputPath: String? = null
+            var capturedLiveTitle: String = task.title
 
             fun runYoutubeDl(request: YoutubeDLRequest) {
                 YoutubeDL.getInstance().execute(request, task.id) { progress, etaInSeconds, line ->
                     if (task.id in cancelledTaskIds) return@execute
-                    extractOutputPath(line)?.let { capturedOutputPath = it }
+                    YtDlpOutputParser.extractOutputPath(line)?.let { capturedOutputPath = it }
                     val parsed = ProgressParser.parse(line)
+                    if (parsed is ProgressEvent.Downloading && parsed.title.isNotBlank()) {
+                        capturedLiveTitle = parsed.title
+                    }
                     if (parsed != ProgressEvent.Ignored) {
                         onProgress(parsed)
                     } else if (progress > 0f) {
@@ -316,7 +321,7 @@ class AndroidEngineBridge(
                                 etaSeconds = etaInSeconds.takeIf { it >= 0L },
                                 playlistIndex = null,
                                 playlistTotal = null,
-                                title = task.title
+                                title = capturedLiveTitle
                             )
                         )
                     }
@@ -387,14 +392,35 @@ class AndroidEngineBridge(
                     val isClip = task.config.clipRange != null
                     val targetFolder = if (isClip) VaultPathPolicy.CLIPS_FOLDER_NAME else task.config.customFolder
                     val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
-                    val outputFile = capturedOutputPath
-                        ?.let { File(it) }
-                        ?.takeIf { it.isFile && it.length() > 0L }
+                    val indexId = videoId ?: "ext_${task.url.hashCode().toUInt().toString(16)}"
+                    val homeDir = if (isClip) policy.clipsRoot(task.config.mode) else policy.mediaRoot(task.config.mode)
+                    val directCapturedFile = capturedOutputPath?.let { rawPath ->
+                        File(rawPath).takeIf { it.isFile && it.length() > 0L }
+                            ?: YtDlpOutputParser.remapTempPathToHome(rawPath, policy.tempDir(), homeDir)
+                                ?.let { File(it) }
+                                ?.takeIf { it.isFile && it.length() > 0L }
+                    }
+                    val claimedByOthers = if (directCapturedFile == null) {
+                        runCatching {
+                            downloadedMediaDao?.getAll()
+                                ?.filter { it.videoId != indexId }
+                                ?.map { it.filePath }
+                                ?.toSet()
+                                .orEmpty()
+                        }.getOrDefault(emptySet())
+                    } else {
+                        emptySet()
+                    }
+                    val resolvedTitleHint = task.config.clipRange?.customTitle?.takeIf { it.isNotBlank() }
+                        ?: capturedLiveTitle.takeIf { it.isNotBlank() }
+                        ?: task.title.takeIf { it.isNotBlank() }
+                    val outputFile = directCapturedFile
                         ?: libraryRepo.findMostRecentFile(
                             mode = task.config.mode,
                             folderName = targetFolder,
                             sinceMillis = startedAt,
-                            expectedTitle = task.config.clipRange?.customTitle ?: task.title
+                            expectedTitle = resolvedTitleHint,
+                            excludePaths = claimedByOthers
                         )
 
                     if (outputFile == null && !isPlaylist) {
@@ -434,16 +460,16 @@ class AndroidEngineBridge(
                         val genericKey = "ext_${task.url.hashCode().toUInt().toString(16)}"
                         coverArtStore?.saveCoverFromUrl(genericKey, task.thumbnailUrl)
                     }
-                    val indexId = videoId ?: "ext_${task.url.hashCode().toUInt().toString(16)}"
                     if (outputFile != null) {
                         libraryRepo.scanFiles(listOf(outputFile.absolutePath))
+                        downloadedMediaDao?.deleteConflictingPathOwners(outputFile.absolutePath, indexId)
                         downloadedMediaDao?.upsert(
                             DownloadedMediaEntity(
                                 videoId = indexId,
                                 mode = task.config.mode.name,
                                 isClip = isClip,
                                 title = task.config.clipRange?.customTitle?.takeIf { it.isNotBlank() }
-                                    ?: task.title.ifBlank { outputFile.nameWithoutExtension },
+                                    ?: capturedLiveTitle.ifBlank { task.title.ifBlank { outputFile.nameWithoutExtension } },
                                 folderName = if (isClip) {
                                     VaultPathPolicy.CLIPS_FOLDER_NAME
                                 } else {
@@ -527,37 +553,6 @@ class AndroidEngineBridge(
             diagnosticLogger?.log("PREVIEW", "Fallback yt-dlp --get-url falló (audioOnly=$audioOnly): ${errMsg.take(180)}")
         }
         null
-    }
-
-    private fun extractOutputPath(line: String): String? {
-        val mergerIdx = line.indexOf("[Merger] Merging formats into \"")
-        if (mergerIdx >= 0) {
-            val start = mergerIdx + "[Merger] Merging formats into \"".length
-            val end = line.lastIndexOf('"')
-            if (end > start) return line.substring(start, end)
-        }
-        val extractIdx = line.indexOf("[ExtractAudio] Destination: ")
-        if (extractIdx >= 0) {
-            return line.substring(extractIdx + "[ExtractAudio] Destination: ".length).trim().takeIf { it.isNotEmpty() }
-        }
-        val fixupIdx = line.indexOf("[FixupM4a] Correcting container of \"")
-        if (fixupIdx >= 0) {
-            val start = fixupIdx + "[FixupM4a] Correcting container of \"".length
-            val end = line.lastIndexOf('"')
-            if (end > start) return line.substring(start, end)
-        }
-        val alreadyIdx = line.indexOf("[download] ")
-        val alreadySuffix = " has already been downloaded"
-        if (alreadyIdx >= 0 && line.endsWith(alreadySuffix)) {
-            val start = alreadyIdx + "[download] ".length
-            val end = line.length - alreadySuffix.length
-            if (end > start) return line.substring(start, end).trim().takeIf { it.isNotEmpty() }
-        }
-        val dlIdx = line.indexOf("[download] Destination: ")
-        if (dlIdx >= 0) {
-            return line.substring(dlIdx + "[download] Destination: ".length).trim().takeIf { it.isNotEmpty() }
-        }
-        return null
     }
 
     /**

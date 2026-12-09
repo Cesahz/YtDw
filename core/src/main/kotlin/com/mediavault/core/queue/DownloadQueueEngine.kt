@@ -169,7 +169,8 @@ class DownloadQueueEngine(
     fun enqueue(
         urls: List<String>,
         config: DownloadConfig,
-        bypassArchive: Boolean = false
+        bypassArchive: Boolean = false,
+        prefilledMeta: Map<String, Pair<String, String?>> = emptyMap()
     ): List<DownloadTask> = synchronized(queueMutationLock) {
         val inFlightKeys = _tasks.value
             .filter {
@@ -184,10 +185,15 @@ class DownloadQueueEngine(
         for (url in urls) {
             val key = taskDedupeKey(url, config)
             if (!inFlightKeys.add(key)) continue
+            val known = prefilledMeta[url]
+            val initialTitle = known?.first?.trim().orEmpty()
+            val initialThumb = known?.second?.trim()?.takeIf { it.isNotEmpty() }
+                ?: UrlExtractor.youTubeThumbnailUrl(url)
             created += DownloadTask(
                 url = url,
+                title = initialTitle,
                 config = config,
-                thumbnailUrl = UrlExtractor.youTubeThumbnailUrl(url),
+                thumbnailUrl = initialThumb,
                 bypassArchive = bypassArchive
             )
         }

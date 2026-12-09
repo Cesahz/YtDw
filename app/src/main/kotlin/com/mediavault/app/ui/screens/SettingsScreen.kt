@@ -147,6 +147,8 @@ fun SettingsScreen(
     semanticDuplicateGroups: List<SemanticDuplicateGroup> = emptyList(),
     isScanningSemanticDuplicates: Boolean = false,
     onScanSemanticDuplicates: () -> Unit = {},
+    isRepairingMetadata: Boolean = false,
+    onRepairCrossedMetadata: () -> Unit = {},
     onPreviewSemanticPath: (String) -> Unit = {},
     onDeleteSemanticPath: (String) -> Unit = {},
     onExportBackup: () -> Unit = {},
@@ -275,6 +277,8 @@ fun SettingsScreen(
                     semanticDuplicateGroups = semanticDuplicateGroups,
                     isScanningSemanticDuplicates = isScanningSemanticDuplicates,
                     onScanSemanticDuplicates = onScanSemanticDuplicates,
+                    isRepairingMetadata = isRepairingMetadata,
+                    onRepairCrossedMetadata = onRepairCrossedMetadata,
                     onPreviewSemanticPath = onPreviewSemanticPath,
                     onDeleteSemanticPath = onDeleteSemanticPath,
                     onExportBackup = onExportBackup,
@@ -751,6 +755,8 @@ private fun StorageSubScreen(
     semanticDuplicateGroups: List<SemanticDuplicateGroup>,
     isScanningSemanticDuplicates: Boolean,
     onScanSemanticDuplicates: () -> Unit,
+    isRepairingMetadata: Boolean,
+    onRepairCrossedMetadata: () -> Unit,
     onPreviewSemanticPath: (String) -> Unit,
     onDeleteSemanticPath: (String) -> Unit,
     onExportBackup: () -> Unit,
@@ -979,6 +985,32 @@ private fun StorageSubScreen(
                     }
                 }
             }
+        }
+    }
+
+    SectionCard(
+        title = "Integridad de nombres y portadas",
+        icon = Icons.Rounded.Shield
+    ) {
+        Text(
+            text = "Verifica que cada canción de la Bóveda muestre el nombre y la portada que corresponden a su archivo real en disco, restaurando cualquier cruce heredado de descargas paralelas sin tocar tus portadas personalizadas.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isRepairingMetadata) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onRepairCrossedMetadata,
+            enabled = !isRepairingMetadata,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (isRepairingMetadata) "Verificando integridad..."
+                else "Reparar nombres y portadas cruzadas"
+            )
         }
     }
 
