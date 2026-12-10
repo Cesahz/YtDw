@@ -2554,4 +2554,15 @@ class YtDwUiTest {
         composeRule.waitForIdle()
         assertTrue(confirmed)
     }
+
+    @Test
+    fun vaultViewModelConstructsCleanlyOnMainThreadWithAllFlowsInitialized() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = VaultViewModel(app)
+        assertEquals(false, vm.trackVersionSwapState.value.isOpen)
+        assertEquals(false, vm.spotifyImportState.value.isOpen)
+        assertEquals(com.mediavault.core.stats.StatsTimeWindow.ALL_TIME, vm.statsWindow.value)
+        assertEquals(null, vm.quickShareDownloadUrl.value)
+        assertEquals("", vm.lyricsState.value.trackId)
+    }
 }

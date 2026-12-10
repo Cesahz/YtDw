@@ -437,6 +437,74 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingInstallApkPath = MutableStateFlow<String?>(null)
     val pendingInstallApkPath: StateFlow<String?> = _pendingInstallApkPath.asStateFlow()
 
+    private val _quickShareDownloadUrl = MutableStateFlow<String?>(null)
+    val quickShareDownloadUrl: StateFlow<String?> = _quickShareDownloadUrl.asStateFlow()
+
+    private val _lyricsState = MutableStateFlow(TrackLyricsUiState())
+    val lyricsState: StateFlow<TrackLyricsUiState> = _lyricsState.asStateFlow()
+    private var lyricsLoadJob: Job? = null
+    private var duplicateCleanJob: Job? = null
+
+    private data class PendingSpotifyTrackMeta(
+        val track: ImportedSourceTrack,
+        val youtubeTitle: String,
+        val playlistId: Long,
+        val targetFolder: String,
+        val coverPath: String?
+    )
+
+    private data class PendingSpotifyPlaylistPlan(
+        val playlistId: Long,
+        val orderedTokens: List<String> // "PATH:<absPath>" o "VID:<videoId>"
+    )
+
+    private data class PendingTrackVersionSwap(
+        val taskId: String,
+        val oldItem: VaultMediaItem,
+        val candidate: SearchResult,
+        val mode: VersionIteratorMode,
+        val keepOriginalMetadata: Boolean
+    )
+
+    private val _spotifyImportState = MutableStateFlow(SpotifyImportUiState())
+    val spotifyImportState: StateFlow<SpotifyImportUiState> = _spotifyImportState.asStateFlow()
+
+    private val _trackVersionSwapState = MutableStateFlow(TrackVersionSwapUiState())
+    val trackVersionSwapState: StateFlow<TrackVersionSwapUiState> = _trackVersionSwapState.asStateFlow()
+    private var trackVersionSearchJob: Job? = null
+    private val pendingTrackVersionSwaps = java.util.concurrent.ConcurrentHashMap<String, PendingTrackVersionSwap>()
+    private val versionSwapMutex = Mutex()
+
+    private var spotifyAnalyzeJob: Job? = null
+    private var previewPrefetchJob: Job? = null
+    private var previewResolveJob: Job? = null
+    private var previewExoPlayer: ExoPlayer? = null
+    private var previewAutoStopJob: Job? = null
+    private var activeDetectedCsvFilePath: String? = null
+    private val previewStreamUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val pendingSpotifyMetaByVideoId = java.util.concurrent.ConcurrentHashMap<String, PendingSpotifyTrackMeta>()
+    private val pendingSpotifyPlans = java.util.concurrent.CopyOnWriteArrayList<PendingSpotifyPlaylistPlan>()
+    private val dismissedCsvPaths = Collections.synchronizedSet(HashSet<String>())
+
+    private val _isScanningMissingCovers = MutableStateFlow(false)
+    val isScanningMissingCovers: StateFlow<Boolean> = _isScanningMissingCovers.asStateFlow()
+    private val _coverScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
+    val coverScanProgress: StateFlow<Pair<Int, Int>> = _coverScanProgress.asStateFlow()
+
+    private val _isScanningMissingLyrics = MutableStateFlow(false)
+    val isScanningMissingLyrics: StateFlow<Boolean> = _isScanningMissingLyrics.asStateFlow()
+    private val _lyricsScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
+    val lyricsScanProgress: StateFlow<Pair<Int, Int>> = _lyricsScanProgress.asStateFlow()
+
+    private val _isRepairingMetadata = MutableStateFlow(false)
+    val isRepairingMetadata: StateFlow<Boolean> = _isRepairingMetadata.asStateFlow()
+
+    private val _statsWindow = MutableStateFlow(StatsTimeWindow.ALL_TIME)
+    val statsWindow: StateFlow<StatsTimeWindow> = _statsWindow.asStateFlow()
+
+    private val _listeningStats = MutableStateFlow(ListeningStatsSummary(StatsTimeWindow.ALL_TIME))
+    val listeningStats: StateFlow<ListeningStatsSummary> = _listeningStats.asStateFlow()
+
     val vaultRootPath: String get() = app.vaultPolicy.rootDir
 
     fun ensureForegroundServicesInitialized() {
@@ -858,9 +926,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private val _quickShareDownloadUrl = MutableStateFlow<String?>(null)
-    val quickShareDownloadUrl: StateFlow<String?> = _quickShareDownloadUrl.asStateFlow()
-
     fun dismissQuickShareSheet() {
         _quickShareDownloadUrl.value = null
     }
@@ -898,10 +963,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             "Video enviado a la cola ($destLabel)"
         }
     }
-
-    private val _lyricsState = MutableStateFlow(TrackLyricsUiState())
-    val lyricsState: StateFlow<TrackLyricsUiState> = _lyricsState.asStateFlow()
-    private var lyricsLoadJob: Job? = null
 
     fun loadLyricsForTrack(
         track: PlayableTrack,
@@ -3015,8 +3076,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private var duplicateCleanJob: Job? = null
-
     fun cleanDuplicatesInFolder(folderName: String) {
         val report = _libraryState.value.duplicateReportByFolder[folderName] ?: return
         cleanDuplicateReport(report, scopeLabel = folderName)
@@ -3153,60 +3212,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Importador Inteligente de Playlists de Spotify (v0.4.0) ---
-
-    private data class PendingSpotifyTrackMeta(
-        val track: ImportedSourceTrack,
-        val youtubeTitle: String,
-        val playlistId: Long,
-        val targetFolder: String,
-        val coverPath: String?
-    )
-
-    private data class PendingSpotifyPlaylistPlan(
-        val playlistId: Long,
-        val orderedTokens: List<String> // "PATH:<absPath>" o "VID:<videoId>"
-    )
-
-    private val _spotifyImportState = MutableStateFlow(SpotifyImportUiState())
-    val spotifyImportState: StateFlow<SpotifyImportUiState> = _spotifyImportState.asStateFlow()
-
-    private data class PendingTrackVersionSwap(
-        val taskId: String,
-        val oldItem: VaultMediaItem,
-        val candidate: SearchResult,
-        val mode: VersionIteratorMode,
-        val keepOriginalMetadata: Boolean
-    )
-
-    private val _trackVersionSwapState = MutableStateFlow(TrackVersionSwapUiState())
-    val trackVersionSwapState: StateFlow<TrackVersionSwapUiState> = _trackVersionSwapState.asStateFlow()
-    private var trackVersionSearchJob: Job? = null
-    private val pendingTrackVersionSwaps = java.util.concurrent.ConcurrentHashMap<String, PendingTrackVersionSwap>()
-    private val versionSwapMutex = Mutex()
-
-    private var spotifyAnalyzeJob: Job? = null
-    private var previewPrefetchJob: Job? = null
-    private var previewResolveJob: Job? = null
-    private var previewExoPlayer: ExoPlayer? = null
-    private var previewAutoStopJob: Job? = null
-    private var activeDetectedCsvFilePath: String? = null
-    private val previewStreamUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val pendingSpotifyMetaByVideoId = java.util.concurrent.ConcurrentHashMap<String, PendingSpotifyTrackMeta>()
-    private val pendingSpotifyPlans = java.util.concurrent.CopyOnWriteArrayList<PendingSpotifyPlaylistPlan>()
-    private val dismissedCsvPaths = Collections.synchronizedSet(HashSet<String>())
-
-    private val _isScanningMissingCovers = MutableStateFlow(false)
-    val isScanningMissingCovers: StateFlow<Boolean> = _isScanningMissingCovers.asStateFlow()
-    private val _coverScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
-    val coverScanProgress: StateFlow<Pair<Int, Int>> = _coverScanProgress.asStateFlow()
-
-    private val _isScanningMissingLyrics = MutableStateFlow(false)
-    val isScanningMissingLyrics: StateFlow<Boolean> = _isScanningMissingLyrics.asStateFlow()
-    private val _lyricsScanProgress = MutableStateFlow<Pair<Int, Int>>(0 to 0)
-    val lyricsScanProgress: StateFlow<Pair<Int, Int>> = _lyricsScanProgress.asStateFlow()
-
-    private val _isRepairingMetadata = MutableStateFlow(false)
-    val isRepairingMetadata: StateFlow<Boolean> = _isRepairingMetadata.asStateFlow()
 
     fun openSpotifyImporter(initialUrl: String = "") {
         val cleanUrl = initialUrl.trim()
@@ -4782,12 +4787,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Estadísticas de escucha de por vida, sincronización de playlists y "Abrir con YtDw" (v0.5.0) ---
-
-    private val _statsWindow = MutableStateFlow(StatsTimeWindow.ALL_TIME)
-    val statsWindow: StateFlow<StatsTimeWindow> = _statsWindow.asStateFlow()
-
-    private val _listeningStats = MutableStateFlow(ListeningStatsSummary(StatsTimeWindow.ALL_TIME))
-    val listeningStats: StateFlow<ListeningStatsSummary> = _listeningStats.asStateFlow()
 
     fun setStatsWindow(window: StatsTimeWindow) {
         _statsWindow.value = window
