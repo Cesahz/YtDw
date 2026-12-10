@@ -2,13 +2,13 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
-## [v0.5.4-rc.2] — Pre-release en validación (`develop`)
+## [v0.5.4] — Estable actual (`main`)
 
-- Corrección del cierre inmediato al iniciar `v0.5.4-rc.1` (reubicación de todas las propiedades de estado y mapas internos de `VaultViewModel` por encima del bloque `init {}` y prueba de arranque en hilo principal).
 - Nueva función **Cambiar versión** desde el menú `⋮` de canciones en Bóveda, playlists virtuales y reproductor local de audio: busca alternativas por variante (**Original / Oficial**, **Covers**, **Otros artistas**, **Slowed / Reverb**, **Acústica**, **En vivo**, **Remix**), texto libre o enlace directo de YouTube, con preescucha integrada por candidato e insignia `Actual`.
-- Reemplazo atómico en cola vía directorio temporal aislado (cero pérdida si falla o se cancela), conservando intactas todas las playlists virtuales, Favoritas, orden exacto, archivos `.lrc`, metadatos opcionales y cola activa del reproductor. Ver [notas completas](docs/releases/v0.5.4-rc.2.md).
+- Reemplazo atómico en cola vía directorio temporal aislado (cero pérdida si falla o se cancela), conservando intactas todas las playlists virtuales, Favoritas, orden exacto, archivos `.lrc`, metadatos opcionales y cola activa del reproductor.
+- Blindaje del orden de inicialización de `VaultViewModel` con prueba dedicada de arranque en hilo principal. Ver [notas completas](docs/releases/v0.5.4.md).
 
-## [v0.5.3] — Estable actual (`main`)
+## [v0.5.3] — Estable anterior
 
 - Sincronizador en vivo de tiempo de letras (`±s`) dentro del reproductor con control deslizante, botones de ajuste fino (`±0,1 s`, `±0,5 s`), retroalimentación en tiempo real y guardado permanente de marcas `.lrc` desplazadas.
 - Indicador visual de canción en reproducción en Bóveda y playlists virtuales, con cápsula táctil **Sonando #N** para saltar directo a la pista activa.
