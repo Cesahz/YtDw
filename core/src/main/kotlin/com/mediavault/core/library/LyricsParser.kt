@@ -92,4 +92,44 @@ object LyricsParser {
         val normArtist = MetadataCleaner.normalizeComparisonKey(artist.orEmpty())
         return if (normArtist.isNotBlank()) "$normArtist::$normTitle" else normTitle
     }
+
+    /**
+     * Desplaza todas las marcas de tiempo `[mm:ss.xx]` de una letra `.lrc` en [offsetMs] milisegundos
+     * (negativo = la letra aparece antes; positivo = la letra aparece después), acotando a >= 0 ms
+     * y preservando intactos los metadatos y texto de cada línea.
+     */
+    fun shiftLrcTimestamps(rawLrc: String, offsetMs: Long): String {
+        if (rawLrc.isBlank() || offsetMs == 0L) return rawLrc
+        return rawLrc.lineSequence().joinToString("\n") { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || metadataTagRegex.matches(trimmed)) {
+                line
+            } else {
+                timestampRegex.replace(line) { match ->
+                    val mins = match.groupValues[1].toLongOrNull() ?: return@replace match.value
+                    val secs = match.groupValues[2].toLongOrNull() ?: return@replace match.value
+                    val fracRaw = match.groupValues[3]
+                    val fracMs = when (fracRaw.length) {
+                        0 -> 0L
+                        1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                        2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                        else -> (fracRaw.take(3).toLongOrNull() ?: 0L)
+                    }
+                    val origMs = mins * 60_000L + secs * 1_000L + fracMs
+                    val shiftedMs = (origMs + offsetMs).coerceAtLeast(0L)
+                    formatLrcTimestamp(shiftedMs)
+                }
+            }
+        }
+    }
+
+    fun formatLrcTimestamp(timestampMs: Long): String {
+        val safeMs = timestampMs.coerceAtLeast(0L)
+        val totalCentis = (safeMs + 5L) / 10L
+        val centis = totalCentis % 100L
+        val totalSecs = totalCentis / 100L
+        val secs = totalSecs % 60L
+        val mins = totalSecs / 60L
+        return "[%02d:%02d.%02d]".format(java.util.Locale.US, mins, secs, centis)
+    }
 }

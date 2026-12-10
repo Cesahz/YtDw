@@ -88,24 +88,31 @@ class V051CoreTest {
 
             val config = DownloadConfig(mode = MediaMode.AUDIO)
             val createdFirst = engine.enqueue(
-                listOf("https://youtube.com/watch?v=aaaaaaaaaa1", "https://youtube.com/watch?v=aaaaaaaaaa2"),
+                listOf("https://youtube.com/watch?v=aaaaaaaaaa1"),
                 config
             )
-            assertEquals(2, createdFirst.size)
+            assertEquals(1, createdFirst.size)
             withTimeout(5_000L) { firstStarted.await() }
+
+            // Enqueue task #2 only after task #1 definitely holds the single semaphore permit
+            val createdSecond = engine.enqueue(
+                listOf("https://youtube.com/watch?v=aaaaaaaaaa2"),
+                config
+            )
+            assertEquals(1, createdSecond.size)
 
             // Deduplicate identical in-flight URL while task #1 is actively holding the slot
             val dupes = engine.enqueue(listOf("https://youtube.com/watch?v=aaaaaaaaaa1"), config)
             assertTrue(dupes.isEmpty())
 
             // Cancel queued task #2 while #1 holds slot, then release #1 and enqueue #3: slot must not leak
-            engine.cancel(createdFirst[1].id)
+            engine.cancel(createdSecond[0].id)
             gate1.complete(Unit)
 
             val createdThird = engine.enqueue(listOf("https://youtube.com/watch?v=aaaaaaaaaa3"), config)
             assertEquals(1, createdThird.size)
             withTimeout(5_000L) { thirdStarted.await() }
-            assertEquals(DownloadStatus.CANCELLED, engine.tasks.value.first { it.id == createdFirst[1].id }.status)
+            assertEquals(DownloadStatus.CANCELLED, engine.tasks.value.first { it.id == createdSecond[0].id }.status)
         } finally {
             scope.cancel()
         }

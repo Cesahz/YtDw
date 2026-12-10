@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import com.mediavault.app.data.AccentPalette
@@ -2306,5 +2307,123 @@ class YtDwUiTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(7L to t1.path, removedFromPlaylist)
+    }
+
+    @Test
+    fun virtualPlaylistShowsNowPlayingIndicatorAndFiltersPreservingOriginalIndex() {
+        var playedIndex: Int? = null
+        val t1 = VaultMediaItem(MediaMode.AUDIO, "Rock", "Alpha Song.m4a", "/vault/a/s1.m4a", 3_000_000L, 1_000L, artist = "Band A")
+        val t2 = VaultMediaItem(MediaMode.AUDIO, "Rock", "Beta Song.m4a", "/vault/a/s2.m4a", 3_100_000L, 2_000L, artist = "Band B")
+        val t3 = VaultMediaItem(MediaMode.AUDIO, "Rock", "Gamma Song.m4a", "/vault/a/s3.m4a", 3_200_000L, 3_000L, artist = "Artist C")
+        val mix = UserPlaylistUi(
+            id = 9L,
+            name = "Night Drive",
+            isFavorites = false,
+            trackPaths = listOf(t1.path, t2.path, t3.path),
+            coverPath = null
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(VaultFolderInfo(MediaMode.AUDIO, "Rock", "/vault/a", 3, 9_300_000L, true, 3_000L)),
+                        items = listOf(t1, t2, t3),
+                        playlists = listOf(mix),
+                        freeStorageGb = 50.0
+                    ),
+                    activePlayingPath = t2.path,
+                    isPlayerPlaying = true,
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {},
+                    onPlayVirtualPlaylist = { _, idx, _ -> playedIndex = idx }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Playlists").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Night Drive").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Sonando #2").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Buscar en playlist").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Buscar canción o artista en esta playlist...").performTextInput("Gamma")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("1 de 3 pista(s)").assertIsDisplayed()
+        composeRule.onNodeWithText("Gamma Song.m4a").assertIsDisplayed()
+        composeRule.onNodeWithText("Alpha Song.m4a").assertDoesNotExist()
+        composeRule.onNodeWithText("Gamma Song.m4a").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, playedIndex)
+    }
+
+    @Test
+    fun playerLyricsTimingPanelAdjustsOffsetAndPersistsShiftedLyrics() {
+        var savedOffsetMs: Long? = null
+        val track = PlayableTrack(
+            id = "local_lrc_1",
+            title = "Heart to Heart",
+            subtitle = "Mac DeMarco",
+            sourceUri = "/vault/Audio/Heart to Heart.m4a",
+            isLocal = true,
+            isVideo = false,
+            folderName = "Indie"
+        )
+        val rawLrc = "[00:05.00]First lyric line\n[00:10.00]Second lyric line"
+        val parsed = com.mediavault.core.library.LyricsParser.parse(rawLrc)
+        val lyricsState = TrackLyricsUiState(
+            trackId = track.id,
+            loaded = com.mediavault.app.data.LoadedLyrics(
+                cacheKey = "mac demarco::heart to heart",
+                rawText = rawLrc,
+                parsed = parsed,
+                sourceLabel = "LRCLIB"
+            )
+        )
+        val state = PlayerUiState(
+            queueState = PlaybackQueueState.fromTracks(listOf(track)),
+            currentTrack = track,
+            isPlaying = true,
+            positionMs = 6_000L,
+            durationMs = 180_000L,
+            isExpanded = true
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                PlayerOverlay(
+                    playerState = state,
+                    exoPlayer = null,
+                    lyricsState = lyricsState,
+                    onSaveShiftedLyrics = { _, offset -> savedOffsetMs = offset },
+                    onCollapse = {},
+                    onClose = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFullscreen = {},
+                    onSwitchOnlineMode = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Ver letras").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Sincronizar tiempo de letra").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("+0,5s").performClick()
+        composeRule.onNodeWithText("+0,5s").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Guardar").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1_000L, savedOffsetMs)
     }
 }

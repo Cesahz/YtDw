@@ -2,6 +2,13 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
+## [v0.5.3-rc.1] — Pre-release en validación (`develop`)
+
+- Sincronizador en vivo de tiempo de letras (`±s`) dentro del reproductor con control deslizante, botones de ajuste fino (`±0,1 s`, `±0,5 s`), retroalimentación en tiempo real y guardado permanente de marcas `.lrc` desplazadas.
+- Indicador visual de canción en reproducción en Bóveda y playlists virtuales, con cápsula táctil **Sonando #N** para saltar directo a la pista activa.
+- Búsqueda rápida integrada dentro de playlists virtuales preservando índice original de reproducción y menú `⋮` completo.
+- Hoja rápida unificada con selector libre de carpeta (`+ Nueva` y nombres de playlists) para enlaces individuales compartidos desde YouTube, Twitch VOD/Clip, TikTok y otras plataformas compatibles. Ver [notas completas](docs/releases/v0.5.3-rc.1.md).
+
 ## [v0.5.2] — Estable actual (`main`)
 
 - Erradicación del cruce de nombres y portadas en descargas paralelas e importaciones: captura exacta de ruta final tras `[MoveFiles]`/`[MV_PP]` y remapeo `.tmp/`, inyección previa de metadatos en Cola, propiedad exclusiva 1 a 1 en `downloaded_media_index`, claves únicas de portada, validación estricta de coincidencias (`MetadataIntegrityGuard`) y reparación automática + bajo demanda en **Ajustes → Almacenamiento**.

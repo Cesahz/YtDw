@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -63,6 +62,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
@@ -176,6 +176,8 @@ fun VaultScreen(
     onChangeOpenFolder: ((String?) -> Unit)? = null,
     hoistedOpenPlaylistId: Long? = null,
     onChangeOpenPlaylistId: ((Long?) -> Unit)? = null,
+    activePlayingPath: String? = null,
+    isPlayerPlaying: Boolean = false,
     suggestedLocalFolders: List<Pair<String, String>> = emptyList(),
     minMappedAudioDurationSec: Int = 30,
     excludeNoisyFolders: Boolean = true,
@@ -528,6 +530,8 @@ fun VaultScreen(
                 playlist = openedPlaylist,
                 resolvedItems = playlistItems,
                 allLibraryItems = libraryState.items.filter { it.mode == MediaMode.AUDIO }.ifEmpty { libraryState.items },
+                activePlayingPath = activePlayingPath,
+                isPlayerPlaying = isPlayerPlaying,
                 onBack = { setOpenedPlaylistId(null) },
                 onPlayFromIndex = { idx -> onPlayVirtualPlaylist(openedPlaylist, idx, false) },
                 onShufflePlay = { onPlayVirtualPlaylist(openedPlaylist, 0, true) },
@@ -1324,6 +1328,8 @@ fun VaultScreen(
                                     item = item,
                                     isSelectionMode = isSelectionMode,
                                     isSelected = isSelected,
+                                    isNowPlaying = activePlayingPath != null && item.path == activePlayingPath,
+                                    isPlayerPlaying = isPlayerPlaying,
                                     duplicateBadgeLabel = dupRole,
                                     isProtectedOriginal = item.path in activeDuplicateReport.keeperPaths,
                                     onOpen = {
@@ -3135,6 +3141,8 @@ private fun VaultItemCard(
     item: VaultMediaItem,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    isNowPlaying: Boolean = false,
+    isPlayerPlaying: Boolean = false,
     duplicateBadgeLabel: String? = null,
     isProtectedOriginal: Boolean = false,
     onOpen: () -> Unit,
@@ -3155,20 +3163,19 @@ private fun VaultItemCard(
             ),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
+            containerColor = when {
+                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                isNowPlaying -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+                else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
             }
         ),
         border = BorderStroke(
-            width = if (isSelected) 1.4.dp else 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
-            } else if (duplicateBadgeLabel != null && !isProtectedOriginal) {
-                StatusError.copy(alpha = 0.5f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            width = if (isSelected || isNowPlaying) 1.4.dp else 1.dp,
+            color = when {
+                isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+                isNowPlaying -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                duplicateBadgeLabel != null && !isProtectedOriginal -> StatusError.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             }
         )
     ) {
@@ -3191,13 +3198,46 @@ private fun VaultItemCard(
                     .clip(RoundedCornerShape(10.dp))
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.cleanTitle?.takeIf { it.isNotBlank() } ?: item.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isNowPlaying) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = if (isPlayerPlaying) "Reproduciendo ahora" else "En pausa",
+                            tint = if (isPlayerPlaying) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = item.cleanTitle?.takeIf { it.isNotBlank() } ?: item.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (isNowPlaying) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isNowPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isNowPlaying) {
+                    Spacer(Modifier.height(3.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = if (isPlayerPlaying) "Sonando ahora" else "En pausa",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 if (duplicateBadgeLabel != null) {
                     Spacer(Modifier.height(3.dp))
                     val roleTint = if (isProtectedOriginal) StatusSuccess else StatusError

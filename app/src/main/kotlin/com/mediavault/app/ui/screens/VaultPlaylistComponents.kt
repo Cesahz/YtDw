@@ -22,17 +22,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
@@ -63,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,6 +89,7 @@ import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.core.model.MediaMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Tarjeta de playlist virtual (Favoritas ♥ o lista creada por el usuario) sin duplicación física.
@@ -325,6 +329,8 @@ internal fun VirtualPlaylistDetailView(
     playlist: UserPlaylistUi,
     resolvedItems: List<VaultMediaItem>,
     allLibraryItems: List<VaultMediaItem>,
+    activePlayingPath: String? = null,
+    isPlayerPlaying: Boolean = false,
     onBack: () -> Unit,
     onPlayFromIndex: (Int) -> Unit,
     onShufflePlay: () -> Unit,
@@ -341,6 +347,28 @@ internal fun VirtualPlaylistDetailView(
     var showRenameRow by remember(playlist.id) { mutableStateOf(false) }
     var renameText by remember(playlist.id, playlist.name) { mutableStateOf(playlist.name) }
     var confirmDelete by remember(playlist.id) { mutableStateOf(false) }
+    var showSearchBar by remember(playlist.id) { mutableStateOf(false) }
+    var filterQuery by remember(playlist.id) { mutableStateOf("") }
+
+    val coroutineScope = rememberCoroutineScope()
+    val isFiltering = filterQuery.isNotBlank()
+    val indexedItems = remember(resolvedItems, filterQuery) {
+        val clean = filterQuery.trim().lowercase()
+        if (clean.isEmpty()) {
+            resolvedItems.mapIndexed { idx, item -> idx to item }
+        } else {
+            resolvedItems.mapIndexedNotNull { idx, item ->
+                val matches = item.displayTitle.lowercase().contains(clean) ||
+                    item.name.lowercase().contains(clean) ||
+                    item.artist.orEmpty().lowercase().contains(clean)
+                if (matches) idx to item else null
+            }
+        }
+    }
+    val activeTrackOriginalIndex = remember(resolvedItems, activePlayingPath) {
+        if (activePlayingPath.isNullOrBlank()) -1
+        else resolvedItems.indexOfFirst { it.path == activePlayingPath }
+    }
 
     val listState = rememberLazyListState()
     val dragState = rememberPlaylistDragDropState(
@@ -361,6 +389,24 @@ internal fun VirtualPlaylistDetailView(
                 onBack = onBack,
                 modifier = Modifier.weight(1f)
             )
+            if (resolvedItems.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar) filterQuery = ""
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (showSearchBar) "Cerrar búsqueda" else "Buscar en playlist",
+                        tint = if (showSearchBar || isFiltering) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+            }
             IconButton(onClick = { showOptionsSheet = true }) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
@@ -368,6 +414,39 @@ internal fun VirtualPlaylistDetailView(
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
+        }
+
+        AnimatedVisibility(visible = showSearchBar) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                singleLine = true,
+                placeholder = { Text("Buscar canción o artista en esta playlist...") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                trailingIcon = if (filterQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { filterQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Limpiar búsqueda",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+            )
         }
 
         AnimatedVisibility(visible = showRenameRow && !playlist.isFavorites) {
@@ -468,11 +547,51 @@ internal fun VirtualPlaylistDetailView(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${resolvedItems.size} pista(s) en secuencia guardada",
+                text = if (isFiltering) {
+                    "${indexedItems.size} de ${resolvedItems.size} pista(s)"
+                } else {
+                    "${resolvedItems.size} pista(s) en secuencia guardada"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (resolvedItems.size > 1) {
+            if (activeTrackOriginalIndex >= 0 && !isFiltering) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(activeTrackOriginalIndex + 1)
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isPlayerPlaying) {
+                                "Sonando #${activeTrackOriginalIndex + 1}"
+                            } else {
+                                "Pausada #${activeTrackOriginalIndex + 1}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            } else if (!isFiltering && resolvedItems.size > 1) {
                 Text(
                     text = "Arrastra o usa ↑↓",
                     style = MaterialTheme.typography.labelSmall,
@@ -500,6 +619,21 @@ internal fun VirtualPlaylistDetailView(
                     Text("Añadir canciones")
                 }
             }
+        } else if (indexedItems.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                EmptyState(
+                    icon = Icons.Rounded.Search,
+                    title = "Sin coincidencias",
+                    text = "Ninguna pista coincide con \"${filterQuery.trim()}\" en esta playlist."
+                )
+                FilledTonalButton(onClick = { filterQuery = "" }) {
+                    Text("Limpiar búsqueda")
+                }
+            }
         } else {
             Box(
                 modifier = Modifier
@@ -511,7 +645,7 @@ internal fun VirtualPlaylistDetailView(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(
-                        end = if (resolvedItems.size >= 8) 16.dp else 0.dp,
+                        end = if (indexedItems.size >= 8) 16.dp else 0.dp,
                         bottom = 24.dp
                     )
                 ) {
@@ -519,9 +653,10 @@ internal fun VirtualPlaylistDetailView(
                     item(key = "playlist_top_anchor") {
                         Spacer(Modifier.height(1.dp))
                     }
-                    itemsIndexed(resolvedItems, key = { _, item -> item.path }) { index, item ->
-                        val currentIndex by rememberUpdatedState(index)
-                        val isDragged = dragState.draggedKey == item.path
+                    items(indexedItems, key = { (_, item) -> item.path }) { (originalIndex, item) ->
+                        val currentIndex by rememberUpdatedState(originalIndex)
+                        val isDragged = !isFiltering && dragState.draggedKey == item.path
+                        val isNowPlaying = activePlayingPath != null && item.path == activePlayingPath
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -532,19 +667,19 @@ internal fun VirtualPlaylistDetailView(
                                     scaleY = if (isDragged) 1.02f else 1f
                                     shadowElevation = if (isDragged) 14f else 0f
                                 }
-                                .clickable { onPlayFromIndex(index) },
+                                .clickable { onPlayFromIndex(originalIndex) },
                             shape = MaterialTheme.shapes.medium,
-                            color = if (isDragged) {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+                            color = when {
+                                isDragged -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                isNowPlaying -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                                else -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
                             },
                             border = BorderStroke(
-                                width = if (isDragged) 1.4.dp else 1.dp,
-                                color = if (isDragged) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
+                                width = if (isDragged || isNowPlaying) 1.4.dp else 1.dp,
+                                color = when {
+                                    isDragged -> MaterialTheme.colorScheme.primary
+                                    isNowPlaying -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
                                 }
                             )
                         ) {
@@ -555,28 +690,30 @@ internal fun VirtualPlaylistDetailView(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .pointerInput(item.path) {
-                                            detectVerticalDragGestures(
-                                                onDragStart = { dragState.startDrag(currentIndex, item.path) },
-                                                onDragEnd = { dragState.endDrag() },
-                                                onDragCancel = { dragState.endDrag() },
-                                                onVerticalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    dragState.onDragBy(dragAmount)
-                                                }
-                                            )
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DragHandle,
-                                        contentDescription = "Arrastrar pista",
-                                        tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp)
-                                    )
+                                if (!isFiltering) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .pointerInput(item.path) {
+                                                detectVerticalDragGestures(
+                                                    onDragStart = { dragState.startDrag(currentIndex, item.path) },
+                                                    onDragEnd = { dragState.endDrag() },
+                                                    onDragCancel = { dragState.endDrag() },
+                                                    onVerticalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragState.onDragBy(dragAmount)
+                                                    }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = "Arrastrar pista",
+                                            tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
 
                                 LocalMediaThumbnail(
@@ -590,16 +727,37 @@ internal fun VirtualPlaylistDetailView(
                                 )
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.cleanTitle?.takeIf { it.isNotBlank() } ?: item.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (isNowPlaying) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GraphicEq,
+                                                contentDescription = if (isPlayerPlaying) "Reproduciendo ahora" else "En pausa",
+                                                tint = if (isPlayerPlaying) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                                                },
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = item.cleanTitle?.takeIf { it.isNotBlank() } ?: item.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (isNowPlaying) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isNowPlaying) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     val sub = buildString {
-                                        append("${index + 1}. ")
+                                        append("${originalIndex + 1}. ")
                                         append(item.artist?.takeIf { it.isNotBlank() } ?: item.folderName)
                                         if (item.durationMs > 0L) {
                                             append(" • ")
@@ -615,9 +773,9 @@ internal fun VirtualPlaylistDetailView(
                                     )
                                 }
 
-                                if (index > 0) {
+                                if (!isFiltering && originalIndex > 0) {
                                     IconButton(
-                                        onClick = { onReorder(index, index - 1) },
+                                        onClick = { onReorder(originalIndex, originalIndex - 1) },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
@@ -628,9 +786,9 @@ internal fun VirtualPlaylistDetailView(
                                         )
                                     }
                                 }
-                                if (index < resolvedItems.lastIndex) {
+                                if (!isFiltering && originalIndex < resolvedItems.lastIndex) {
                                     IconButton(
-                                        onClick = { onReorder(index, index + 1) },
+                                        onClick = { onReorder(originalIndex, originalIndex + 1) },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
@@ -659,10 +817,13 @@ internal fun VirtualPlaylistDetailView(
 
                 VerticalFastScrollbar(
                     listState = listState,
-                    itemCount = resolvedItems.size,
+                    itemCount = indexedItems.size,
                     headerCount = 1,
                     minItemsToShow = 8,
-                    labelForIndex = { idx -> "#${idx + 1} / ${resolvedItems.size}" },
+                    labelForIndex = { idx ->
+                        val original = indexedItems.getOrNull(idx)?.first ?: idx
+                        "#${original + 1} / ${resolvedItems.size}"
+                    },
                     modifier = Modifier.align(Alignment.CenterEnd)
                 )
             }

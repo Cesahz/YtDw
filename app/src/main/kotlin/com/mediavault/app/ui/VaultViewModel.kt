@@ -806,7 +806,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 openSpotifyImporter(firstUrl)
                 return
             }
-            if (extracted.size == 1 && UrlExtractor.isTikTokUrl(firstUrl)) {
+            if (extracted.size == 1 &&
+                !UrlExtractor.isPlaylistUrl(firstUrl) &&
+                !UrlExtractor.isTwitchLiveChannelUrl(firstUrl)
+            ) {
                 _quickShareDownloadUrl.value = firstUrl
                 return
             }
@@ -849,11 +852,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
             app.enqueueDownloads(listOf(url), overrideConfig)
         }
+        val destLabel = safeFolder ?: app.vaultPolicy.singlesFolderName
         _selectedTab.value = VaultTab.QUEUE
         _feedbackMessage.value = if (mode == MediaMode.AUDIO) {
-            "Audio de TikTok enviado a la cola"
+            "Audio enviado a la cola ($destLabel)"
         } else {
-            "Video de TikTok enviado a la cola"
+            "Video enviado a la cola ($destLabel)"
         }
     }
 
@@ -992,6 +996,36 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 errorMessage = if (saved == null) "Letra eliminada" else null
             )
             _feedbackMessage.value = if (saved != null) "Letra guardada en caché local" else "Letra eliminada"
+        }
+    }
+
+    /**
+     * Desplaza todas las marcas de tiempo de la letra sincronizada actual en [offsetMs] y guarda
+     * el resultado directamente en caché Room para futuras reproducciones.
+     */
+    fun saveShiftedLyricsForTrack(track: PlayableTrack, offsetMs: Long) {
+        val currentRaw = _lyricsState.value.loaded?.rawText ?: return
+        if (offsetMs == 0L) return
+        val shiftedRaw = com.mediavault.core.library.LyricsParser.shiftLrcTimestamps(currentRaw, offsetMs)
+        val localPath = track.sourceUri.takeIf { track.isLocal }
+        val trackKey = localPath ?: track.id
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = app.lyricsRepo.saveManualLyrics(
+                filePath = localPath,
+                title = track.title,
+                artist = track.subtitle.takeIf { it.isNotBlank() && it != track.folderName },
+                rawLyrics = shiftedRaw
+            )
+            if (saved != null) {
+                _lyricsState.value = TrackLyricsUiState(
+                    trackId = trackKey,
+                    isLoading = false,
+                    loaded = saved,
+                    errorMessage = null
+                )
+                val secLabel = String.format(java.util.Locale.getDefault(), "%+.1f s", offsetMs / 1000.0)
+                _feedbackMessage.value = "Sincronización guardada ($secLabel)"
+            }
         }
     }
 

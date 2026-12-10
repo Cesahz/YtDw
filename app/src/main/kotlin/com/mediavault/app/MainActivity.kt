@@ -112,6 +112,7 @@ import com.mediavault.app.ui.theme.MediaVaultTheme
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadStatus
+import com.mediavault.core.url.UrlExtractor
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -531,7 +532,11 @@ private fun YtDwRoot(
                                             onRequestStoragePermission = onRequestStoragePermission
                                         )
                                         VaultTab.QUEUE -> QueueRoute(viewModel = viewModel)
-                                        VaultTab.VAULT -> VaultRoute(viewModel = viewModel)
+                                        VaultTab.VAULT -> VaultRoute(
+                                            viewModel = viewModel,
+                                            activePlayingPath = playerState.currentTrack?.takeIf { it.isLocal }?.sourceUri,
+                                            isPlayerPlaying = playerState.isPlaying
+                                        )
                                         VaultTab.SETTINGS -> SettingsRoute(
                                             viewModel = viewModel,
                                             activity = activity,
@@ -775,7 +780,11 @@ private fun QueueRoute(viewModel: VaultViewModel) {
 }
 
 @Composable
-private fun VaultRoute(viewModel: VaultViewModel) {
+private fun VaultRoute(
+    viewModel: VaultViewModel,
+    activePlayingPath: String?,
+    isPlayerPlaying: Boolean
+) {
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
     val pinnedFolders by viewModel.pinnedFolders.collectAsStateWithLifecycle()
     val vaultSortOrder by viewModel.vaultSortOrder.collectAsStateWithLifecycle()
@@ -796,6 +805,8 @@ private fun VaultRoute(viewModel: VaultViewModel) {
         onChangeOpenFolder = viewModel::setVaultOpenFolder,
         hoistedOpenPlaylistId = vaultOpenPlaylistId,
         onChangeOpenPlaylistId = viewModel::setVaultOpenPlaylistId,
+        activePlayingPath = activePlayingPath,
+        isPlayerPlaying = isPlayerPlaying,
         suggestedLocalFolders = suggestedLocalFolders,
         minMappedAudioDurationSec = minMappedAudioDurationSec,
         excludeNoisyFolders = excludeNoisyFolders,
@@ -1031,6 +1042,7 @@ private fun PlayerOverlayHost(
         onSearchLyricsCandidates = viewModel::searchLyricsCandidatesForTrack,
         onSelectLyricsCandidate = viewModel::selectLyricsCandidateForTrack,
         onSaveManualLyrics = viewModel::saveManualLyricsForTrack,
+        onSaveShiftedLyrics = viewModel::saveShiftedLyricsForTrack,
         onCollapse = { viewModel.setPlayerExpanded(false) },
         onClose = viewModel::closePlayer,
         onTogglePlayPause = viewModel::togglePlayPause,
@@ -1125,14 +1137,18 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
     val quickShareUrl by viewModel.quickShareDownloadUrl.collectAsStateWithLifecycle()
     val config by viewModel.config.collectAsStateWithLifecycle()
     val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
-    quickShareUrl?.let { sharedTikTokUrl ->
-        var selectedMode by remember(sharedTikTokUrl) { mutableStateOf(MediaMode.VIDEO) }
-        var selectedFolder by remember(sharedTikTokUrl) {
+    quickShareUrl?.let { sharedUrl ->
+        val platformLabel = remember(sharedUrl) { UrlExtractor.detectPlatformLabel(sharedUrl) }
+        val defaultMode = remember(sharedUrl, config.mode) {
+            if (UrlExtractor.isTikTokUrl(sharedUrl)) MediaMode.VIDEO else config.mode
+        }
+        var selectedMode by remember(sharedUrl) { mutableStateOf(defaultMode) }
+        var selectedFolder by remember(sharedUrl) {
             mutableStateOf(config.customFolder?.takeIf { it.isNotBlank() } ?: "General")
         }
-        var showCreateFolderRow by remember(sharedTikTokUrl) { mutableStateOf(false) }
-        var newFolderName by remember(sharedTikTokUrl) { mutableStateOf("") }
-        var extraCreatedFolders by remember(sharedTikTokUrl) { mutableStateOf<List<String>>(emptyList()) }
+        var showCreateFolderRow by remember(sharedUrl) { mutableStateOf(false) }
+        var newFolderName by remember(sharedUrl) { mutableStateOf("") }
+        var extraCreatedFolders by remember(sharedUrl) { mutableStateOf<List<String>>(emptyList()) }
 
         val folderOptions = remember(
             selectedMode,
@@ -1173,13 +1189,13 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "Descargar desde TikTok",
+                    text = if (platformLabel != null) "Descargar desde $platformLabel" else "Descargar enlace",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = sharedTikTokUrl,
+                    text = sharedUrl,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -1262,7 +1278,7 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                 Button(
                     onClick = {
                         viewModel.enqueueQuickShareDownload(
-                            url = sharedTikTokUrl,
+                            url = sharedUrl,
                             mode = selectedMode,
                             folderName = selectedFolder
                         )

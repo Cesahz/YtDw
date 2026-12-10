@@ -430,6 +430,7 @@ fun PlayerOverlay(
     onSearchLyricsCandidates: (PlayableTrack) -> Unit = {},
     onSelectLyricsCandidate: (PlayableTrack, LyricsCandidate) -> Unit = { _, _ -> },
     onSaveManualLyrics: (PlayableTrack, String) -> Unit = { _, _ -> },
+    onSaveShiftedLyrics: (PlayableTrack, Long) -> Unit = { _, _ -> },
     onCollapse: () -> Unit,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -562,6 +563,7 @@ fun PlayerOverlay(
                     onSearchLyricsCandidates = { onSearchLyricsCandidates(track) },
                     onSelectLyricsCandidate = { candidate -> onSelectLyricsCandidate(track, candidate) },
                     onSaveManualLyrics = { raw -> onSaveManualLyrics(track, raw) },
+                    onSaveShiftedLyrics = { offsetMs -> onSaveShiftedLyrics(track, offsetMs) },
                     backgroundPaused = anyModalOpen,
                     reduceAnimations = reduceAnimations,
                     useOriginalCoverAspect = useOriginalCoverAspect,
@@ -1639,6 +1641,7 @@ private fun AudioMusicPlayerStage(
     onSearchLyricsCandidates: () -> Unit,
     onSelectLyricsCandidate: (LyricsCandidate) -> Unit,
     onSaveManualLyrics: (String) -> Unit,
+    onSaveShiftedLyrics: (Long) -> Unit = {},
     backgroundPaused: Boolean,
     reduceAnimations: Boolean,
     useOriginalCoverAspect: Boolean = false,
@@ -1891,6 +1894,7 @@ private fun AudioMusicPlayerStage(
                             onRetryOnline = onRetryOnlineLyrics,
                             onSearchCandidates = onSearchLyricsCandidates,
                             onSelectCandidate = onSelectLyricsCandidate,
+                            onSaveOffsetMs = onSaveShiftedLyrics,
                             onEditLyrics = {
                                 editLyricsDraft = lyricsState.loaded?.rawText.orEmpty()
                                 showEditLyricsDialog = true
@@ -4013,6 +4017,7 @@ private fun ImmersiveLyricsStage(
     onRetryOnline: () -> Unit,
     onSearchCandidates: () -> Unit,
     onSelectCandidate: (LyricsCandidate) -> Unit,
+    onSaveOffsetMs: (Long) -> Unit = {},
     onEditLyrics: () -> Unit
 ) {
     val positionMs = if (positionMsFlow != null) {
@@ -4024,9 +4029,13 @@ private fun ImmersiveLyricsStage(
     val listState = rememberLazyListState()
     var lastManualScrollElapsedMs by remember { mutableStateOf(0L) }
     var showCandidatePicker by remember(lyricsState.trackId) { mutableStateOf(false) }
-    val activeIdx = remember(loaded, positionMs) {
+    var showTimingPanel by remember(lyricsState.trackId, loaded?.rawText) { mutableStateOf(false) }
+    // offsetMs negativo = la letra aparece antes; positivo = la letra aparece después
+    var liveOffsetMs by remember(lyricsState.trackId, loaded?.rawText) { mutableLongStateOf(0L) }
+    val effectivePosMs = (positionMs - liveOffsetMs).coerceAtLeast(0L)
+    val activeIdx = remember(loaded, effectivePosMs) {
         val lines = loaded?.parsed?.syncedLines.orEmpty()
-        if (lines.isEmpty()) -1 else LyricsParser.findActiveLineIndex(lines, positionMs)
+        if (lines.isEmpty()) -1 else LyricsParser.findActiveLineIndex(lines, effectivePosMs)
     }
 
     LaunchedEffect(listState.isScrollInProgress) {
@@ -4063,10 +4072,10 @@ private fun ImmersiveLyricsStage(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (showCandidatePicker) {
-                        "Elegir versión de letra"
-                    } else {
-                        "${loaded?.sourceLabel ?: "Letras"} • Toca para ver portada"
+                    text = when {
+                        showCandidatePicker -> "Elegir versión de letra"
+                        showTimingPanel -> "Ajustar sincronización en vivo"
+                        else -> "${loaded?.sourceLabel ?: "Letras"} • Toca para ver portada"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -4076,11 +4085,30 @@ private fun ImmersiveLyricsStage(
                     modifier = Modifier.weight(1f)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (loaded != null && loaded.parsed.isSynced) {
+                        IconButton(
+                            onClick = {
+                                showCandidatePicker = false
+                                showTimingPanel = !showTimingPanel
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Sincronizar tiempo de letra",
+                                tint = if (showTimingPanel || liveOffsetMs != 0L) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             val opening = !showCandidatePicker
                             showCandidatePicker = opening
-                            if (opening) onSearchCandidates()
+                            if (opening) {
+                                showTimingPanel = false
+                                onSearchCandidates()
+                            }
                         },
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -4094,6 +4122,8 @@ private fun ImmersiveLyricsStage(
                     IconButton(
                         onClick = {
                             showCandidatePicker = false
+                            showTimingPanel = false
+                            liveOffsetMs = 0L
                             onRetryOnline()
                         },
                         modifier = Modifier.size(34.dp)
@@ -4232,34 +4262,143 @@ private fun ImmersiveLyricsStage(
                 }
                 loaded != null && loaded.parsed.isSynced -> {
                     val lines = loaded.parsed.syncedLines
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(vertical = 24.dp)
-                    ) {
-                        itemsIndexed(lines, key = { idx, line -> "${idx}_${line.timestampMs}" }) { idx, line ->
-                            val isActive = idx == activeIdx
-                            val displayText = line.text.ifBlank { "•••" }
-                            Text(
-                                text = displayText,
-                                style = if (isActive) {
-                                    MaterialTheme.typography.titleLarge
-                                } else {
-                                    MaterialTheme.typography.bodyLarge
-                                },
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                color = when {
-                                    isActive -> accentColor
-                                    idx < activeIdx -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                                },
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(vertical = 20.dp)
+                        ) {
+                            itemsIndexed(lines, key = { idx, line -> "${idx}_${line.timestampMs}" }) { idx, line ->
+                                val isActive = idx == activeIdx
+                                val displayText = line.text.ifBlank { "•••" }
+                                Text(
+                                    text = displayText,
+                                    style = if (isActive) {
+                                        MaterialTheme.typography.titleLarge
+                                    } else {
+                                        MaterialTheme.typography.bodyLarge
+                                    },
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = when {
+                                        isActive -> accentColor
+                                        idx < activeIdx -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onSeekTo((line.timestampMs + liveOffsetMs).coerceAtLeast(0L)) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showTimingPanel) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSeekTo(line.timestampMs) }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
+                                    .padding(top = 8.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val secVal = liveOffsetMs / 1000.0
+                                    val directionHint = when {
+                                        liveOffsetMs < 0L -> String.format(java.util.Locale.getDefault(), "%.1f s • Letra antes", secVal)
+                                        liveOffsetMs > 0L -> String.format(java.util.Locale.getDefault(), "+%.1f s • Letra después", secVal)
+                                        else -> "0,0 s • Desliza para ajustar en vivo"
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = directionHint,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (liveOffsetMs != 0L) accentColor else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (liveOffsetMs != 0L) {
+                                            TextButton(
+                                                onClick = { liveOffsetMs = 0L },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text("0 s", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
+
+                                    Slider(
+                                        value = (liveOffsetMs / 1000f).coerceIn(-10f, 10f),
+                                        onValueChange = { rawSec ->
+                                            val snappedTenths = (rawSec * 10f).toInt()
+                                            liveOffsetMs = snappedTenths * 100L
+                                        },
+                                        valueRange = -10f..10f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = accentColor,
+                                            activeTrackColor = accentColor
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf(-500L to "-0,5s", -100L to "-0,1s", 100L to "+0,1s", 500L to "+0,5s").forEach { (delta, lbl) ->
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        liveOffsetMs = (liveOffsetMs + delta).coerceIn(-30_000L, 30_000L)
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = lbl,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 7.dp)
+                                                )
+                                            }
+                                        }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val toApply = liveOffsetMs
+                                                if (toApply != 0L) {
+                                                    onSaveOffsetMs(toApply)
+                                                    liveOffsetMs = 0L
+                                                }
+                                                showTimingPanel = false
+                                            },
+                                            enabled = liveOffsetMs != 0L,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Guardar", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
