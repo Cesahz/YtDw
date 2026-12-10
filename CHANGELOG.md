@@ -2,17 +2,14 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
-## [v0.5.2-rc.2] — En validación (`develop`)
+## [v0.5.2] — Estable actual (`main`)
 
-- Barra vertical deslizable moderna (`VerticalFastScrollbar`) con burbuja de posición en playlists virtuales y listas largas de Bóveda.
-- Menú `⋮` completo de configuración por canción dentro de playlists (editar título/artista, portada, clip, Favoritas, mover/copiar, detalles y quitar de la lista).
-- Selector libre de carpeta con creación **+ Nueva** y sugerencias de carpetas/playlists en la hoja *Descargar desde TikTok* y al cambiar entre Audio y Video en Inicio.
+- Erradicación del cruce de nombres y portadas en descargas paralelas e importaciones: captura exacta de ruta final tras `[MoveFiles]`/`[MV_PP]` y remapeo `.tmp/`, inyección previa de metadatos en Cola, propiedad exclusiva 1 a 1 en `downloaded_media_index`, claves únicas de portada, validación estricta de coincidencias (`MetadataIntegrityGuard`) y reparación automática + bajo demanda en **Ajustes → Almacenamiento**.
+- Barra vertical moderna de desplazamiento rápido (`VerticalFastScrollbar`) con burbuja flotante de posición en playlists virtuales, selector de añadir canciones y listas largas de Bóveda.
+- Menú `⋮` completo de configuración por canción dentro de playlists virtuales (incluido *Quitar de esta playlist*, edición de título/artista, portada, clip y detalles).
+- Selector libre de carpeta con creación **+ Nueva** y sugerencias de carpetas y playlists en *Descargar desde TikTok* e Inicio, preservando la carpeta al alternar entre Audio y Video. Ver [notas completas](docs/releases/v0.5.2.md).
 
-## [v0.5.2-rc.1] — Pre-release previa (`develop`)
-
-- Corrección integral del cruce de nombres y portadas en descargas paralelas e importaciones: captura exacta de ruta final tras `[MoveFiles]`/`[MV_PP]`, inyección previa de metadatos en Cola, exclusión de rutas ya reclamadas, propiedad 1 a 1 en `downloaded_media_index`, validación estricta de coincidencia antes de escribir metadatos/portadas HD y reparación automática + manual en **Ajustes → Almacenamiento**.
-
-## [v0.5.1] — Estable actual (`main`)
+## [v0.5.1] — Estable anterior
 
 - Optimización de autonomía y reproducción en segundo plano: Audio Offload en pistas locales con ecualizador plano, pausa/liberación de efectos DSP, `WakeMode` dinámico, liberación de cola pausada y `DataStore` aislado para estado de sesión.
 - Compactación del APK de release con R8 y depuración de recursos, aislamiento de flujos de alta frecuencia en Compose, caché de miniaturas acotada por kilobytes reales y reglas de estabilidad del compilador.

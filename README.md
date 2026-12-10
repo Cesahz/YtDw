@@ -14,7 +14,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v0.5.1.md) · [**Privacidad**](docs/PRIVACY_POLICY.md) · [**Contribuir**](CONTRIBUTING.md)
+[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v0.5.2.md) · [**Privacidad**](docs/PRIVACY_POLICY.md) · [**Contribuir**](CONTRIBUTING.md)
 
 </div>
 
