@@ -27,7 +27,7 @@ android {
     namespace = "com.mediavault.app"
     compileSdk = 36
 
-    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.3-rc.1"
+    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.3"
 
     defaultConfig {
         applicationId = "com.ytdw.app"
