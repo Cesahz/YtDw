@@ -105,6 +105,7 @@ import com.mediavault.app.ui.screens.HomeScreen
 import com.mediavault.app.ui.screens.MiniPlayerBar
 import com.mediavault.app.ui.screens.PlayerOverlay
 import com.mediavault.app.ui.screens.QueueScreen
+import com.mediavault.app.ui.screens.ReplaceTrackVersionSheet
 import com.mediavault.app.ui.screens.SettingsScreen
 import com.mediavault.app.ui.screens.SpotifyPlaylistImporterDialog
 import com.mediavault.app.ui.screens.VaultScreen
@@ -656,6 +657,8 @@ private fun YtDwRoot(
                 SpotifyImportHost(viewModel = viewModel, spotifyImportState = spotifyImportState)
             }
 
+            TrackVersionSwapHost(viewModel = viewModel)
+
             QuickShareHost(viewModel = viewModel)
 
             if (playerState.isExpanded) {
@@ -851,6 +854,7 @@ private fun VaultRoute(
         onUpdateTrackMetadata = viewModel::updateTrackMetadata,
         onUpdateTrackCover = viewModel::updateTrackCustomCover,
         onRestoreOriginalCover = viewModel::restoreOriginalTrackCover,
+        onChangeTrackVersion = viewModel::openTrackVersionSwap,
         onDiscoverAudioFolders = viewModel::discoverAudioFoldersOnDevice,
         onOpenSpotifyImporter = { viewModel.openSpotifyImporter("") },
         onPreviewMetadataCleanup = viewModel::previewMetadataCleanup,
@@ -1063,6 +1067,9 @@ private fun PlayerOverlayHost(
         onDownloadOnlineClip = viewModel::downloadOnlineClip,
         onTrimLocalTrack = viewModel::trimPlayingLocalTrack,
         onMoveLocalTrack = viewModel::movePlayingLocalTrack,
+        onReplaceLocalTrackVersion = { track ->
+            viewModel.openTrackVersionSwapForLocalPath(track.sourceUri)
+        },
         onSaveEphemeralToVault = viewModel::saveEphemeralTrackToVault,
         onToggleFavorite = viewModel::toggleFavorite,
         onAddTrackToPlaylist = { playlistId, path ->
@@ -1129,6 +1136,22 @@ private fun SpotifyImportHost(
         onStopPreview = viewModel::stopImportPreview,
         onConfirmImport = viewModel::confirmSpotifyPlaylistImport
     )
+}
+
+@Composable
+private fun TrackVersionSwapHost(viewModel: VaultViewModel) {
+    val swapState by viewModel.trackVersionSwapState.collectAsStateWithLifecycle()
+    if (swapState.isOpen && swapState.targetItem != null) {
+        ReplaceTrackVersionSheet(
+            state = swapState,
+            onDismiss = viewModel::dismissTrackVersionSwap,
+            onSearch = viewModel::searchTrackVersionCandidates,
+            onSelectCandidate = viewModel::selectTrackVersionCandidate,
+            onTogglePreview = viewModel::togglePreviewSwapCandidate,
+            onToggleKeepMetadata = viewModel::setTrackVersionKeepMetadata,
+            onConfirmReplace = viewModel::confirmTrackVersionSwap
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

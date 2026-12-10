@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -228,6 +229,7 @@ fun VaultScreen(
     onUpdateTrackMetadata: (VaultMediaItem, String, String) -> Unit = { _, _, _ -> },
     onUpdateTrackCover: (VaultMediaItem, Uri) -> Unit = { _, _ -> },
     onRestoreOriginalCover: (VaultMediaItem) -> Unit = {},
+    onChangeTrackVersion: (VaultMediaItem) -> Unit = {},
     onDiscoverAudioFolders: suspend (includeVideo: Boolean, minAudioDurationSec: Int, excludeNoisyFolders: Boolean) -> List<DetectedLocalAudioFolder> = { _, _, _ -> emptyList() },
     onOpenSpotifyImporter: () -> Unit = {},
     onPreviewMetadataCleanup: suspend () -> List<MetadataCleanProposal> = { emptyList() },
@@ -1953,6 +1955,18 @@ fun VaultScreen(
                     icon = Icons.Rounded.Edit,
                     onClick = { showInlineEditMeta = !showInlineEditMeta }
                 )
+                if (target.mode == MediaMode.AUDIO) {
+                    SheetActionRow(
+                        title = "Cambiar versión",
+                        subtitle = "Buscar, preescuchar y reemplazar el audio sin perder tus playlists",
+                        icon = Icons.Rounded.SwapHoriz,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            selectedItemForSheet = null
+                            onChangeTrackVersion(target)
+                        }
+                    )
+                }
                 AnimatedVisibility(visible = showInlineEditMeta) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,

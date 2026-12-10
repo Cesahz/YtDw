@@ -85,10 +85,14 @@ class AndroidEngineBridge(
     private val updateMutex = Mutex()
     private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
     private val pendingDirectClipHints = ConcurrentHashMap<String, DirectClipHint>()
+    private val stagedSwapFilesByTaskId = ConcurrentHashMap<String, String>()
     @Volatile
     private var preferYouTubeAltClientsUntilMs: Long = 0L
     private val _state = MutableStateFlow(EngineState())
     val state: StateFlow<EngineState> = _state.asStateFlow()
+
+    fun consumeStagedSwapFile(taskId: String): File? =
+        stagedSwapFilesByTaskId.remove(taskId)?.let { File(it) }
 
     fun registerDirectClipHint(
         url: String,
@@ -242,7 +246,14 @@ class AndroidEngineBridge(
             cancelledTaskIds.remove(task.id)
             val startedAt = System.currentTimeMillis()
             val qjsBin = findQuickJsBinary()?.absolutePath
-            val isPlaylist = UrlExtractor.isPlaylistUrl(task.url) && task.config.clipRange == null
+            val isVersionSwap = !task.replaceTargetPath.isNullOrBlank()
+            val swapStagingDir = if (isVersionSwap) {
+                File(policy.tempDir(), "swap_${task.id.take(12)}").apply { mkdirs() }
+            } else {
+                null
+            }
+            val swapBaseName = if (isVersionSwap) "track_${task.id.take(8)}" else null
+            val isPlaylist = !isVersionSwap && UrlExtractor.isPlaylistUrl(task.url) && task.config.clipRange == null
 
             val clipRange = task.config.clipRange
             if (clipRange != null && task.config.mode == MediaMode.AUDIO && !clipRange.exactCut) {
@@ -281,7 +292,9 @@ class AndroidEngineBridge(
                     config = task.config,
                     paths = policy,
                     enginePaths = effectivePaths,
-                    bypassArchive = task.bypassArchive || useYouTubeAltClients
+                    bypassArchive = task.bypassArchive || useYouTubeAltClients || isVersionSwap,
+                    stagingOutputDir = swapStagingDir?.absolutePath,
+                    stagingBaseName = swapBaseName
                 )
                 return YoutubeDLRequest(task.url).apply {
                     for ((flag, value) in optionPairs) {
@@ -389,9 +402,36 @@ class AndroidEngineBridge(
 
                 // Post-paso liviano: verificar archivo real, normalizar audio opcional, refrescar .m3u8, MediaStore e índice de duplicados
                 withPostProcessSlot {
+                    val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
+                    if (isVersionSwap && swapStagingDir != null) {
+                        val stagedFile = capturedOutputPath?.let { File(it) }
+                            ?.takeIf { it.isFile && it.length() > 0L }
+                            ?: swapStagingDir.listFiles()
+                                ?.filter { f ->
+                                    f.isFile &&
+                                        f.length() > 0L &&
+                                        libraryRepo.isMediaFile(f, task.config.mode)
+                                }
+                                ?.maxByOrNull { it.lastModified() }
+                        if (stagedFile == null) {
+                            diagnosticLogger?.log(
+                                "DOWNLOAD",
+                                "Reemplazo de versión terminó sin archivo verificable (captured=$capturedOutputPath)"
+                            )
+                            throw IllegalStateException("No se generó la nueva versión. Tu canción original sigue intacta.")
+                        }
+                        if (task.config.mode == MediaMode.AUDIO && task.config.enableAudioNormalization) {
+                            onProgress(ProgressEvent.PostProcessing("Normalizando volumen..."))
+                            normalizeAudioFileSafe(stagedFile, task.config.audioBitrate.kbps)
+                        }
+                        if (videoId != null) {
+                            coverArtStore?.saveCoverForVideoId(videoId, task.thumbnailUrl)
+                        }
+                        stagedSwapFilesByTaskId[task.id] = stagedFile.absolutePath
+                        return@withPostProcessSlot
+                    }
                     val isClip = task.config.clipRange != null
                     val targetFolder = if (isClip) VaultPathPolicy.CLIPS_FOLDER_NAME else task.config.customFolder
-                    val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
                     val indexId = videoId ?: "ext_${task.url.hashCode().toUInt().toString(16)}"
                     val homeDir = if (isClip) policy.clipsRoot(task.config.mode) else policy.mediaRoot(task.config.mode)
                     val directCapturedFile = capturedOutputPath?.let { rawPath ->
@@ -485,9 +525,13 @@ class AndroidEngineBridge(
                 }
             } catch (cancel: CancellationException) {
                 cancelledTaskIds.add(task.id)
+                stagedSwapFilesByTaskId.remove(task.id)
+                swapStagingDir?.let { runCatching { it.deleteRecursively() } }
                 runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) }
                 throw cancel
             } catch (err: Throwable) {
+                stagedSwapFilesByTaskId.remove(task.id)
+                swapStagingDir?.let { runCatching { it.deleteRecursively() } }
                 if (task.id in cancelledTaskIds) {
                     throw CancellationException("Cancelado por el usuario")
                 }

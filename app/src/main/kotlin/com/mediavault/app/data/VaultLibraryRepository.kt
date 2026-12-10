@@ -1340,7 +1340,7 @@ class VaultLibraryRepository(
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
-    private fun isMediaFile(file: File, mode: MediaMode): Boolean {
+    internal fun isMediaFile(file: File, mode: MediaMode): Boolean {
         val ext = file.extension.lowercase()
         return when (mode) {
             MediaMode.AUDIO -> ext in AUDIO_EXTS

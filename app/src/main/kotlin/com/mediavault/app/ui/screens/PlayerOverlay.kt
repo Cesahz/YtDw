@@ -99,6 +99,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
@@ -451,6 +452,7 @@ fun PlayerOverlay(
     onDownloadOnlineClip: (PlayableTrack, MediaMode, ClipRange) -> Unit = { _, _, _ -> },
     onTrimLocalTrack: (PlayableTrack, ClipRange, Boolean) -> Unit = { _, _, _ -> },
     onMoveLocalTrack: (PlayableTrack, String) -> Unit = { _, _ -> },
+    onReplaceLocalTrackVersion: (PlayableTrack) -> Unit = {},
     onSaveEphemeralToVault: (PlayableTrack) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
     onAddTrackToPlaylist: (Long, String) -> Unit = { _, _ -> },
@@ -831,6 +833,10 @@ fun PlayerOverlay(
             onOpenClipTrimmer = {
                 showOfflineOptionsSheet = false
                 showClipTrimmerSheet = true
+            },
+            onChangeVersion = {
+                showOfflineOptionsSheet = false
+                onReplaceLocalTrackVersion(track)
             },
             onMoveToFolder = { targetFolder ->
                 showOfflineOptionsSheet = false
@@ -3661,6 +3667,7 @@ private fun OfflineTrackOptionsSheet(
     onCreatePlaylist: (String) -> Unit,
     onOpenClipTrimmer: () -> Unit,
     onMoveToFolder: (String) -> Unit,
+    onChangeVersion: () -> Unit = {},
     onSaveEphemeralToVault: () -> Unit = {},
     onCreateFolder: (String) -> Unit
 ) {
@@ -3810,6 +3817,16 @@ private fun OfflineTrackOptionsSheet(
                             }
                         }
                     }
+                }
+
+                if (!track.isVideo) {
+                    SheetActionRow(
+                        title = "Cambiar versión",
+                        subtitle = "Buscar, preescuchar y reemplazar el audio sin perder tus playlists",
+                        icon = Icons.Rounded.SwapHoriz,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = onChangeVersion
+                    )
                 }
 
                 SheetActionRow(

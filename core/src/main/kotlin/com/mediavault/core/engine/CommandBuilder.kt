@@ -59,7 +59,9 @@ object CommandBuilder {
         config: DownloadConfig,
         paths: VaultPathPolicy,
         enginePaths: EnginePaths = EnginePaths(),
-        bypassArchive: Boolean = false
+        bypassArchive: Boolean = false,
+        stagingOutputDir: String? = null,
+        stagingBaseName: String? = null
     ): List<Pair<String, String?>> {
         val trimmedUrl = url.trim()
         require(trimmedUrl.isNotBlank()) { "url no puede estar vacia" }
@@ -105,29 +107,39 @@ object CommandBuilder {
         }
 
         val clip = config.clipRange
-        val isPlaylist = UrlExtractor.isPlaylistUrl(trimmedUrl) && clip == null
-        val homeDir = if (clip != null) {
-            paths.clipsRoot(config.mode)
-        } else {
-            paths.mediaRoot(config.mode)
+        val useStaging = !stagingOutputDir.isNullOrBlank() && !stagingBaseName.isNullOrBlank()
+        val isPlaylist = !useStaging && UrlExtractor.isPlaylistUrl(trimmedUrl) && clip == null
+        val homeDir = when {
+            useStaging -> stagingOutputDir!!
+            clip != null -> paths.clipsRoot(config.mode)
+            else -> paths.mediaRoot(config.mode)
         }
-        val fullOutputTemplate = if (clip != null) {
-            paths.buildClipOutputTemplate(config.mode, clip.customTitle)
+        val tempDir = if (useStaging) stagingOutputDir!! else paths.tempDir()
+        val relativeOutputTemplate = if (useStaging) {
+            val safeStageName = stagingBaseName!!.trim().removePrefix("-")
+            "$safeStageName.%(ext)s"
         } else {
-            paths.buildOutputTemplate(config.mode, config.customFolder)
-        }
-        val rawRelativeTemplate = fullOutputTemplate.removePrefix("$homeDir/").ifBlank { fullOutputTemplate }
-        val relativeOutputTemplate = if (rawRelativeTemplate.startsWith("-")) {
-            "./$rawRelativeTemplate"
-        } else {
-            rawRelativeTemplate
+            val fullOutputTemplate = if (clip != null) {
+                paths.buildClipOutputTemplate(config.mode, clip.customTitle)
+            } else {
+                paths.buildOutputTemplate(config.mode, config.customFolder)
+            }
+            val rawRelativeTemplate = fullOutputTemplate.removePrefix("$homeDir/").ifBlank { fullOutputTemplate }
+            if (rawRelativeTemplate.startsWith("-")) {
+                "./$rawRelativeTemplate"
+            } else {
+                rawRelativeTemplate
+            }
         }
 
         // Usa --paths home:<dir> y -P temp:<dir> con plantilla relativa en -o para que yt-dlp
         // respete tempDir sin emitir "WARNING: --paths is ignored" ni usar FUSE para temporales.
         options += "--paths" to "home:$homeDir"
-        options += "-P" to "temp:${paths.tempDir()}"
+        options += "-P" to "temp:$tempDir"
         options += "-o" to relativeOutputTemplate
+        if (useStaging) {
+            options += "--no-playlist" to null
+        }
         options += "--concurrent-fragments" to "4"
         options += "--retries" to "5"
         options += "--fragment-retries" to "5"

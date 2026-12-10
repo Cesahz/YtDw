@@ -2,6 +2,11 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
+## [v0.5.4-rc.1] — Pre-release en validación (`develop`)
+
+- Nueva función **Cambiar versión** desde el menú `⋮` de canciones en Bóveda, playlists virtuales y reproductor local de audio: busca alternativas por variante (**Original / Oficial**, **Covers**, **Otros artistas**, **Slowed / Reverb**, **Acústica**, **En vivo**, **Remix**), texto libre o enlace directo de YouTube, con preescucha integrada por candidato e insignia `Actual`.
+- Reemplazo atómico en cola vía directorio temporal aislado (cero pérdida si falla o se cancela), conservando intactas todas las playlists virtuales, Favoritas, orden exacto, archivos `.lrc`, metadatos opcionales y cola activa del reproductor. Ver [notas completas](docs/releases/v0.5.4-rc.1.md).
+
 ## [v0.5.3] — Estable actual (`main`)
 
 - Sincronizador en vivo de tiempo de letras (`±s`) dentro del reproductor con control deslizante, botones de ajuste fino (`±0,1 s`, `±0,5 s`), retroalimentación en tiempo real y guardado permanente de marcas `.lrc` desplazadas.

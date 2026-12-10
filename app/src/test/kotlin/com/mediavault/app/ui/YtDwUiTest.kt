@@ -34,6 +34,7 @@ import com.mediavault.app.ui.screens.HomeScreen
 import com.mediavault.app.ui.screens.MiniPlayerBar
 import com.mediavault.app.ui.screens.PlayerOverlay
 import com.mediavault.app.ui.screens.QueueScreen
+import com.mediavault.app.ui.screens.ReplaceTrackVersionSheet
 import com.mediavault.app.ui.screens.SettingsScreen
 import com.mediavault.app.ui.screens.VaultScreen
 import com.mediavault.app.ui.theme.MediaVaultTheme
@@ -2425,5 +2426,132 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Guardar").performClick()
         composeRule.waitForIdle()
         assertEquals(1_000L, savedOffsetMs)
+    }
+
+    @Test
+    fun virtualPlaylistSongSheetExposesChangeVersionOptionForAudio() {
+        var swapTargetPath: String? = null
+        val t1 = VaultMediaItem(MediaMode.AUDIO, "Rock", "Song One.m4a", "/vault/a/s1.m4a", 3_000_000L, 1_000L, artist = "Band A")
+        val mix = UserPlaylistUi(
+            id = 11L,
+            name = "Rock Mix",
+            isFavorites = false,
+            trackPaths = listOf(t1.path),
+            coverPath = null
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                VaultScreen(
+                    libraryState = VaultLibraryUiState(
+                        audioFolders = listOf(VaultFolderInfo(MediaMode.AUDIO, "Rock", "/vault/a", 1, 3_000_000L, true, 1_000L)),
+                        items = listOf(t1),
+                        playlists = listOf(mix),
+                        freeStorageGb = 50.0
+                    ),
+                    onCreateFolder = { _, _ -> },
+                    onMoveItem = { _, _ -> },
+                    onDeleteItem = {},
+                    onRebuildPlaylists = {},
+                    onChangeTrackVersion = { swapTargetPath = it.path }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Playlists").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Rock Mix").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithContentDescription("Más opciones de canción")[0].performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Cambiar versión") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(t1.path, swapTargetPath)
+    }
+
+    @Test
+    fun replaceTrackVersionSheetDisplaysCurrentBadgePreviewsSwitchesModeAndConfirms() {
+        var searchedMode: com.mediavault.core.importer.VersionIteratorMode? = null
+        var previewedUrl: String? = null
+        var selectedVideoId: String? = null
+        var confirmed = false
+        val target = VaultMediaItem(
+            mode = MediaMode.AUDIO,
+            folderName = "Indie",
+            name = "Heart to Heart.m4a",
+            path = "/vault/audio/Indie/Heart to Heart.m4a",
+            sizeBytes = 3_200_000L,
+            lastModified = 1_000L,
+            videoId = "oldVid00001",
+            durationMs = 211_000L,
+            artist = "Mac DeMarco",
+            cleanTitle = "Heart to Heart"
+        )
+        val candCurrent = SearchResult(
+            videoId = "oldVid00001",
+            title = "Heart to Heart (Live Bootleg)",
+            channelName = "Fan Channel",
+            durationLabel = "3:31",
+            thumbnailUrl = "https://i.ytimg.com/vi/oldVid00001/hqdefault.jpg"
+        )
+        val candStudio = SearchResult(
+            videoId = "newVid00002",
+            title = "Mac DeMarco - Heart to Heart (Official Audio)",
+            channelName = "Mac DeMarco - Topic",
+            durationLabel = "3:31",
+            thumbnailUrl = "https://i.ytimg.com/vi/newVid00002/hqdefault.jpg"
+        )
+
+        composeRule.setContent {
+            MediaVaultTheme {
+                ReplaceTrackVersionSheet(
+                    state = TrackVersionSwapUiState(
+                        isOpen = true,
+                        targetItem = target,
+                        customQuery = "Mac DeMarco Heart to Heart",
+                        selectedMode = com.mediavault.core.importer.VersionIteratorMode.OFFICIAL,
+                        keepOriginalMetadata = true,
+                        candidates = listOf(
+                            com.mediavault.core.importer.RankedImportCandidate(candCurrent, 60, "Duración exacta"),
+                            com.mediavault.core.importer.RankedImportCandidate(candStudio, 88, "Audio oficial")
+                        ),
+                        selectedCandidate = candStudio
+                    ),
+                    onDismiss = {},
+                    onSearch = { _, mode, _ -> searchedMode = mode },
+                    onSelectCandidate = { selectedVideoId = it.videoId },
+                    onTogglePreview = { _, url -> previewedUrl = url },
+                    onToggleKeepMetadata = {},
+                    onConfirmReplace = { confirmed = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Cambiar versión").assertIsDisplayed()
+        composeRule.onNodeWithText("Actual").assertIsDisplayed()
+        composeRule.onNodeWithText("Mac DeMarco - Heart to Heart (Official Audio)").assertIsDisplayed()
+
+        composeRule.onNode(hasText("Covers") and hasClickAction())
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(com.mediavault.core.importer.VersionIteratorMode.COVER, searchedMode)
+
+        composeRule.onAllNodesWithContentDescription("Preescuchar versión")[1]
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals(candStudio.url, previewedUrl)
+
+        composeRule.onNode(hasText("Heart to Heart (Live Bootleg)") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("oldVid00001", selectedVideoId)
+
+        composeRule.onNode(hasText("Reemplazar audio con esta versión") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertTrue(confirmed)
     }
 }

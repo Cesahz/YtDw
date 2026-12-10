@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.IntentSender
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -20,6 +21,7 @@ import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ConfigRepository
 import com.mediavault.app.data.DetectedLocalAudioFolder
+import com.mediavault.app.data.DownloadedMediaEntity
 import com.mediavault.app.data.DriveAuthOutcome
 import com.mediavault.app.data.ListeningEventEntity
 import com.mediavault.app.data.LocalFileTransferSummary
@@ -64,6 +66,7 @@ import com.mediavault.core.library.SemanticCandidate
 import com.mediavault.core.library.SemanticDuplicateGroup
 import com.mediavault.core.library.SemanticDuplicatePolicy
 import com.mediavault.core.library.SessionSnapshot
+import com.mediavault.core.library.TrackVersionSwapPolicy
 import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
@@ -206,6 +209,20 @@ data class SpotifyImportUiState(
     val errorMessage: String? = null,
     val activePreviewKey: String? = null,
     val loadingPreviewKey: String? = null
+)
+
+data class TrackVersionSwapUiState(
+    val isOpen: Boolean = false,
+    val targetItem: VaultMediaItem? = null,
+    val customQuery: String = "",
+    val selectedMode: VersionIteratorMode = VersionIteratorMode.OFFICIAL,
+    val keepOriginalMetadata: Boolean = true,
+    val isSearching: Boolean = false,
+    val candidates: List<RankedImportCandidate> = emptyList(),
+    val selectedCandidate: SearchResult? = null,
+    val activePreviewKey: String? = null,
+    val loadingPreviewKey: String? = null,
+    val errorMessage: String? = null
 )
 
 data class VaultLibraryUiState(
@@ -590,6 +607,27 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         var lastCompletedCount = 0
         viewModelScope.launch {
             tasks.collect { list ->
+                if (pendingTrackVersionSwaps.isNotEmpty()) {
+                    val tasksById = list.associateBy { it.id }
+                    var hasCompletedSwap = false
+                    for (swapTaskId in pendingTrackVersionSwaps.keys.toList()) {
+                        when (tasksById[swapTaskId]?.status) {
+                            DownloadStatus.COMPLETED -> hasCompletedSwap = true
+                            DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
+                                pendingTrackVersionSwaps.remove(swapTaskId)
+                                app.engineBridge.consumeStagedSwapFile(swapTaskId)?.parentFile?.let { dir ->
+                                    if (dir.name.startsWith("swap_")) runCatching { dir.deleteRecursively() }
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                    if (hasCompletedSwap) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            applyPendingTrackVersionSwapsSuspend()
+                        }
+                    }
+                }
                 val completedNow = list.count { it.status == DownloadStatus.COMPLETED }
                 if (completedNow > lastCompletedCount) {
                     _completedPulseCount.value += 1
@@ -3132,6 +3170,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val _spotifyImportState = MutableStateFlow(SpotifyImportUiState())
     val spotifyImportState: StateFlow<SpotifyImportUiState> = _spotifyImportState.asStateFlow()
 
+    private data class PendingTrackVersionSwap(
+        val taskId: String,
+        val oldItem: VaultMediaItem,
+        val candidate: SearchResult,
+        val mode: VersionIteratorMode,
+        val keepOriginalMetadata: Boolean
+    )
+
+    private val _trackVersionSwapState = MutableStateFlow(TrackVersionSwapUiState())
+    val trackVersionSwapState: StateFlow<TrackVersionSwapUiState> = _trackVersionSwapState.asStateFlow()
+    private var trackVersionSearchJob: Job? = null
+    private val pendingTrackVersionSwaps = java.util.concurrent.ConcurrentHashMap<String, PendingTrackVersionSwap>()
+    private val versionSwapMutex = Mutex()
+
     private var spotifyAnalyzeJob: Job? = null
     private var previewPrefetchJob: Job? = null
     private var previewResolveJob: Job? = null
@@ -3606,7 +3658,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (playerState.value.isPlaying) {
             app.playerController.togglePlayPause()
         }
-        _spotifyImportState.update { it.copy(loadingPreviewKey = previewKey) }
+        _spotifyImportState.update { if (it.isOpen) it.copy(loadingPreviewKey = previewKey) else it }
+        _trackVersionSwapState.update { if (it.isOpen) it.copy(loadingPreviewKey = previewKey) else it }
         viewModelScope.launch(Dispatchers.Main) {
             try {
                 val player = ExoPlayer.Builder(app).build().apply {
@@ -3615,10 +3668,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             when (playbackState) {
                                 Player.STATE_READY -> {
                                     _spotifyImportState.update {
-                                        it.copy(
-                                            activePreviewKey = previewKey,
-                                            loadingPreviewKey = null
-                                        )
+                                        if (it.isOpen) {
+                                            it.copy(
+                                                activePreviewKey = previewKey,
+                                                loadingPreviewKey = null
+                                            )
+                                        } else {
+                                            it
+                                        }
+                                    }
+                                    _trackVersionSwapState.update {
+                                        if (it.isOpen) {
+                                            it.copy(
+                                                activePreviewKey = previewKey,
+                                                loadingPreviewKey = null
+                                            )
+                                        } else {
+                                            it
+                                        }
                                     }
                                 }
                                 Player.STATE_ENDED -> stopImportPreview()
@@ -3668,6 +3735,432 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 cur
             }
         }
+        _trackVersionSwapState.update { cur ->
+            if (cur.activePreviewKey != null || cur.loadingPreviewKey != null) {
+                cur.copy(activePreviewKey = null, loadingPreviewKey = null)
+            } else {
+                cur
+            }
+        }
+    }
+
+    // --- Reemplazo seguro de versión de audio por pista (v0.5.4) ---
+
+    fun openTrackVersionSwapForLocalPath(localPath: String) {
+        val item = libraryState.value.items.firstOrNull { it.path == localPath }
+            ?: run {
+                val f = File(localPath)
+                if (!f.isFile) return
+                VaultMediaItem(
+                    mode = MediaMode.AUDIO,
+                    folderName = f.parentFile?.name ?: app.vaultPolicy.singlesFolderName,
+                    name = f.name,
+                    path = f.absolutePath,
+                    sizeBytes = f.length(),
+                    lastModified = f.lastModified()
+                )
+            }
+        if (item.mode != MediaMode.AUDIO) return
+        openTrackVersionSwap(item)
+    }
+
+    fun openTrackVersionSwap(item: VaultMediaItem) {
+        if (item.mode != MediaMode.AUDIO) return
+        stopImportPreview()
+        trackVersionSearchJob?.cancel()
+        val source = TrackVersionSwapPolicy.buildSourceTrack(
+            displayTitle = item.displayTitle,
+            rawFileName = item.name,
+            artist = item.artist,
+            durationMs = item.durationMs,
+            variantTag = item.variantTag
+        )
+        val initialQuery = TrackVersionSwapPolicy.defaultEditableQuery(source)
+        _trackVersionSwapState.value = TrackVersionSwapUiState(
+            isOpen = true,
+            targetItem = item,
+            customQuery = initialQuery,
+            selectedMode = VersionIteratorMode.OFFICIAL,
+            keepOriginalMetadata = true,
+            isSearching = true
+        )
+        searchTrackVersionCandidates(
+            query = initialQuery,
+            mode = VersionIteratorMode.OFFICIAL,
+            applyModeSuffix = true
+        )
+    }
+
+    fun dismissTrackVersionSwap() {
+        trackVersionSearchJob?.cancel()
+        trackVersionSearchJob = null
+        stopImportPreview()
+        _trackVersionSwapState.value = TrackVersionSwapUiState(isOpen = false)
+    }
+
+    fun setTrackVersionKeepMetadata(keep: Boolean) {
+        _trackVersionSwapState.update { it.copy(keepOriginalMetadata = keep) }
+    }
+
+    fun selectTrackVersionCandidate(candidate: SearchResult) {
+        _trackVersionSwapState.update { it.copy(selectedCandidate = candidate) }
+    }
+
+    fun searchTrackVersionCandidates(
+        query: String,
+        mode: VersionIteratorMode,
+        applyModeSuffix: Boolean
+    ) {
+        val target = _trackVersionSwapState.value.targetItem ?: return
+        trackVersionSearchJob?.cancel()
+        stopImportPreview()
+        _trackVersionSwapState.update {
+            it.copy(
+                customQuery = query,
+                selectedMode = mode,
+                isSearching = true,
+                errorMessage = null
+            )
+        }
+        trackVersionSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            val source = TrackVersionSwapPolicy.buildSourceTrack(
+                displayTitle = target.displayTitle,
+                rawFileName = target.name,
+                artist = target.artist,
+                durationMs = target.durationMs,
+                variantTag = target.variantTag
+            )
+            val effectiveQuery = TrackVersionSwapPolicy.buildSearchQuery(
+                source = source,
+                customQuery = query,
+                mode = mode,
+                applyModeSuffix = applyModeSuffix
+            )
+            val directVideoId = UrlExtractor.extractYouTubeVideoId(effectiveQuery)
+            val searchResult = if (directVideoId != null) {
+                app.searchRepo.search(directVideoId, maxResults = 5)
+            } else {
+                app.searchRepo.search(effectiveQuery, maxResults = 10)
+            }
+            val rawResults = searchResult.getOrDefault(emptyList())
+            val combinedResults = if (directVideoId != null && rawResults.none { it.videoId == directVideoId }) {
+                listOf(
+                    SearchResult(
+                        videoId = directVideoId,
+                        title = "Enlace directo de YouTube ($directVideoId)",
+                        channelName = "YouTube",
+                        durationLabel = "",
+                        thumbnailUrl = UrlExtractor.youTubeThumbnailUrl(effectiveQuery).orEmpty()
+                    )
+                ) + rawResults
+            } else {
+                rawResults
+            }
+            val ranked = combinedResults
+                .distinctBy { it.videoId }
+                .map { PlaylistImportMatcher.scoreCandidate(source, it) }
+                .sortedByDescending { it.score }
+                .take(8)
+            val autoSelected = ranked
+                .firstOrNull { !TrackVersionSwapPolicy.isCurrentVersion(target.videoId, it.candidate.videoId) }
+                ?.candidate
+                ?: ranked.firstOrNull()?.candidate
+
+            _trackVersionSwapState.update { cur ->
+                if (!cur.isOpen || cur.targetItem?.path != target.path) {
+                    cur
+                } else {
+                    cur.copy(
+                        isSearching = false,
+                        candidates = ranked,
+                        selectedCandidate = autoSelected,
+                        errorMessage = if (ranked.isEmpty()) {
+                            searchResult.exceptionOrNull()?.message
+                                ?: "No se encontraron versiones para esta búsqueda. Prueba editar el texto o pegar un enlace de YouTube."
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePreviewSwapCandidate(candidateKey: String, youtubeUrl: String) {
+        if (_trackVersionSwapState.value.activePreviewKey == candidateKey) {
+            stopImportPreview()
+            return
+        }
+        stopImportPreview()
+        val cached = previewStreamUrlCache[youtubeUrl]
+        if (!cached.isNullOrBlank()) {
+            playSnippetUrl(previewKey = candidateKey, streamUrl = cached)
+            return
+        }
+        _trackVersionSwapState.update { it.copy(loadingPreviewKey = candidateKey) }
+        previewResolveJob = viewModelScope.launch(Dispatchers.IO) {
+            val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
+            if (directUrl.isNullOrBlank()) {
+                _trackVersionSwapState.update { it.copy(loadingPreviewKey = null) }
+                _feedbackMessage.value = "No se pudo preescuchar esta versión"
+                return@launch
+            }
+            previewStreamUrlCache[youtubeUrl] = directUrl
+            playSnippetUrl(previewKey = candidateKey, streamUrl = directUrl)
+        }
+    }
+
+    fun confirmTrackVersionSwap() {
+        if (!ensureStoragePermissionForDownload()) return
+        val state = _trackVersionSwapState.value
+        val oldItem = state.targetItem ?: return
+        val candidate = state.selectedCandidate ?: return
+
+        trackVersionSearchJob?.cancel()
+        trackVersionSearchJob = null
+        stopImportPreview()
+        _trackVersionSwapState.value = TrackVersionSwapUiState(isOpen = false)
+
+        val swapConfig = config.value.copy(
+            mode = MediaMode.AUDIO,
+            customFolder = oldItem.folderName.takeUnless { oldItem.isMappedExternal },
+            clipRange = null
+        )
+        val created = app.queueEngine.enqueue(
+            urls = listOf(candidate.url),
+            config = swapConfig,
+            bypassArchive = true,
+            prefilledMeta = mapOf(
+                candidate.url to ("Reemplazando: ${oldItem.displayTitle}" to candidate.thumbnailUrl.takeIf { it.isNotBlank() })
+            ),
+            replaceTargetPath = oldItem.path
+        )
+        if (created.isEmpty()) {
+            _feedbackMessage.value = "Ya hay un reemplazo en curso para esta canción"
+            return
+        }
+        val task = created.first()
+        pendingTrackVersionSwaps[task.id] = PendingTrackVersionSwap(
+            taskId = task.id,
+            oldItem = oldItem,
+            candidate = candidate,
+            mode = state.selectedMode,
+            keepOriginalMetadata = state.keepOriginalMetadata
+        )
+        _feedbackMessage.value = "Descargando nueva versión de «${oldItem.displayTitle}» en Cola..."
+    }
+
+    private suspend fun applyPendingTrackVersionSwapsSuspend() = versionSwapMutex.withLock {
+        if (pendingTrackVersionSwaps.isEmpty()) return
+        val tasksById = app.queueEngine.tasks.value.associateBy { it.id }
+        var replacedAny = false
+        var lastReplacedTitle: String? = null
+
+        for ((taskId, swap) in pendingTrackVersionSwaps.entries.toList()) {
+            if (tasksById[taskId]?.status != DownloadStatus.COMPLETED) continue
+            pendingTrackVersionSwaps.remove(taskId)
+            val stagedFile = app.engineBridge.consumeStagedSwapFile(taskId)
+            val stagingDir = stagedFile?.parentFile?.takeIf { it.name.startsWith("swap_") }
+            if (stagedFile == null || !stagedFile.isFile || stagedFile.length() <= 0L) {
+                stagingDir?.let { runCatching { it.deleteRecursively() } }
+                _feedbackMessage.value = "No se encontró el archivo descargado; la pista original sigue intacta"
+                continue
+            }
+
+            val oldFile = File(swap.oldItem.path)
+            val destDir = oldFile.parentFile?.takeIf { it.isDirectory }
+                ?: app.libraryRepo.createFolder(MediaMode.AUDIO, swap.oldItem.folderName)
+            if (destDir == null || !destDir.isDirectory) {
+                stagingDir?.let { runCatching { it.deleteRecursively() } }
+                _feedbackMessage.value = "No se pudo acceder a la carpeta destino; la pista original sigue intacta"
+                continue
+            }
+
+            val parsedCandidate = MetadataCleaner.clean(
+                rawFileName = swap.candidate.title,
+                embeddedArtist = swap.candidate.channelName
+            )
+            val existingSiblings = destDir.list()?.toSet().orEmpty()
+            val targetName = TrackVersionSwapPolicy.planReplacementFileName(
+                oldFileName = oldFile.name,
+                stagedFileName = stagedFile.name,
+                keepOriginalMetadata = swap.keepOriginalMetadata,
+                preferredTitle = if (swap.keepOriginalMetadata) swap.oldItem.displayTitle else parsedCandidate.cleanTitle,
+                existingSiblingNames = existingSiblings
+            )
+            val finalFile = File(destDir, targetName)
+            val tempExt = stagedFile.extension.ifBlank { "m4a" }
+            val tempSibling = File(destDir, ".ytdw_swap_${taskId.take(8)}.$tempExt")
+
+            val stagedCopied = runCatching {
+                stagedFile.copyTo(tempSibling, overwrite = true)
+                tempSibling.isFile && tempSibling.length() == stagedFile.length() && tempSibling.length() > 0L
+            }.getOrDefault(false)
+
+            if (!stagedCopied) {
+                runCatching { tempSibling.delete() }
+                stagingDir?.let { runCatching { it.deleteRecursively() } }
+                _feedbackMessage.value = "No se pudo copiar la nueva versión; la pista original sigue intacta"
+                continue
+            }
+
+            // Reemplazo seguro: el nuevo audio ya está verificado en la carpeta destino antes de borrar el anterior
+            val oldPath = swap.oldItem.path
+            val oldLrcFile = File(destDir, "${oldFile.nameWithoutExtension}.lrc")
+            if (oldFile.isFile) {
+                runCatching { oldFile.delete() }
+            }
+            val placed = tempSibling.renameTo(finalFile) || runCatching {
+                tempSibling.copyTo(finalFile, overwrite = true)
+                val ok = finalFile.isFile && finalFile.length() == tempSibling.length() && finalFile.length() > 0L
+                if (ok) tempSibling.delete()
+                ok
+            }.getOrDefault(false)
+
+            stagingDir?.let { runCatching { it.deleteRecursively() } }
+            if (!placed || !finalFile.isFile || finalFile.length() <= 0L) {
+                runCatching { tempSibling.delete() }
+                _feedbackMessage.value = "No se pudo finalizar el reemplazo de archivo"
+                continue
+            }
+
+            if (swap.keepOriginalMetadata &&
+                oldLrcFile.isFile &&
+                !finalFile.nameWithoutExtension.equals(oldFile.nameWithoutExtension, ignoreCase = true)
+            ) {
+                val targetLrc = File(destDir, "${finalFile.nameWithoutExtension}.lrc")
+                if (!targetLrc.exists()) {
+                    runCatching { oldLrcFile.renameTo(targetLrc) }
+                }
+            }
+
+            val probedDurationMs = probeAudioDurationMs(finalFile)
+                .takeIf { it > 0L }
+                ?: parseDurationLabelMs(swap.candidate.durationLabel)
+
+            val metaDao = app.database.localMediaMetadataDao()
+            val playlistDao = app.database.userPlaylistDao()
+            val lyricsDao = app.database.lyricsCacheDao()
+            val mediaDao = app.database.downloadedMediaDao()
+            val existingMeta = metaDao.getByPath(oldPath)
+            val newCoverPath = app.coverArtStore.existingCoverFile(swap.candidate.videoId)?.absolutePath
+            val finalCleanTitle = if (swap.keepOriginalMetadata) {
+                existingMeta?.cleanTitle?.takeIf { it.isNotBlank() } ?: swap.oldItem.displayTitle
+            } else {
+                parsedCandidate.cleanTitle.ifBlank { finalFile.nameWithoutExtension }
+            }
+            val finalArtist = if (swap.keepOriginalMetadata) {
+                existingMeta?.artist?.takeIf { it.isNotBlank() } ?: swap.oldItem.artist
+            } else {
+                parsedCandidate.artist?.takeIf { it.isNotBlank() } ?: swap.candidate.channelName.takeIf { it.isNotBlank() }
+            }
+            val finalVariantTag = TrackVersionSwapPolicy.resolveVariantTag(
+                mode = swap.mode,
+                candidateTitle = swap.candidate.title,
+                originalVariantTag = existingMeta?.variantTag ?: swap.oldItem.variantTag,
+                keepOriginalMetadata = swap.keepOriginalMetadata
+            )
+            val finalCoverPath = if (swap.keepOriginalMetadata) {
+                existingMeta?.customCoverPath?.takeIf { File(it).isFile }
+                    ?: swap.oldItem.coverPath?.takeIf { File(it).isFile }
+                    ?: newCoverPath
+            } else {
+                newCoverPath ?: existingMeta?.customCoverPath?.takeIf { File(it).isFile }
+            }
+            val finalPath = finalFile.absolutePath
+            val now = System.currentTimeMillis()
+
+            playlistsMutationMutex.withLock {
+                if (oldPath != finalPath) {
+                    playlistDao.updateFilePathInEntries(oldPath, finalPath)
+                    lyricsDao.updateFilePath(oldPath, finalPath)
+                    metaDao.deleteByPath(oldPath)
+                }
+                metaDao.upsert(
+                    LocalMediaMetadataEntity(
+                        filePath = finalPath,
+                        fileSizeBytes = finalFile.length(),
+                        lastModifiedMillis = finalFile.lastModified(),
+                        durationMs = probedDurationMs,
+                        artist = finalArtist,
+                        album = if (swap.keepOriginalMetadata) existingMeta?.album else null,
+                        cleanTitle = finalCleanTitle,
+                        variantTag = finalVariantTag,
+                        customCoverPath = finalCoverPath,
+                        mimeType = existingMeta?.mimeType,
+                        sourceType = if (swap.oldItem.isMappedExternal) {
+                            LocalMediaMetadataEntity.SOURCE_MAPPED_EXTERNAL
+                        } else {
+                            LocalMediaMetadataEntity.SOURCE_VAULT
+                        },
+                        isHidden = false,
+                        indexedAtMillis = now
+                    )
+                )
+                mediaDao.deleteByPath(oldPath)
+                mediaDao.deleteConflictingPathOwners(finalPath, swap.candidate.videoId)
+                mediaDao.upsert(
+                    DownloadedMediaEntity(
+                        videoId = swap.candidate.videoId,
+                        mode = MediaMode.AUDIO.name,
+                        isClip = false,
+                        title = finalCleanTitle,
+                        folderName = swap.oldItem.folderName,
+                        filePath = finalPath,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+
+            if (!swap.oldItem.isMappedExternal && config.value.generateM3u8ForAudio) {
+                runCatching { app.libraryRepo.rebuildM3u8(destDir) }
+            }
+            app.libraryRepo.scanFiles(listOf(oldPath, finalPath).distinct())
+
+            val updatedItem = swap.oldItem.copy(
+                name = finalFile.name,
+                path = finalPath,
+                sizeBytes = finalFile.length(),
+                lastModified = finalFile.lastModified(),
+                videoId = swap.candidate.videoId,
+                coverPath = finalCoverPath,
+                durationMs = probedDurationMs,
+                artist = finalArtist,
+                cleanTitle = finalCleanTitle,
+                variantTag = finalVariantTag
+            )
+            app.playerController.replaceLocalTrackPath(oldPath, updatedItem.toPlayableTrack())
+            replacedAny = true
+            lastReplacedTitle = finalCleanTitle
+        }
+
+        if (replacedAny) {
+            app.notifyCoverArtUpdated()
+            refreshLibraryInternal(skipIndexing = true)
+            _feedbackMessage.value = lastReplacedTitle?.let { "Versión reemplazada: $it" } ?: "Versión reemplazada"
+        }
+    }
+
+    private fun probeAudioDurationMs(file: File): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun parseDurationLabelMs(label: String): Long {
+        val parts = label.trim().split(':').mapNotNull { it.toLongOrNull() }
+        val seconds = when (parts.size) {
+            2 -> parts[0] * 60L + parts[1]
+            3 -> parts[0] * 3600L + parts[1] * 60L + parts[2]
+            else -> 0L
+        }
+        return (seconds * 1_000L).coerceAtLeast(0L)
     }
 
     fun confirmSpotifyPlaylistImport(targetFolder: String, playlistName: String) {
@@ -4799,6 +5292,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        trackVersionSearchJob?.cancel()
         stopImportPreview()
         super.onCleared()
     }

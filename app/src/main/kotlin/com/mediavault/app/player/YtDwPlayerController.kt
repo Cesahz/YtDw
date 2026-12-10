@@ -1227,6 +1227,45 @@ class YtDwPlayerController(
         }
     }
 
+    /**
+     * Sustituye en sitio una pista local cuya versión de audio fue reemplazada, manteniendo
+     * la posición exacta en la cola y recargando la reproducción si era la pista activa.
+     */
+    fun replaceLocalTrackPath(oldPath: String, replacement: PlayableTrack) {
+        if (oldPath.isBlank()) return
+        mainScope.launch {
+            val state = _uiState.value
+            val currentTrack = state.currentTrack
+            val isCurrent = currentTrack != null &&
+                currentTrack.isLocal &&
+                !currentTrack.isEphemeral &&
+                (currentTrack.sourceUri == oldPath || currentTrack.id == oldPath)
+            val updatedQueue = state.queueState.replaceLocalTrack(oldPath, replacement)
+            if (isCurrent) {
+                val wasPlaying = exoPlayer?.isPlaying == true || state.isPlaying
+                _playbackSessionToken.value += 1L
+                _playbackPositionMs.value = 0L
+                _uiState.update {
+                    it.copy(
+                        queueState = updatedQueue,
+                        currentTrack = replacement,
+                        positionMs = 0L,
+                        durationMs = 0L,
+                        errorMessage = null
+                    )
+                }
+                if (wasPlaying) {
+                    startLocalPlayback(replacement)
+                } else {
+                    exoPlayer?.stop()
+                    exoPlayer?.clearMediaItems()
+                }
+            } else if (updatedQueue !== state.queueState) {
+                _uiState.update { it.copy(queueState = updatedQueue) }
+            }
+        }
+    }
+
     fun stopAndClose() {
         resolveJob?.cancel()
         relatedJob?.cancel()

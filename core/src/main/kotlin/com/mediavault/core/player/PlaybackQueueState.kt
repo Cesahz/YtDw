@@ -267,6 +267,30 @@ class PlaybackQueueState(
         )
     }
 
+    /**
+     * Sustituye en sitio una pista local reemplazada (mismo orden, misma posición y modo aleatorio intacto).
+     */
+    fun replaceLocalTrack(oldPath: String, replacement: PlayableTrack): PlaybackQueueState {
+        if (oldPath.isBlank() || tracks.isEmpty()) return this
+        var changed = false
+        val updatedTracks = tracks.map { t ->
+            if (t.isLocal && !t.isEphemeral && (t.sourceUri == oldPath || t.id == oldPath)) {
+                changed = true
+                replacement
+            } else {
+                t
+            }
+        }
+        if (!changed) return this
+        return PlaybackQueueState(
+            tracks = updatedTracks,
+            playOrder = playOrder,
+            orderPosition = orderPosition,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode
+        )
+    }
+
     private fun copyState(
         orderPosition: Int = this.orderPosition,
         shuffleEnabled: Boolean = this.shuffleEnabled,

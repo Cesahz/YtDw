@@ -52,7 +52,8 @@ data class DownloadTask(
     val fullErrorLog: String? = null,
     val attemptCount: Int = 1,
     val errorHistory: List<String> = emptyList(),
-    val bypassArchive: Boolean = false
+    val bypassArchive: Boolean = false,
+    val replaceTargetPath: String? = null
 ) {
     val isIndeterminateProgress: Boolean
         get() = status == DownloadStatus.QUEUED ||
@@ -159,18 +160,24 @@ class DownloadQueueEngine(
         }
     }
 
-    private fun taskDedupeKey(url: String, config: DownloadConfig): String {
+    private fun taskDedupeKey(
+        url: String,
+        config: DownloadConfig,
+        replaceTargetPath: String? = null
+    ): String {
         val normalizedId = UrlExtractor.extractYouTubeVideoId(url) ?: url.trim().lowercase()
         val folder = config.customFolder.orEmpty().trim().lowercase()
         val clipKey = config.clipRange?.let { "${it.startSeconds}-${it.endSeconds}" } ?: "full"
-        return "$normalizedId|${config.mode.name}|$folder|$clipKey"
+        val swapKey = replaceTargetPath?.trim()?.lowercase().orEmpty()
+        return "$normalizedId|${config.mode.name}|$folder|$clipKey|$swapKey"
     }
 
     fun enqueue(
         urls: List<String>,
         config: DownloadConfig,
         bypassArchive: Boolean = false,
-        prefilledMeta: Map<String, Pair<String, String?>> = emptyMap()
+        prefilledMeta: Map<String, Pair<String, String?>> = emptyMap(),
+        replaceTargetPath: String? = null
     ): List<DownloadTask> = synchronized(queueMutationLock) {
         val inFlightKeys = _tasks.value
             .filter {
@@ -178,12 +185,12 @@ class DownloadQueueEngine(
                     it.status == DownloadStatus.DOWNLOADING ||
                     it.status == DownloadStatus.POST_PROCESSING
             }
-            .map { taskDedupeKey(it.url, it.config) }
+            .map { taskDedupeKey(it.url, it.config, it.replaceTargetPath) }
             .toMutableSet()
 
         val created = ArrayList<DownloadTask>(urls.size)
         for (url in urls) {
-            val key = taskDedupeKey(url, config)
+            val key = taskDedupeKey(url, config, replaceTargetPath)
             if (!inFlightKeys.add(key)) continue
             val known = prefilledMeta[url]
             val initialTitle = known?.first?.trim().orEmpty()
@@ -194,7 +201,8 @@ class DownloadQueueEngine(
                 title = initialTitle,
                 config = config,
                 thumbnailUrl = initialThumb,
-                bypassArchive = bypassArchive
+                bypassArchive = bypassArchive,
+                replaceTargetPath = replaceTargetPath
             )
         }
         if (created.isEmpty()) return emptyList()
