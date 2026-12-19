@@ -88,10 +88,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -123,9 +119,24 @@ android {
     }
 }
 
-val syncReleaseChangelogs by tasks.registering(Copy::class) {
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        allWarningsAsErrors.set(true)
+    }
+}
+
+val currentVersionName = android.defaultConfig.versionName.orEmpty()
+val isCurrentVersionPrerelease = currentVersionName.contains("-alpha", ignoreCase = true) ||
+    currentVersionName.contains("-beta", ignoreCase = true) ||
+    currentVersionName.contains("-rc", ignoreCase = true)
+
+val syncReleaseChangelogs by tasks.registering(Sync::class) {
     from(rootProject.file("docs/releases")) {
         include("*.md")
+        if (!isCurrentVersionPrerelease) {
+            exclude("*-alpha*.md", "*-beta*.md", "*-rc*.md")
+        }
     }
     into(layout.buildDirectory.dir("generated/changelogs/assets/changelogs"))
 }

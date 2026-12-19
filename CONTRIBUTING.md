@@ -8,7 +8,7 @@ Este documento define la arquitectura, el flujo de ramas, los contratos de rendi
 
 - **JDK 17** (Eclipse Temurin recomendado).
 - **Android SDK** con `platform-tools`, `platforms;android-36` y `build-tools;35.0.0` (o superior).
-- **Python 3.10+** (opcional, únicamente si se prueban localmente los parches delta en `scripts/build_apk_delta.py`).
+- **Python 3.10+** (necesario si se modifican los parches delta en `scripts/` o el actualizador OTA para ejecutar la suite de pruebas en Python).
 - Todas las pruebas unitarias (`:core`) y de interfaz Jetpack Compose + Robolectric (`:app`) se ejecutan desde línea de comandos mediante Gradle, sin requerir emulador ni Android Studio.
 
 ---
@@ -38,14 +38,18 @@ La rama `main` contiene exclusivamente código estable y validado en dispositivo
 2. **Separación arquitectónica**:
    - **`:core`**: lógica de negocio pura en Kotlin/JVM (`com.mediavault.core.*`) sin dependencias de Android. Todo cambio debe incluir pruebas unitarias determinísticas en `core/src/test/`.
    - **`:app`**: capa Android (`com.mediavault.app.*`, publicada con `applicationId = "com.ytdw.app"`), con Jetpack Compose Material 3, Media3, Room, DataStore y servicios en segundo plano. Toda pantalla nueva, hoja modal o flujo crítico debe cubrirse en `app/src/test/kotlin/com/mediavault/app/ui/YtDwUiTest.kt` y pruebas unitarias específicas.
-3. **Verificación previa obligatoria**: antes de abrir un Pull Request hacia `develop` o etiquetar una versión preliminar, se deben aprobar con cero errores y cero advertencias de compilación Kotlin:
+3. **Verificación previa obligatoria**: antes de abrir un Pull Request hacia `develop` o etiquetar una versión preliminar, se deben aprobar con cero errores y cero advertencias de compilación Kotlin (`allWarningsAsErrors = true` en `:core` y `:app`), incluyendo las pruebas de gobernanza (`RepoGovernanceTest` en `core/src/test/kotlin/com/mediavault/core/governance/RepoGovernanceTest.kt`):
    ```bash
    ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug --no-daemon
    ```
    (En Windows, usar `gradlew.bat` en lugar de `./gradlew`).
+   Si se modificaron `scripts/` o el flujo de actualizaciones OTA, ejecutar también las pruebas de Python:
+   ```bash
+   python3 -m unittest discover -s scripts -p "test_*.py" -v
+   ```
 4. **Integración continua**: cada envío a `develop` y cada Pull Request ejecuta automáticamente [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 5. **Validación mediante Release Candidate (`vX.Y.Z-rc.N`)**: antes de promover una versión a `main`, se publica un tag preliminar desde `develop` (`vX.Y.Z-rc.1`, `vX.Y.Z-rc.2`, ...). El `versionCode` se deriva automáticamente de `versionName` en `app/build.gradle.kts` (base `100000`, con RCs monotónicos antes de la versión estable). GitHub Actions construye el APK firmado con R8 y el parche delta `.ydelta` desde la versión previa para probarlo en dispositivo real con el canal preliminar habilitado.
-6. **Promoción estable (`vX.Y.Z`)**: una vez validado en hardware real, se actualizan las notas en `docs/releases/vX.Y.Z.md`, `CHANGELOG.md`, `README.md` y `CONTRIBUTING.md` (si aplica); al eliminar el sufijo `-rc.N`, `versionCode` avanza automáticamente por encima del último RC; luego se fusiona `develop` en `main` mediante `git merge --ff-only develop` y se publica el tag anotado `vX.Y.Z`.
+6. **Promoción estable (`vX.Y.Z`)**: una vez validado en hardware real, se actualizan las notas en `docs/releases/vX.Y.Z.md`, `CHANGELOG.md`, [README.md](README.md), [README.es.md](README.es.md) (espejo en español) y `CONTRIBUTING.md` (si aplica); al eliminar el sufijo `-rc.N`, `versionCode` avanza automáticamente por encima del último RC; luego se fusiona `develop` en `main` mediante `git merge --ff-only develop` y se publica el tag anotado `vX.Y.Z`.
 
 ---
 
@@ -78,4 +82,5 @@ Para preservar la fluidez y la autonomía del dispositivo, toda contribución de
 
 - Está estrictamente prohibido incluir archivos `.jks`, `.keystore`, binarios `.apk`/`.aab`, contraseñas, tokens o rutas locales de equipos en el control de versiones.
 - Todos los lanzamientos oficiales y preliminares firmados (`v*`) se construyen y firman con el certificado de producción mediante [`.github/workflows/release.yml`](.github/workflows/release.yml), garantizando compatibilidad de actualizaciones directas y generación automática de parches delta `.ydelta`.
-- Al contribuir a **YtDw**, aceptas que tus aportes se distribuyan bajo la licencia **GNU General Public License v3.0 (GPLv3)** descrita en [LICENSE](LICENSE).
+- Al contribuir a **YtDw**, aceptas respetar el [Código de Conducta](CODE_OF_CONDUCT.md) y que tus aportes se distribuyan bajo la licencia **GNU General Public License v3.0 (GPLv3)** descrita en [LICENSE](LICENSE).
+- Para reportar vulnerabilidades o fallos de integridad de forma privada, consulta [SECURITY.md](SECURITY.md).

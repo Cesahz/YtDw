@@ -1,0 +1,85 @@
+name: Bug report
+description: Report a crash, regression, playback/download issue, or visual defect in YtDw
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report an issue in **YtDw**. Please fill out the details below in English or Spanish so the problem can be reproduced quickly.
+
+  - type: input
+    id: version
+    attributes:
+      label: YtDw version
+      description: Installed app version (check `Ajustes -> Acerca de YtDw`).
+      placeholder: v0.5.4
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Android version & device
+      description: Device model, Android version, and API level if known.
+      placeholder: Android 15 / API 35
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_source
+    attributes:
+      label: Installation source
+      description: How was YtDw installed or updated?
+      options:
+        - GitHub Releases APK
+        - Obtainium
+        - In-app OTA / .ydelta
+        - Built from source
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Summary / Steps to reproduce
+      description: Briefly describe the bug and list the exact steps needed to reproduce it.
+      placeholder: |
+        1. Open...
+        2. Tap...
+        3. Observe...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs actual behavior
+      description: Explain what you expected to happen and what actually happened.
+      placeholder: |
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic report (optional)
+      description: Export from `Ajustes -> Acerca de YtDw -> Exportar diagnóstico` and paste the contents here. This report contains no search history or personal data.
+      render: text
+      placeholder: Paste exported diagnostic log here (optional)...
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission checks
+      options:
+        - label: I verified this issue occurs on the latest release (stable or RC).
+          required: true
+        - label: I searched existing open and closed issues for duplicates.
+          required: true
+        - label: I confirmed no private, personal, or copyrighted data is attached.
+          required: true

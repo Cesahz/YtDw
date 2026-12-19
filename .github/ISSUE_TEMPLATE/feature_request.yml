@@ -1,0 +1,50 @@
+name: Feature request
+description: Propose a focused improvement, optimization, or UX refinement for YtDw
+title: "[Idea]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **YtDw** prioritizes optimization, UI fluidity, daily listening comfort, and a low battery footprint without feature bloat or mandatory accounts. Keep proposals concise and aligned with these goals. You may write in English or Spanish.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or friction solved
+      description: Describe the real-world annoyance, bottleneck, or limitation this proposal addresses.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed minimal solution
+      description: Describe the smallest, cleanest change that solves the problem without unnecessary complexity or background overhead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Mention any workarounds, existing settings, or alternative approaches you considered.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope (optional)
+      description: Select any areas this idea touches.
+      options:
+        - label: Optimization / Battery
+          required: false
+        - label: UI / UX Polish
+          required: false
+        - label: Library / Playlists
+          required: false
+        - label: Player / Lyrics
+          required: false
+        - label: Localization / Docs
+          required: false

@@ -1,6 +1,6 @@
 # Política de Privacidad — YtDw
 
-**Última actualización:** 2026-12-04  
+**Última actualización:** 2026-12-19  
 **Aplicación:** YtDw (`com.ytdw.app`, GNU GPLv3, Made by Cesahz)
 
 ## 1. Filosofía de privacidad local
@@ -10,18 +10,21 @@ YtDw funciona íntegramente en tu dispositivo Android. No recopila telemetría, 
 ## 2. Datos almacenados únicamente en tu dispositivo
 
 - Playlists virtuales, orden manual, favoritas y carpetas vinculadas.
-- Metadatos locales, letras cacheadas y preferencias de interfaz/descarga.
+- Metadatos locales, índice de relación archivo-`videoId` (`downloaded_media_index`), letras cacheadas, archivos `.lrc` (incluyendo los ajustes manuales de sincronización de tiempo `±s` aplicados por el usuario) y preferencias de interfaz/descarga.
 - Estadísticas personales de escucha (`listening_events`).
+- Archivos temporales de descarga y reemplazo atómico de versión en `.tmp/` (incluyendo `.tmp/swap_*`), que se limpian automáticamente al finalizar o manualmente desde **Ajustes → Almacenamiento**.
 - Registro técnico de diagnóstico local (sin historial de búsqueda ni datos personales), exportable y borrable manualmente desde **Ajustes → Acerca de YtDw**.
+
+La auditoría y reparación de metadatos o portadas cruzadas lee únicamente los archivos físicos locales y la base de datos local sin enviar datos a terceros.
 
 ## 3. Consultas de red bajo demanda
 
 YtDw realiza peticiones directas y sin servidores intermediarios únicamente cuando tú inicias una acción o verificas actualizaciones:
 
-- **YouTube / oEmbed / yt-dlp** (`youtube.com`, `i.ytimg.com`, `suggestqueries.google.com`): búsqueda, autocompletado, metadatos, stream directo, descarga y miniaturas.
+- **YouTube / oEmbed / yt-dlp** (`youtube.com`, `i.ytimg.com`, `suggestqueries.google.com`): búsqueda, autocompletado, metadatos, stream directo, descarga, miniaturas, preescucha y descarga directa desde la fuente elegida por el usuario al usar **Cambiar versión** o **Clip Studio**.
 - **Spotify público y portadas** (`open.spotify.com`, `spotify.link`, `spoti.fi`, `itunes.apple.com`): resolución de metadatos públicos y portadas HD cuando importas o sincronizas una playlist de Spotify sin requerir cuenta ni API key.
-- **Letras sincronizadas** (`lrclib.net`): consulta opcional bajo demanda cuando abres el panel de letras de una canción que aún no tiene `.lrc` local o registro en caché.
-- **Actualizaciones de la app y motor** (`api.github.com`, `github.com`): verificación periódica o manual de nuevas versiones de `YtDw` (con validación SHA-256 y de certificado de firma) y del binario `yt-dlp`.
+- **Letras sincronizadas** (`lrclib.net`): consulta opcional bajo demanda cuando abres el panel de letras de una canción que aún no tiene `.lrc` local o registro en caché, o cuando ejecutas el escáner bajo demanda de letras faltantes.
+- **Actualizaciones de la app y motor** (`api.github.com`, `github.com`): verificación periódica o manual de nuevas versiones de `YtDw` (con validación obligatoria SHA-256 y de certificado de firma del APK) y del binario `yt-dlp`.
 
 ## 4. Sincronización opcional con Google Drive (`appDataFolder`)
 
