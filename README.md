@@ -44,7 +44,7 @@ Most Android downloaders stop at saving loose files, while cloud-first players l
 2. **Via Obtainium:** tap [**Obtainium**](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Cesahz/YtDw) to track and update YtDw directly from GitHub Releases without third-party stores.
 3. **In-app updater:** open **Ajustes → Actualizaciones → Buscar actualización**; when a `.ydelta` patch exists for your installed version, only the diff is downloaded and verified against both SHA-256 and the signing certificate before installation.
 
-> **Interface language:** The Android app UI is currently available in universal Spanish. Community localization contributions (PRs extracting strings to Android resources) are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Interface language & flavors:** Stable `v0.5.4` ships in universal Spanish with optional Google Drive sync. The **`v1.0.0-rc.1` pre-release on `develop`** introduces full **`English` / `Español`** live UI switching, a pure **`foss`** APK flavor without Google Play Services, flavor-aware OTA updates, and bilingual Fastlane metadata — see [v1.0.0-rc.1 notes](docs/releases/v1.0.0-rc.1.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared player controls & content descriptions -->
+    <string name="player_cd_minimize">Minimizar</string>
+    <string name="player_cd_close">Cerrar reproductor</string>
+    <string name="player_cd_play">Reproducir</string>
+    <string name="player_cd_pause">Pausar</string>
+    <string name="player_cd_next">Siguiente</string>
+    <string name="player_cd_previous">Anterior</string>
+    <string name="player_cd_next_related">Siguiente relacionado</string>
+    <string name="player_cd_replay_10">Retroceder 10 segundos</string>
+    <string name="player_cd_forward_10">Adelantar 10 segundos</string>
+    <string name="player_cd_fullscreen">Pantalla completa</string>
+    <string name="player_cd_fullscreen_exit">Salir de pantalla completa</string>
+    <string name="player_cd_more_options">Más opciones de pista</string>
+    <string name="player_cd_shuffle">Modo aleatorio</string>
+    <string name="player_cd_repeat">Repetición</string>
+    <string name="player_cd_queue">Cola de reproducción</string>
+    <string name="player_cd_eq_speed">Ecualizador y velocidad</string>
+    <string name="player_cd_sleep_timer">Temporizador de apagado</string>
+    <string name="player_cd_favorite_add">Añadir a Favoritas</string>
+    <string name="player_cd_favorite_remove">Quitar de Favoritas</string>
+    <string name="player_cd_show_cover">Ver portada</string>
+    <string name="player_cd_show_lyrics">Ver letras</string>
+    <string name="player_cd_drag_reorder">Arrastrar para reordenar</string>
+    <string name="player_cd_move_up">Subir en la cola</string>
+    <string name="player_cd_move_down">Bajar en la cola</string>
+    <string name="player_cd_cover">Portada</string>
+    <string name="player_cd_local_cover">Portada local</string>
+
+    <!-- Common player labels -->
+    <string name="player_action_new_feminine">Nueva</string>
+    <string name="player_status_active_f">Activa</string>
+    <string name="player_status_active_m">Activo</string>
+    <string name="player_local_vault">Bóveda local</string>
+    <string name="player_source_youtube">YouTube</string>
+    <string name="player_loading_stream">Cargando stream...</string>
+    <string name="player_connecting_stream">Conectando con el stream...</string>
+    <string name="player_connecting_audio">Conectando audio...</string>
+    <string name="player_stage_playing_vault">REPRODUCIENDO DESDE BÓVEDA</string>
+    <string name="player_stage_online_audio">SOLO AUDIO EN LÍNEA</string>
+
+    <!-- Player queue -->
+    <string name="player_queue_title_count">Cola de reproducción (%1$d)</string>
+    <string name="player_queue_drag_hint">Arrastra para ordenar</string>
+    <string name="player_queue_now_playing">Reproduciendo ahora • %1$s</string>
+
+    <!-- Streaming quality sheet -->
+    <string name="player_quality_title">Calidad de reproducción</string>
+    <string name="player_quality_label_full_hd">%1$dp • Full HD</string>
+    <string name="player_quality_label_hd">%1$dp • HD (recomendada)</string>
+    <string name="player_quality_label_sd">%1$dp • Estándar</string>
+    <string name="player_quality_label_saver">%1$dp • Ahorro de datos</string>
+
+    <!-- Action pills -->
+    <string name="player_pill_quality">Calidad %1$dp</string>
+    <string name="player_pill_download">Descargar</string>
+    <string name="player_pill_trim_clip">Recortar clip</string>
+    <string name="player_pill_watch_video">Ver video</string>
+    <string name="player_pill_speed">Velocidad %1$s</string>
+    <string name="player_pill_options">Opciones</string>
+    <string name="player_pill_shuffle_on">Aleatorio: Sí</string>
+    <string name="player_pill_shuffle_off">Aleatorio</string>
+    <string name="player_pill_repeat_off">Repetir: No</string>
+    <string name="player_pill_repeat_all">Repetir: Todo</string>
+    <string name="player_pill_repeat_one">Repetir: Uno</string>
+    <string name="player_up_next">A continuación</string>
+    <string name="player_seek_back_seconds">-%1$d s</string>
+    <string name="player_seek_forward_seconds">+%1$d s</string>
+
+    <!-- Download options sheet -->
+    <string name="player_download_sheet_title">Guardar en Bóveda</string>
+    <string name="player_download_format">Formato</string>
+    <string name="player_download_audio_quality">Calidad de audio</string>
+    <string name="player_download_resolution">Resolución</string>
+    <string name="player_download_folder">Carpeta</string>
+    <string name="player_download_new_folder_hint">Nombre de la nueva carpeta</string>
+    <string name="player_download_now">Descargar ahora</string>
+    <string name="player_download_clip_only">Recortar solo un clip</string>
+
+    <!-- Sleep timer -->
+    <string name="player_sleep_title">Temporizador de apagado</string>
+    <string name="player_sleep_compact_off">Temporizador</string>
+    <string name="player_sleep_compact_end">Fin de pista</string>
+    <string name="player_sleep_compact_countdown">Apagado %1$s</string>
+    <string name="player_sleep_chip_end">Fin</string>
+    <string name="player_sleep_status_off">Pausa automática con desvanecimiento suave de audio</string>
+    <string name="player_sleep_status_end">Activo • Se pausará al finalizar esta pista</string>
+    <string name="player_sleep_status_countdown">Activo • Se pausará en %1$s</string>
+    <string name="player_sleep_extend_5">+5 min</string>
+    <string name="player_sleep_disable">Desactivar</string>
+    <string name="player_sleep_end_of_track">Al finalizar esta pista</string>
+    <string name="player_sleep_minutes">%1$d min</string>
+    <string name="player_sleep_custom">Personalizado</string>
+    <string name="player_sleep_cd_minus_5">Restar 5 minutos</string>
+    <string name="player_sleep_cd_plus_5">Sumar 5 minutos</string>
+    <string name="player_sleep_enable">Activar</string>
+
+    <!-- Audio tools & speed sheets -->
+    <string name="player_audio_tools_title">Audio y ecualizador</string>
+    <string name="player_playback_speed_title">Velocidad de reproducción</string>
+    <string name="player_crossfade_title">Transición suave entre pistas</string>
+    <string name="player_crossfade_off">Desactivado</string>
+    <string name="player_crossfade_seconds">%1$d s</string>
+    <string name="player_eq_builtin_title">Ecualizador integrado</string>
+    <string name="player_eq_system">EQ del sistema</string>
+    <string name="player_speed_normal">1x • Normal</string>
+
+    <!-- Offline track options sheet -->
+    <string name="player_offline_external_subtitle">Reproducción externa (sin guardar en Bóveda)</string>
+    <string name="player_offline_current_folder">Carpeta actual: %1$s</string>
+    <string name="player_offline_save_vault_subtitle">Copia este archivo a tu Bóveda (carpeta General) para conservarlo</string>
+    <string name="player_offline_favorite_subtitle">Sin duplicar el archivo en disco</string>
+    <string name="player_offline_add_playlist">Añadir a playlist</string>
+    <string name="player_offline_add_playlist_subtitle">Incluir en varias playlists sin copiar el archivo</string>
+    <string name="player_offline_pick_playlist">Elegir playlist virtual</string>
+    <string name="player_offline_playlist_name_hint">Nombre de la playlist</string>
+    <string name="player_offline_empty_playlists">Crea tu primera playlist virtual arriba.</string>
+    <string name="player_offline_change_version">Cambiar versión</string>
+    <string name="player_offline_change_version_subtitle">Buscar, preescuchar y reemplazar el audio sin perder tus playlists</string>
+    <string name="player_offline_trim_subtitle">Abrir editor visual sin tapar la vista previa</string>
+    <string name="player_offline_share">Compartir archivo</string>
+    <string name="player_offline_share_subtitle">Enviar pista a otras aplicaciones</string>
+    <string name="player_offline_move">Mover a otra carpeta</string>
+    <string name="player_offline_move_current">Actual: %1$s</string>
+    <string name="player_offline_move_pick_subtitle">Elegir carpeta destino</string>
+    <string name="player_offline_move_select">Selecciona carpeta destino</string>
+    <string name="player_offline_move_empty">Crea una nueva carpeta para mover este archivo.</string>
+    <string name="player_offline_details">Detalles del archivo</string>
+    <string name="player_offline_details_external_subtitle">Duración y origen externo</string>
+    <string name="player_offline_details_local_subtitle">Tamaño, duración y ubicación en Bóveda</string>
+    <string name="player_offline_detail_file">Archivo: %1$s</string>
+    <string name="player_offline_detail_origin_external">Origen: Archivo externo (sin guardar en Bóveda)</string>
+    <string name="player_offline_detail_folder">Carpeta: %1$s</string>
+    <string name="player_offline_folder_root">Raíz</string>
+    <string name="player_offline_detail_size">Tamaño: %1$s</string>
+    <string name="player_offline_detail_duration">Duración: %1$s</string>
+    <string name="player_offline_detail_location">Ubicación: %1$s</string>
+    <string name="player_offline_unavailable">No disponible</string>
+    <string name="player_share_file">Compartir archivo</string>
+    <string name="player_share_failed">No se pudo compartir este archivo</string>
+
+    <!-- Lyrics -->
+    <string name="player_lyrics_edit_title">Editar o pegar letra</string>
+    <string name="player_lyrics_edit_help">Compatible con texto plano o formato sincronizado .lrc ([mm:ss.xx] línea). Se guarda en caché sin conexión.</string>
+    <string name="player_lyrics_edit_placeholder">[00:12.00] Escribe o pega la letra aquí...</string>
+    <string name="player_lyrics_label">Letras</string>
+    <string name="player_lyrics_header_pick">Elegir versión de letra</string>
+    <string name="player_lyrics_header_sync">Ajustar sincronización en vivo</string>
+    <string name="player_lyrics_header_default">%1$s • Toca para ver portada</string>
+    <string name="player_lyrics_cd_sync">Sincronizar tiempo de letra</string>
+    <string name="player_lyrics_cd_pick_other">Elegir otra letra</string>
+    <string name="player_lyrics_cd_search">Buscar letra</string>
+    <string name="player_lyrics_cd_edit">Editar letra</string>
+    <string name="player_lyrics_searching_versions">Buscando versiones disponibles...</string>
+    <string name="player_lyrics_no_candidates">No se encontraron candidatos para esta pista</string>
+    <string name="player_lyrics_paste">Pegar letra</string>
+    <string name="player_lyrics_type_synced">Sincronizada</string>
+    <string name="player_lyrics_type_plain">Texto</string>
+    <string name="player_lyrics_searching">Buscando letras...</string>
+    <string name="player_lyrics_offset_earlier">%1$s s • Letra antes</string>
+    <string name="player_lyrics_offset_later">+%1$s s • Letra después</string>
+    <string name="player_lyrics_offset_zero">0,0 s • Desliza para ajustar en vivo</string>
+    <string name="player_lyrics_step_minus_05">-0,5s</string>
+    <string name="player_lyrics_step_minus_01">-0,1s</string>
+    <string name="player_lyrics_step_plus_01">+0,1s</string>
+    <string name="player_lyrics_step_plus_05">+0,5s</string>
+    <string name="player_lyrics_unavailable">Sin letra disponible</string>
+    <string name="player_lyrics_pick_version">Elegir versión</string>
+
+    <!-- Clip Studio (ClipTrimmerBottomSheet) -->
+    <string name="player_clip_cd_close">Cerrar editor de clips</string>
+    <string name="player_clip_title">Recortar clip</string>
+    <string name="player_clip_cd_pause_preview">Pausar vista previa</string>
+    <string name="player_clip_cd_play_preview">Reproducir vista previa</string>
+    <string name="player_clip_loop_badge">Bucle %1$s–%2$s</string>
+    <string name="player_clip_looping_hint">Reproduciendo corte en bucle (%1$s – %2$s)</string>
+    <string name="player_clip_scrub_hint">Toca la línea de tiempo o las manijas para escuchar el punto exacto</string>
+    <string name="player_clip_at_time">En %1$s</string>
+    <string name="player_clip_duration">Duración %1$s</string>
+    <string name="player_clip_start_here">Inicio aquí</string>
+    <string name="player_clip_end_here">Fin aquí</string>
+    <string name="player_clip_start">Inicio</string>
+    <string name="player_clip_end">Fin</string>
+    <string name="player_clip_loop_stop">Detener prueba de corte</string>
+    <string name="player_clip_loop_start">Probar corte en bucle</string>
+    <string name="player_clip_name_label">Nombre del clip (opcional)</string>
+    <string name="player_clip_name_placeholder">Se guardará en Clips</string>
+    <string name="player_clip_exact_title">Corte exacto</string>
+    <string name="player_clip_exact_subtitle_long">Recodifica al segundo exacto (puede tardar más en clips &gt; 5 min)</string>
+    <string name="player_clip_exact_subtitle_short">Mayor precisión al segundo (por defecto usa corte rápido sin recodificar)</string>
+    <string name="player_clip_keep_original_title">Conservar archivo original</string>
+    <string name="player_clip_keep_original_subtitle">Si lo desactivas, el original se elimina solo tras verificar el clip</string>
+    <string name="player_clip_cta_vault">Crear clip en Bóveda</string>
+    <string name="player_clip_cta_download">Descargar clip</string>
+
+    <!-- Active transfer bar (VaultComponents) -->
+    <string name="player_transfer_eta">Restante: %1$s</string>
+    <string name="player_transfer_downloading_count">Descargando (%1$d)</string>
+    <string name="player_transfer_downloading">Descargando</string>
+    <string name="player_transfer_preparing">Preparando...</string>
+    <string name="player_transfer_preparing_download">Preparando descarga...</string>
+    <string name="player_transfer_fetching_title">Obteniendo título...</string>
+    <string name="player_transfer_cd_expand">Expandir descargas</string>
+    <string name="player_transfer_cd_collapse">Contraer descargas</string>
+    <string name="player_transfer_more_queued">+%1$d tarea(s) más en cola</string>
+    <string name="player_transfer_active_download">Descarga activa</string>
+    <string name="player_transfer_view_queue">Ver cola</string>
+</resources>

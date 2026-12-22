@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Storage filter & permissions -->
+    <string name="vm_min_duration_disabled">Filtro de duración mínima desactivado</string>
+    <string name="vm_min_duration_enabled">Ocultando audios externos menores a %1$ds</string>
+    <string name="vm_storage_permission_required_download">Concede permiso de almacenamiento para descargar en tu Bóveda</string>
+    <string name="vm_storage_permission_revoked">Permiso de almacenamiento revocado. Actívalo para acceder a tu Bóveda.</string>
+
+    <!-- Quick share -->
+    <string name="vm_share_links_captured">%1$d enlace(s) capturado(s) desde Compartir</string>
+    <string name="vm_share_audio_queued">Audio enviado a la cola (%1$s)</string>
+    <string name="vm_share_video_queued">Video enviado a la cola (%1$s)</string>
+
+    <!-- Lyrics -->
+    <string name="vm_lyrics_no_alternatives">No se encontraron versiones alternativas de letra</string>
+    <string name="vm_lyrics_updated">Letra actualizada: %1$s</string>
+    <string name="vm_lyrics_saved_cache">Letra guardada en caché local</string>
+    <string name="vm_lyrics_removed">Letra eliminada</string>
+    <string name="vm_lyrics_sync_saved">Sincronización guardada (%1$s)</string>
+
+    <!-- Updates & repository -->
+    <string name="vm_repo_invalid_format">Formato inválido. Usa usuario/repositorio</string>
+    <string name="vm_repo_updated">Repositorio actualizado a %1$s</string>
+    <string name="vm_cache_cleared">Caché liberada: %1$s MB</string>
+    <string name="vm_cache_empty">Sin residuos temporales que limpiar</string>
+    <string name="vm_update_download_failed">No se pudo descargar la actualización</string>
+    <string name="vm_engine_updated">Motor actualizado a %1$s</string>
+    <string name="vm_engine_update_failed">Error al actualizar: %1$s</string>
+    <string name="vm_repair_split_summary">Reparación: %1$d unidos, %2$d errores</string>
+
+    <!-- Links & downloads -->
+    <string name="vm_links_invalid">No se detectaron enlaces http/https válidos</string>
+    <string name="vm_twitch_live_notice">Este enlace es un directo en vivo de Twitch.</string>
+    <string name="vm_tasks_enqueued">%1$d tarea(s) enviada(s) a la cola</string>
+    <string name="vm_added_to_queue">Añadido a la cola: %1$s</string>
+    <string name="vm_downloading_audio">Descargando audio: %1$s</string>
+    <string name="vm_downloading_video">Descargando video: %1$s</string>
+    <string name="vm_retry_same_task">Reintentando en la misma tarea</string>
+    <string name="vm_retry_failed_count">Reintentando %1$d descarga(s) fallida(s)</string>
+    <string name="vm_retry_failed_none">No hay descargas fallidas para reintentar</string>
+
+    <!-- Clips -->
+    <string name="vm_clip_missing_source_url">No se encontró el enlace original del video para recortar</string>
+    <string name="vm_clip_queued">Clip enviado a la cola (%1$s)</string>
+    <string name="vm_clip_already_queued">Este clip ya está en la cola de descargas</string>
+    <string name="vm_clip_trimming">Recortando clip...</string>
+    <string name="vm_clip_saved">Clip guardado: %1$s</string>
+    <string name="vm_clip_trim_failed">No se pudo recortar: %1$s</string>
+    <string name="vm_ffmpeg_error">error de FFmpeg</string>
+
+    <!-- Diagnostics -->
+    <string name="vm_diagnostics_cleared">Registro de diagnóstico limpiado</string>
+    <string name="vm_diagnostics_clear_failed">No se pudo limpiar el registro de diagnóstico</string>
+
+    <!-- Duplicate conflicts -->
+    <string name="vm_dup_copied_local">%1$d archivo(s) copiado(s) localmente sin descargar</string>
+    <string name="vm_dup_moved_local">%1$d archivo(s) movido(s) a la carpeta destino</string>
+    <string name="vm_dup_redownloaded">%1$d archivo(s) enviado(s) a descargar de nuevo</string>
+    <string name="vm_dup_skipped">%1$d duplicado(s) omitido(s)</string>
+
+    <!-- Player -->
+    <string name="vm_player_shuffle_count">Reproducción aleatoria (%1$d pistas)</string>
+    <string name="vm_sleep_timer_minutes">Apagado programado en %1$d min</string>
+    <string name="vm_sleep_timer_extended">Temporizador extendido +%1$d min</string>
+    <string name="vm_sleep_timer_end_track">Se pausará al finalizar esta pista</string>
+    <string name="vm_sleep_timer_off">Temporizador desactivado</string>
+    <string name="vm_equalizer_set">Ecualizador: %1$s</string>
+    <string name="vm_crossfade_off">Transición suave desactivada</string>
+    <string name="vm_crossfade_set">Transición suave: %1$ds</string>
+    <string name="vm_play_next_single">Se reproducirá a continuación</string>
+    <string name="vm_play_next_multi">%1$d pista(s) añadidas a continuación</string>
+    <string name="vm_enqueue_single">Añadido a la cola de reproducción</string>
+    <string name="vm_enqueue_multi">%1$d pista(s) añadidas a la cola</string>
+    <string name="vm_opening_vault_locate">Abriendo Bóveda para localizar el archivo</string>
+
+    <!-- Favorites & playlists -->
+    <string name="vm_fav_added">Añadida a Favoritas</string>
+    <string name="vm_fav_removed">Quitada de Favoritas</string>
+    <string name="vm_playlist_created">Playlist \'%1$s\' creada</string>
+    <string name="vm_playlist_renamed">Playlist renombrada a \'%1$s\'</string>
+    <string name="vm_playlist_deleted">Playlist eliminada (tus archivos siguen intactos)</string>
+    <string name="vm_playlist_tracks_added">%1$d pista(s) añadida(s) a la playlist</string>
+    <string name="vm_playlist_tracks_already_present">Las pistas ya estaban en esta playlist</string>
+    <string name="vm_playlist_no_tracks">Esta playlist no tiene pistas disponibles</string>
+    <string name="vm_playlist_playing_shuffle">Aleatorio: %1$s (%2$d)</string>
+    <string name="vm_playlist_playing">Reproduciendo %1$s (%2$d)</string>
+    <string name="vm_playlist_exported">Exportada como %1$s</string>
+    <string name="vm_playlist_export_failed">No se pudo exportar la playlist</string>
+
+    <!-- Local folders & transfers -->
+    <string name="vm_folder_unavailable">La carpeta seleccionada no está disponible</string>
+    <string name="vm_folder_local_default">Carpeta local</string>
+    <string name="vm_folder_linked">Carpeta \'%1$s\' vinculada sin duplicar archivos</string>
+    <string name="vm_folders_none_available">Ninguna de las carpetas seleccionadas está disponible</string>
+    <string name="vm_folders_linked_multi">%1$d carpetas vinculadas sin duplicar archivos</string>
+    <string name="vm_folder_uri_unreadable">No se pudo leer la ruta de esa carpeta (usa almacenamiento interno)</string>
+    <string name="vm_folder_unlinked">Carpeta desvinculada (tus archivos locales siguen intactos)</string>
+    <string name="vm_files_imported">%1$d archivo(s) importado(s) en \'%2$s\'</string>
+    <string name="vm_files_import_none">No se pudo importar ningún archivo</string>
+    <string name="vm_transfer_verb_moved">movido(s)</string>
+    <string name="vm_transfer_verb_copied">copiado(s)</string>
+    <string name="vm_transfer_moved_copied">%1$d archivo(s) %2$s a \'%3$s\'</string>
+    <string name="vm_transfer_consolidated">%1$d ya existía(n) en \'%2$s\' (consolidado)</string>
+    <string name="vm_transfer_skipped_other_folder">%1$d omitido(s): ya existe(n) en otra carpeta (usa Copiar para duplicar)</string>
+    <string name="vm_transfer_skipped_duplicates">%1$d duplicado(s) omitido(s)</string>
+    <string name="vm_transfer_failed">No se pudo completar el traslado a \'%1$s\'</string>
+    <string name="vm_transfer_no_changes">Sin cambios: los archivos ya estaban en \'%1$s\'</string>
+
+    <!-- Metadata & covers -->
+    <string name="vm_info_updated">Información actualizada</string>
+    <string name="vm_cover_read_failed">No se pudo leer la imagen seleccionada</string>
+    <string name="vm_cover_custom_saved">Portada personalizada guardada</string>
+    <string name="vm_cover_original_restored">Portada original restaurada</string>
+
+    <!-- Vault management -->
+    <string name="vm_folder_ready">Carpeta \'%1$s\' lista</string>
+    <string name="vm_folder_invalid_name">Nombre de carpeta inválido</string>
+    <string name="vm_playing_selection">Reproduciendo %1$d archivo(s) seleccionados</string>
+    <string name="vm_folder_renamed">Carpeta renombrada a \"%1$s\"</string>
+    <string name="vm_folder_rename_failed">No se pudo renombrar la carpeta</string>
+    <string name="vm_metadata_cleaned">%1$d pista(s) limpiadas en metadatos de Bóveda</string>
+    <string name="vm_semantic_dup_none">No se encontraron duplicados similares por título y duración</string>
+    <string name="vm_semantic_dup_found">%1$d grupo(s) de canciones similares detectado(s)</string>
+    <string name="vm_file_deleted_named">Archivo eliminado: %1$s</string>
+    <string name="vm_file_delete_failed">No se pudo eliminar el archivo</string>
+    <string name="vm_folder_general_protected">La carpeta General es predeterminada y no se puede eliminar</string>
+    <string name="vm_folder_deleted_moved">Carpeta \'%1$s\' eliminada • contenido movido a General</string>
+    <string name="vm_folder_deleted_with_files">Carpeta \'%1$s\' y %2$d archivo(s) eliminados</string>
+    <string name="vm_folder_deleted">Carpeta \'%1$s\' eliminada</string>
+    <string name="vm_folder_delete_failed">No se pudo eliminar la carpeta \'%1$s\'</string>
+    <string name="vm_dup_clean_none">No hay duplicados por limpiar en %1$s</string>
+    <string name="vm_dup_cleaning">Limpiando %1$d duplicado(s)...</string>
+    <string name="vm_dup_cleaned">%1$d copia(s) duplicada(s) eliminada(s) (%2$s liberados • originales intactos)</string>
+    <string name="vm_dup_clean_none_found">No se encontraron copias eliminables en %1$s</string>
+    <string name="vm_file_deleted">Archivo eliminado</string>
+    <string name="vm_files_deleted_count">%1$d archivo(s) eliminado(s)</string>
+    <string name="vm_delete_failed">No se pudo eliminar</string>
+    <string name="vm_m3u8_rebuilt">Playlists .m3u8 actualizadas</string>
+
+    <!-- Preview & version swap -->
+    <string name="vm_preview_candidate_failed">No se pudo preescuchar este candidato</string>
+    <string name="vm_preview_audio_failed">No se pudo reproducir la vista previa de audio</string>
+    <string name="vm_preview_version_failed">No se pudo preescuchar esta versión</string>
+    <string name="vm_swap_already_running">Ya hay un reemplazo en curso para esta canción</string>
+    <string name="vm_swap_downloading">Descargando nueva versión de «%1$s» en Cola...</string>
+    <string name="vm_swap_missing_file">No se encontró el archivo descargado; la pista original sigue intacta</string>
+    <string name="vm_swap_dest_unavailable">No se pudo acceder a la carpeta destino; la pista original sigue intacta</string>
+    <string name="vm_swap_copy_failed">No se pudo copiar la nueva versión; la pista original sigue intacta</string>
+    <string name="vm_swap_finalize_failed">No se pudo finalizar el reemplazo de archivo</string>
+    <string name="vm_swap_replaced_named">Versión reemplazada: %1$s</string>
+    <string name="vm_swap_replaced">Versión reemplazada</string>
+
+    <!-- Importer & playlist sync -->
+    <string name="vm_import_enqueued_and_skipped">Encolado(s) %1$d audio(s) (%2$d ya estaban en Cola)</string>
+    <string name="vm_import_playlist_mixed">Playlist \'%1$s\': %2$d de Bóveda + %3$d audio(s) en cola</string>
+    <string name="vm_import_playlist_downloading">Descargando %1$d audio(s) para playlist \'%2$s\'</string>
+    <string name="vm_import_all_in_queue">Las %1$d pista(s) ya están en la cola de descargas</string>
+    <string name="vm_import_playlist_vault_only">Playlist \'%1$s\' creada con %2$d pista(s) de tu Bóveda</string>
+    <string name="vm_sync_paste_source">Pega el enlace o importa el .csv actualizado de \'%1$s\' para añadir canciones nuevas</string>
+    <string name="vm_sync_up_to_date">\'%1$s\' ya está al día (sin canciones nuevas)</string>
+    <string name="vm_sync_no_new_with_missing">Sin canciones nuevas • %1$d pista(s) ya no están en origen pero siguen intactas en local</string>
+    <string name="vm_sync_missing_notice"> • %1$d pista(s) desaparecieron en origen pero se conservan intactas en tu teléfono.</string>
+    <string name="vm_sync_note">Sincronización: %1$d pista(s) nueva(s) encontrada(s)%2$s</string>
+
+    <!-- Add-on scanners & repair -->
+    <string name="vm_covers_all_present">Todas tus canciones identificadas ya tienen portada</string>
+    <string name="vm_covers_recovered">%1$d portada(s) HD recuperada(s) para tu Bóveda</string>
+    <string name="vm_covers_none_found">No se encontraron portadas nuevas para las pistas faltantes</string>
+    <string name="vm_lyrics_all_present">Todas tus canciones identificadas ya tienen letra guardada</string>
+    <string name="vm_lyrics_recovered">%1$d letra(s) verificada(s) guardada(s) en tu Bóveda</string>
+    <string name="vm_lyrics_none_found">No se encontraron coincidencias exactas nuevas de letras</string>
+    <string name="vm_metadata_repaired">Se restauraron %1$d pista(s) con nombre o portada cruzada</string>
+    <string name="vm_metadata_no_crossed">Tu biblioteca no presenta nombres ni portadas cruzadas</string>
+
+    <!-- Ephemeral save -->
+    <string name="vm_ephemeral_saved">Guardado en Bóveda (%1$s)</string>
+    <string name="vm_ephemeral_save_failed">No se pudo guardar el archivo en la Bóveda</string>
+
+    <!-- Cloud sync & backup -->
+    <string name="vm_drive_consent_failed">No se pudo completar el acceso a Google Drive</string>
+    <string name="vm_drive_dialog_error">No se pudo abrir el diálogo de Google: %1$s</string>
+    <string name="vm_drive_dialog_error_fallback">revisa Google Play Services</string>
+    <string name="vm_drive_first_upload">Respaldo inicial subido</string>
+    <string name="vm_drive_synced">Sincronizado con Drive</string>
+    <string name="vm_drive_sync_summary">%1$s: %2$d playlist(s), %3$d escuchas y %4$d letra(s)</string>
+    <string name="vm_drive_sync_failed">Error al sincronizar con Google Drive</string>
+    <string name="vm_drive_disconnected">Cuenta de Google Drive desvinculada de este dispositivo</string>
+    <string name="vm_backup_saved">Respaldo guardado: %1$d playlist(s), %2$d metadatos y %3$d letra(s)</string>
+    <string name="vm_backup_export_failed">Error al exportar respaldo: %1$s</string>
+    <string name="vm_backup_restored">Respaldo restaurado: %1$d playlist(s), %2$d metadatos y %3$d letra(s)</string>
+    <string name="vm_backup_import_failed">Error al importar respaldo: %1$s</string>
+</resources>

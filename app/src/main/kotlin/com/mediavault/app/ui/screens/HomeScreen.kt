@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +85,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.mediavault.app.R
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.engine.EnginePhase
 import com.mediavault.app.engine.EngineState
@@ -198,20 +200,28 @@ fun HomeScreen(
     }
 
     val (statusDotColor, statusPillLabel) = when (engineState.phase) {
-        EnginePhase.READY -> StatusSuccess to "Listo"
-        EnginePhase.INITIALIZING, EnginePhase.UNINITIALIZED -> StatusQueued to "Preparando"
-        EnginePhase.UPDATING -> StatusDownloading to "Actualizando"
-        EnginePhase.ERROR -> StatusError to "Revisar"
+        EnginePhase.READY -> StatusSuccess to stringResource(R.string.hq_home_status_ready)
+        EnginePhase.INITIALIZING, EnginePhase.UNINITIALIZED -> StatusQueued to stringResource(R.string.hq_home_status_preparing)
+        EnginePhase.UPDATING -> StatusDownloading to stringResource(R.string.hq_home_status_updating)
+        EnginePhase.ERROR -> StatusError to stringResource(R.string.hq_home_status_review)
     }
 
-    val optionsSummary = remember(config) {
-        val folderText = config.customFolder ?: "Automático"
-        if (config.mode == MediaMode.AUDIO) {
-            "${config.audioFormat.extension.uppercase()} • ${config.audioBitrate.kbps} kbps • $folderText"
-        } else {
-            val q = config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máxima"
-            "$q MP4 • $folderText"
-        }
+    val autoLabel = stringResource(R.string.common_mode_auto)
+    val maxQualityLabel = stringResource(R.string.common_quality_max)
+    val optionsSummary = if (config.mode == MediaMode.AUDIO) {
+        stringResource(
+            R.string.hq_home_options_summary_audio,
+            config.audioFormat.extension.uppercase(),
+            config.audioBitrate.kbps,
+            config.customFolder ?: autoLabel
+        )
+    } else {
+        val q = config.videoQuality.maxHeight?.let { "${it}p" } ?: maxQualityLabel
+        stringResource(
+            R.string.hq_home_options_summary_video,
+            q,
+            config.customFolder ?: autoLabel
+        )
     }
 
     Column(
@@ -281,15 +291,21 @@ fun HomeScreen(
             val releaseTag = appUpdateState.release?.tagName.orEmpty()
             StatusBanner(
                 color = MaterialTheme.colorScheme.primary,
-                title = "Nueva versión $releaseTag",
+                title = stringResource(R.string.hq_home_update_banner_title, releaseTag),
                 detail = if (appUpdateState.phase == AppUpdatePhase.READY_TO_INSTALL) {
-                    "Descargada y lista para instalar."
+                    stringResource(R.string.hq_home_update_banner_ready)
                 } else {
-                    "Actualiza YtDw directamente desde la aplicación."
+                    stringResource(R.string.hq_home_update_banner_available)
                 },
                 action = {
                     FilledTonalButton(onClick = onOpenUpdates) {
-                        Text(if (appUpdateState.phase == AppUpdatePhase.READY_TO_INSTALL) "Instalar" else "Ver")
+                        Text(
+                            if (appUpdateState.phase == AppUpdatePhase.READY_TO_INSTALL) {
+                                stringResource(R.string.hq_home_update_banner_install)
+                            } else {
+                                stringResource(R.string.hq_home_update_banner_view)
+                            }
+                        )
                     }
                 }
             )
@@ -299,11 +315,11 @@ fun HomeScreen(
         if (!hasStoragePermission) {
             StatusBanner(
                 color = StatusQueued,
-                title = "Permiso de almacenamiento",
-                detail = "Habilita el acceso al almacenamiento para guardar tus descargas en Download/YtDw.",
+                title = stringResource(R.string.hq_home_perm_banner_title),
+                detail = stringResource(R.string.hq_home_perm_banner_detail),
                 action = {
                     FilledTonalButton(onClick = onRequestStoragePermission) {
-                        Text("Permitir")
+                        Text(stringResource(R.string.hq_home_perm_banner_allow))
                     }
                 }
             )
@@ -311,7 +327,7 @@ fun HomeScreen(
 
         // Tarjeta 1: Buscador nativo de YouTube + vista previa y reproducción inmediata
         SectionCard(
-            title = "Buscar en YouTube",
+            title = stringResource(R.string.hq_home_search_card_title),
             icon = Icons.Rounded.Search,
             trailing = if (searchResults.isNotEmpty() || searchQuery.isNotEmpty()) {
                 {
@@ -321,7 +337,7 @@ fun HomeScreen(
                             onClearSearch()
                         }
                     ) {
-                        Text("Limpiar")
+                        Text(stringResource(R.string.hq_action_clear))
                     }
                 }
             } else null
@@ -331,7 +347,7 @@ fun HomeScreen(
                 onValueChange = onSearchQueryChange,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                placeholder = { Text("Canción, artista o video...") },
+                placeholder = { Text(stringResource(R.string.hq_home_search_placeholder)) },
                 shape = MaterialTheme.shapes.medium,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
@@ -355,7 +371,10 @@ fun HomeScreen(
                                     onClearSearch()
                                 }
                             ) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Limpiar búsqueda")
+                                Icon(
+                                    Icons.Rounded.Clear,
+                                    contentDescription = stringResource(R.string.common_action_clear_search)
+                                )
                             }
                         }
                         IconButton(
@@ -367,7 +386,7 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
-                                contentDescription = "Buscar",
+                                contentDescription = stringResource(R.string.common_action_search),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -380,7 +399,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
                 AssistChip(
                     onClick = onMoveSearchToLinks,
-                    label = { Text("Detectamos un enlace • Mover a Enlace directo") },
+                    label = { Text(stringResource(R.string.hq_home_search_detected_link_chip)) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Link,
@@ -438,7 +457,7 @@ fun HomeScreen(
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.NorthWest,
-                                    contentDescription = "Completar búsqueda",
+                                    contentDescription = stringResource(R.string.hq_home_search_complete_cd),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                     modifier = Modifier
                                         .size(16.dp)
@@ -469,13 +488,13 @@ fun HomeScreen(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Recientes",
+                            text = stringResource(R.string.hq_home_search_recent_label),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        text = "Borrar",
+                        text = stringResource(R.string.hq_home_search_recent_clear),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable(onClick = onClearRecentSearches)
@@ -528,7 +547,7 @@ fun HomeScreen(
             if (searchResults.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Toca un resultado para reproducirlo o el botón lateral para descargar",
+                    text = stringResource(R.string.hq_home_search_results_hint),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -558,7 +577,7 @@ fun HomeScreen(
 
         // Tarjeta 2: Enlace directo, lote o lista de reproducción
         SectionCard(
-            title = "Enlace directo o playlist",
+            title = stringResource(R.string.hq_home_link_card_title),
             icon = if (hasPlaylistUrl) Icons.AutoMirrored.Rounded.PlaylistPlay else Icons.Rounded.Link
         ) {
             OutlinedTextField(
@@ -568,7 +587,7 @@ fun HomeScreen(
                 minLines = 2,
                 maxLines = 4,
                 placeholder = {
-                    Text("Pega enlaces (YouTube, Spotify, TikTok, Twitch...)...")
+                    Text(stringResource(R.string.hq_home_link_placeholder))
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -581,7 +600,10 @@ fun HomeScreen(
                     Row {
                         if (urlInput.isNotEmpty()) {
                             IconButton(onClick = { onUrlChange("") }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Limpiar")
+                                Icon(
+                                    Icons.Rounded.Clear,
+                                    contentDescription = stringResource(R.string.hq_action_clear)
+                                )
                             }
                         }
                         IconButton(
@@ -598,7 +620,7 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 Icons.Rounded.ContentPaste,
-                                contentDescription = "Pegar desde portapapeles",
+                                contentDescription = stringResource(R.string.hq_home_link_paste_cd),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -611,7 +633,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
                 AssistChip(
                     onClick = onMoveLinksToSearch,
-                    label = { Text("¿Buscas un título? Buscar en YouTube") },
+                    label = { Text(stringResource(R.string.hq_home_link_keywords_chip)) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -625,10 +647,13 @@ fun HomeScreen(
             if (extractedUrls.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 val badgeText = when {
-                    hasPlaylistUrl -> "Playlist detectada • Se organizará en su carpeta"
-                    extractedUrls.size == 1 && detectedPlatform != null -> "$detectedPlatform detectado • 1 enlace válido"
-                    extractedUrls.size == 1 -> "1 enlace válido detectado"
-                    else -> "${extractedUrls.size} enlaces válidos detectados"
+                    hasPlaylistUrl -> stringResource(R.string.hq_home_link_badge_playlist)
+                    extractedUrls.size == 1 && detectedPlatform != null -> stringResource(
+                        R.string.hq_home_link_badge_single_platform,
+                        detectedPlatform
+                    )
+                    extractedUrls.size == 1 -> stringResource(R.string.hq_home_link_badge_single)
+                    else -> stringResource(R.string.hq_home_link_badge_multiple, extractedUrls.size)
                 }
                 Text(
                     text = badgeText,
@@ -683,7 +708,7 @@ fun HomeScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Calidad y carpeta",
+                            text = stringResource(R.string.hq_home_options_label),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -697,7 +722,7 @@ fun HomeScreen(
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Configurar opciones",
+                        contentDescription = stringResource(R.string.hq_home_options_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -706,11 +731,11 @@ fun HomeScreen(
             Spacer(Modifier.height(16.dp))
 
             val ctaLabel = when {
-                isResolvingLinks -> "ANALIZANDO PLAYLIST..."
-                hasPlaylistUrl -> "DESCARGAR PLAYLIST"
-                extractedUrls.size > 1 -> "AÑADIR ${extractedUrls.size} A LA COLA"
-                activeCount > 0 -> "AÑADIR A COLA"
-                else -> "DESCARGAR AHORA"
+                isResolvingLinks -> stringResource(R.string.hq_home_cta_resolving)
+                hasPlaylistUrl -> stringResource(R.string.hq_home_cta_playlist)
+                extractedUrls.size > 1 -> stringResource(R.string.hq_home_cta_add_multiple, extractedUrls.size)
+                activeCount > 0 -> stringResource(R.string.hq_home_cta_add_queue)
+                else -> stringResource(R.string.hq_home_cta_download_now)
             }
             if (extractedUrls.isNotEmpty()) {
                 PrimaryActionButton(
@@ -731,7 +756,7 @@ fun HomeScreen(
                 ) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Pega un enlace para descargar")
+                    Text(stringResource(R.string.hq_home_cta_paste_hint))
                 }
             }
         }
@@ -742,21 +767,21 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             StatPill(
-                label = "En cola",
+                label = stringResource(R.string.hq_home_stat_queued),
                 value = queuedCount.toString(),
                 color = StatusQueued,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenQueue
             )
             StatPill(
-                label = "Activas",
+                label = stringResource(R.string.hq_home_stat_active),
                 value = activeCount.toString(),
                 color = StatusDownloading,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenQueue
             )
             StatPill(
-                label = "Bóveda",
+                label = stringResource(R.string.common_tab_vault),
                 value = vaultItemCount.toString(),
                 color = StatusSuccess,
                 modifier = Modifier.weight(1f),
@@ -803,7 +828,11 @@ fun HomeScreen(
 
                 if (sheetConfig.mode == MediaMode.AUDIO) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Formato de audio", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            stringResource(R.string.hq_home_audio_format),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         ChipRow(
                             items = AudioFormat.entries,
                             selected = sheetConfig.audioFormat,
@@ -812,7 +841,11 @@ fun HomeScreen(
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Calidad de audio", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            stringResource(R.string.hq_home_audio_quality),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         ChipRow(
                             items = AudioBitrate.entries,
                             selected = sheetConfig.audioBitrate,
@@ -822,11 +855,15 @@ fun HomeScreen(
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Resolución de video", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            stringResource(R.string.hq_home_video_resolution),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         ChipRow(
                             items = VideoQuality.entries,
                             selected = sheetConfig.videoQuality,
-                            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Máxima" },
+                            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: maxQualityLabel },
                             onSelect = { sheetConfig = sheetConfig.copy(videoQuality = it) }
                         )
                     }
@@ -838,7 +875,11 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Carpeta de destino", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            stringResource(R.string.hq_destination_folder),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         TextButton(
                             onClick = {
                                 newFolderTargetMode = sheetConfig.mode
@@ -850,7 +891,7 @@ fun HomeScreen(
                             }
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("Nueva")
+                            Text(stringResource(R.string.hq_action_new_feminine))
                         }
                     }
                     val extraForMode = extraSheetFolders.filter { it.first == sheetConfig.mode }.map { it.second }
@@ -870,7 +911,7 @@ fun HomeScreen(
                     ChipRow(
                         items = folderOptions,
                         selected = sheetConfig.customFolder,
-                        labelOf = { it ?: "Automático" },
+                        labelOf = { it ?: autoLabel },
                         onSelect = { sheetConfig = sheetConfig.copy(customFolder = it) }
                     )
                 }
@@ -885,12 +926,12 @@ fun HomeScreen(
                 ) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Descargar ahora")
+                    Text(stringResource(R.string.hq_home_action_download_now))
                 }
 
                 SheetActionRow(
-                    title = "Reproducir vista previa",
-                    subtitle = "Abrir en el reproductor integrado",
+                    title = stringResource(R.string.hq_home_action_play_preview),
+                    subtitle = stringResource(R.string.hq_home_action_play_preview_subtitle),
                     icon = Icons.Rounded.PlayArrow,
                     onClick = {
                         searchResultForDownloadSheet = null
@@ -915,7 +956,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "Opciones de descarga",
+                    text = stringResource(R.string.hq_home_sheet_options_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -930,7 +971,7 @@ fun HomeScreen(
                 if (config.mode == MediaMode.AUDIO) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Formato de audio",
+                            text = stringResource(R.string.hq_home_audio_format),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -944,7 +985,7 @@ fun HomeScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Calidad de audio",
+                            text = stringResource(R.string.hq_home_audio_quality),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -958,14 +999,14 @@ fun HomeScreen(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Resolución de video",
+                            text = stringResource(R.string.hq_home_video_resolution),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         ChipRow(
                             items = VideoQuality.entries,
                             selected = config.videoQuality,
-                            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Máxima" },
+                            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: maxQualityLabel },
                             onSelect = { q -> onUpdateConfig { it.copy(videoQuality = q) } }
                         )
                     }
@@ -988,7 +1029,7 @@ fun HomeScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Carpeta de destino",
+                                text = stringResource(R.string.hq_destination_folder),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1003,7 +1044,7 @@ fun HomeScreen(
                             }
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("Nueva")
+                            Text(stringResource(R.string.hq_action_new_feminine))
                         }
                     }
 
@@ -1023,7 +1064,7 @@ fun HomeScreen(
                     ChipRow(
                         items = folderOptions,
                         selected = config.customFolder,
-                        labelOf = { it ?: "Automático" },
+                        labelOf = { it ?: autoLabel },
                         onSelect = { folder -> onUpdateConfig { it.copy(customFolder = folder) } }
                     )
                 }
@@ -1032,7 +1073,7 @@ fun HomeScreen(
                     onClick = { showOptionsSheet = false },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Listo")
+                    Text(stringResource(R.string.common_action_done))
                 }
             }
         }
@@ -1043,7 +1084,7 @@ fun HomeScreen(
             onDismissRequest = { showNewFolderDialog = false },
             title = {
                 Text(
-                    text = "Nueva carpeta",
+                    text = stringResource(R.string.hq_home_new_folder_title),
                     fontWeight = FontWeight.Bold
                 )
             },
@@ -1052,7 +1093,7 @@ fun HomeScreen(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
                     singleLine = true,
-                    placeholder = { Text("Ej. Música, Podcasts, Cursos") }
+                    placeholder = { Text(stringResource(R.string.hq_home_new_folder_placeholder)) }
                 )
             },
             confirmButton = {
@@ -1071,12 +1112,12 @@ fun HomeScreen(
                         showNewFolderDialog = false
                     }
                 ) {
-                    Text("Crear y usar")
+                    Text(stringResource(R.string.hq_home_new_folder_confirm))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showNewFolderDialog = false }) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.common_action_cancel))
                 }
             }
         )
@@ -1155,7 +1196,7 @@ private fun SearchResultRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Download,
-                    contentDescription = "Descargar resultado",
+                    contentDescription = stringResource(R.string.hq_home_search_download_result_cd),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
@@ -1192,9 +1233,9 @@ fun DuplicateConflictDialog(
         title = {
             Text(
                 text = if (totalRemaining > 1) {
-                    "Archivo duplicado ($totalRemaining pendientes)"
+                    stringResource(R.string.hq_dup_title_multiple, totalRemaining)
                 } else {
-                    "Archivo ya descargado"
+                    stringResource(R.string.hq_dup_title_single)
                 },
                 fontWeight = FontWeight.Bold
             )
@@ -1222,12 +1263,12 @@ fun DuplicateConflictDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Ya existe en: ${conflict.existing.folderName}",
+                            text = stringResource(R.string.hq_dup_existing_in, conflict.existing.folderName),
                             style = MaterialTheme.typography.bodyMedium,
                             color = StatusSuccess
                         )
                         Text(
-                            text = "Carpeta destino: ${conflict.candidate.targetFolder}",
+                            text = stringResource(R.string.hq_dup_target_folder, conflict.candidate.targetFolder),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1247,7 +1288,7 @@ fun DuplicateConflictDialog(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Aplicar a los ${totalRemaining - 1} duplicado(s) restantes",
+                            text = stringResource(R.string.hq_dup_apply_remaining, totalRemaining - 1),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1261,7 +1302,7 @@ fun DuplicateConflictDialog(
                     ) {
                         Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Omitir")
+                        Text(stringResource(R.string.hq_dup_action_skip))
                     }
 
                     if (!conflict.sameFolder) {
@@ -1271,7 +1312,7 @@ fun DuplicateConflictDialog(
                         ) {
                             Icon(Icons.Rounded.FileCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Copiar aquí (sin descargar)")
+                            Text(stringResource(R.string.hq_dup_action_copy))
                         }
 
                         OutlinedButton(
@@ -1284,7 +1325,7 @@ fun DuplicateConflictDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Mover aquí")
+                            Text(stringResource(R.string.hq_dup_action_move))
                         }
                     }
 
@@ -1295,7 +1336,7 @@ fun DuplicateConflictDialog(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Descargar de nuevo")
+                        Text(stringResource(R.string.hq_dup_action_redownload))
                     }
                 }
             }
@@ -1303,7 +1344,7 @@ fun DuplicateConflictDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+                Text(stringResource(R.string.common_action_cancel))
             }
         }
     )

@@ -7,7 +7,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 class RepoGovernanceTest {
 
@@ -24,6 +26,7 @@ class RepoGovernanceTest {
             "app",
             "core",
             "docs",
+            "fastlane",
             "gradle",
             "scripts",
             ".gitignore",
@@ -438,6 +441,158 @@ class RepoGovernanceTest {
             "app/build.gradle.kts must enable isShrinkResources = true",
             Regex("""isShrinkResources\s*=\s*true""").containsMatchIn(appGradleText)
         )
+    }
+
+    @Test
+    fun bilingualStringResourcesMaintainExactKeyAndPlaceholderParity() {
+        val enDir = File(repoRoot, "app/src/main/res/values")
+        val esDir = File(repoRoot, "app/src/main/res/values-es")
+        assertTrue("Missing English values dir: ${enDir.path}", enDir.isDirectory)
+        assertTrue("Missing Spanish values-es dir: ${esDir.path}", esDir.isDirectory)
+
+        val enFiles = checkNotNull(enDir.listFiles { f -> f.isFile && f.name.startsWith("strings") && f.extension == "xml" }) {
+            "Unable to list English string resource files"
+        }.sortedBy { it.name }
+        val esFiles = checkNotNull(esDir.listFiles { f -> f.isFile && f.name.startsWith("strings") && f.extension == "xml" }) {
+            "Unable to list Spanish string resource files"
+        }.sortedBy { it.name }
+
+        assertEquals(
+            "English and Spanish string XML file lists must match 1-to-1",
+            enFiles.map { it.name },
+            esFiles.map { it.name }
+        )
+        assertTrue("Expected at least one strings*.xml resource file", enFiles.isNotEmpty())
+
+        val enStrings = parseLocaleStrings(enFiles, "values")
+        val esStrings = parseLocaleStrings(esFiles, "values-es")
+
+        val onlyInEn = (enStrings.keys - esStrings.keys).sorted()
+        val onlyInEs = (esStrings.keys - enStrings.keys).sorted()
+        assertTrue(
+            "String key parity mismatch (only in values: $onlyInEn, only in values-es: $onlyInEs)",
+            onlyInEn.isEmpty() && onlyInEs.isEmpty()
+        )
+
+        val placeholderRegex = Regex("""%\d+\$(?:[0-9.\-+ #]*)?[a-zA-Z]""")
+        val placeholderMismatches = mutableListOf<String>()
+
+        for (key in enStrings.keys.sorted()) {
+            val (enValue, enFormatted) = enStrings.getValue(key)
+            val (esValue, esFormatted) = esStrings.getValue(key)
+            if (!enFormatted && !esFormatted) continue
+            val enPlaceholders = placeholderRegex.findAll(enValue.replace("%%", ""))
+                .map { it.value }
+                .sorted()
+                .toList()
+            val esPlaceholders = placeholderRegex.findAll(esValue.replace("%%", ""))
+                .map { it.value }
+                .sorted()
+                .toList()
+            if (enPlaceholders != esPlaceholders) {
+                placeholderMismatches += "$key -> en=$enPlaceholders, es=$esPlaceholders"
+            }
+        }
+
+        assertTrue(
+            "Positional placeholder mismatches between EN and ES:\n${placeholderMismatches.joinToString("\n")}",
+            placeholderMismatches.isEmpty()
+        )
+    }
+
+    @Test
+    fun fastlaneMetadataRespectsStoreLimitsAndZeroEmojis() {
+        val baseDir = File(repoRoot, "fastlane/metadata/android")
+        assertTrue("Missing Fastlane metadata directory: ${baseDir.path}", baseDir.isDirectory)
+
+        val emojiViolations = mutableListOf<String>()
+        val locales = listOf("en-US", "es-ES")
+
+        for (locale in locales) {
+            val localeDir = File(baseDir, locale)
+            assertTrue("Missing Fastlane locale directory: ${localeDir.path}", localeDir.isDirectory)
+
+            val limits = listOf(
+                "title.txt" to 30,
+                "short_description.txt" to 80,
+                "full_description.txt" to 4000
+            )
+            for ((fileName, maxLen) in limits) {
+                val file = File(localeDir, fileName)
+                assertTrue("Missing Fastlane file: ${file.path}", file.isFile)
+                val text = file.readText(Charsets.UTF_8).trim()
+                assertTrue("Fastlane file must not be blank: ${file.path}", text.isNotEmpty())
+                assertTrue(
+                    "Fastlane file exceeds $maxLen chars (${text.length}): ${file.path}",
+                    text.length <= maxLen
+                )
+                collectEmojiViolations(file, emojiViolations)
+            }
+
+            val changelogsDir = File(localeDir, "changelogs")
+            assertTrue("Missing Fastlane changelogs dir: ${changelogsDir.path}", changelogsDir.isDirectory)
+            val changelogFiles = checkNotNull(changelogsDir.listFiles { f -> f.isFile && f.extension == "txt" }) {
+                "Unable to list Fastlane changelogs dir: ${changelogsDir.path}"
+            }.sortedBy { it.name }
+            assertTrue("Expected at least one Fastlane changelog file in ${changelogsDir.path}", changelogFiles.isNotEmpty())
+
+            for (file in changelogFiles) {
+                val text = file.readText(Charsets.UTF_8).trim()
+                assertTrue("Fastlane changelog must not be blank: ${file.path}", text.isNotEmpty())
+                assertTrue(
+                    "Fastlane changelog exceeds 500 chars (${text.length}): ${file.path}",
+                    text.length <= 500
+                )
+                collectEmojiViolations(file, emojiViolations)
+            }
+        }
+
+        assertTrue(
+            "Disallowed emojis or dingbats found in Fastlane metadata:\n${emojiViolations.joinToString("\n")}",
+            emojiViolations.isEmpty()
+        )
+    }
+
+    private fun parseLocaleStrings(files: List<File>, localeLabel: String): Map<String, Pair<String, Boolean>> {
+        val factory = DocumentBuilderFactory.newInstance()
+        val builder = factory.newDocumentBuilder()
+        val result = LinkedHashMap<String, Pair<String, Boolean>>()
+        val duplicates = mutableListOf<String>()
+
+        for (file in files) {
+            val doc = builder.parse(file)
+            val nodes = doc.getElementsByTagName("string")
+            for (i in 0 until nodes.length) {
+                val element = nodes.item(i) as? Element ?: continue
+                val key = element.getAttribute("name").trim()
+                assertTrue("Empty <string name> in ${file.path}", key.isNotEmpty())
+                val formatted = element.getAttribute("formatted") != "false"
+                val text = element.textContent.orEmpty()
+                if (key in result) {
+                    duplicates += "$localeLabel: $key (${file.name})"
+                } else {
+                    result[key] = text to formatted
+                }
+            }
+        }
+
+        assertTrue("Duplicate <string> keys found: $duplicates", duplicates.isEmpty())
+        return result
+    }
+
+    private fun collectEmojiViolations(file: File, out: MutableList<String>) {
+        val relPath = file.relativeTo(repoRoot).invariantSeparatorsPath
+        file.readLines(Charsets.UTF_8).forEachIndexed { index, line ->
+            val badPoints = mutableListOf<String>()
+            line.codePoints().forEach { cp ->
+                if (isDisallowedEmojiOrDingbat(cp)) {
+                    badPoints += "U+${cp.toString(16).uppercase()}"
+                }
+            }
+            if (badPoints.isNotEmpty()) {
+                out += "$relPath:${index + 1} -> ${badPoints.joinToString(", ")}"
+            }
+        }
     }
 
     private fun resolveRepoRoot(): File {

@@ -174,7 +174,8 @@ class AppUpdateManager(
         val delta = release.findDeltaForInstalledVersion(currentVersion)
             ?: if (release.deltaPatches.isEmpty() && GitHubReleaseParser.isValidRepoSlug(repoSlug)) {
                 val fromTag = "v${currentVersion.trim().removePrefix("v").removePrefix("V")}"
-                val fileName = "YtDw-delta-from-$fromTag-to-${release.tagName}.ydelta"
+                val deltaPrefix = if (com.mediavault.app.BuildConfig.IS_FOSS_FLAVOR) "YtDw-foss-delta" else "YtDw-delta"
+                val fileName = "$deltaPrefix-from-$fromTag-to-${release.tagName}.ydelta"
                 com.mediavault.core.update.DeltaPatchInfo(
                     fromTag = fromTag,
                     fileName = fileName,
@@ -392,7 +393,10 @@ class AppUpdateManager(
                 cacheKey = "latest_$repoSlug"
             )
             if (latestBody != null) {
-                val parsed = GitHubReleaseParser.parseSingleRelease(latestBody)
+                val parsed = GitHubReleaseParser.parseSingleRelease(
+                    latestBody,
+                    preferFoss = com.mediavault.app.BuildConfig.IS_FOSS_FLAVOR
+                )
                 if (parsed != null) return parsed
             }
         }
@@ -401,7 +405,11 @@ class AppUpdateManager(
             url = "https://api.github.com/repos/$repoSlug/releases?per_page=10",
             cacheKey = "list_$repoSlug"
         ) ?: return null
-        return GitHubReleaseParser.parseReleaseList(listBody, includePrereleases)
+        return GitHubReleaseParser.parseReleaseList(
+            listBody,
+            includePrereleases,
+            preferFoss = com.mediavault.app.BuildConfig.IS_FOSS_FLAVOR
+        )
     }
 
     private fun fetchApiJsonWithEtag(url: String, cacheKey: String): String? {
@@ -444,7 +452,12 @@ class AppUpdateManager(
             runCatching { conn.errorStream?.close() }
             conn.disconnect()
         }
-        val parsed = GitHubReleaseParser.parseAtomFeed(xml, repoSlug, includePrereleases) ?: return null
+        val parsed = GitHubReleaseParser.parseAtomFeed(
+            xml,
+            repoSlug,
+            includePrereleases,
+            preferFoss = com.mediavault.app.BuildConfig.IS_FOSS_FLAVOR
+        ) ?: return null
         val apkSize = probeContentLength(parsed.apkDownloadUrl)
         return parsed.copy(apkSizeBytes = apkSize)
     }

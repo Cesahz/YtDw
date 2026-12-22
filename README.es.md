@@ -44,7 +44,7 @@ La mayoría de las apps de descarga en Android se limitan a guardar archivos sue
 2. **Con Obtainium:** toca [**Obtainium**](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Cesahz/YtDw) para seguir y actualizar YtDw directamente desde GitHub Releases sin tiendas de terceros.
 3. **Actualizador integrado:** abre **Ajustes → Actualizaciones → Buscar actualización**; cuando existe un parche `.ydelta` desde tu versión instalada, descarga solo la diferencia y valida tanto el hash SHA-256 como el certificado de firma antes de instalar.
 
-> **Idioma de la interfaz:** la interfaz de la app Android está disponible actualmente en español universal. Las contribuciones de localización (PRs que extraigan textos a recursos de Android) son bienvenidas — consulta [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Idioma de la interfaz y variantes:** la versión estable `v0.5.4` está disponible en español universal con sincronización opcional en Google Drive. El **pre-release `v1.0.0-rc.1` en `develop`** incorpora cambio en vivo entre **`English` / `Español`**, una variante **`foss`** pura sin Google Play Services, OTA consciente de sabor y metadatos Fastlane bilingües — consulta las [notas de v1.0.0-rc.1](docs/releases/v1.0.0-rc.1.md) y [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

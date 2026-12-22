@@ -1,0 +1,6 @@
+v1.0.0-rc.1 (Release Candidate 1):
+- Added pure FOSS product flavor with zero Google Play Services dependencies.
+- Added flavor-aware OTA release and delta patch selection so FOSS builds never fall back to GMS APKs.
+- Added CI verification checking zero GMS references in the FOSS release DEX entries.
+- Full bilingual English and Spanish (EN/ES) interface.
+- Added Fastlane metadata for en-US and es-ES distribution.

@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MainActivity: toasts, update prompt, diagnostics, quick share -->
+    <string name="hq_toast_storage_settings_error">Could not open system storage settings</string>
+    <string name="hq_toast_enable_unknown_sources">Enable \'Install unknown apps\' for YtDw and tap Install again.</string>
+    <string name="hq_toast_installer_error">Could not open the Android installer</string>
+    <string name="hq_toast_browser_error">Could not open the browser</string>
+    <string name="hq_toast_diagnostics_export_error">Could not export the diagnostic report</string>
+    <string name="hq_diagnostics_subject">YtDw diagnostic report</string>
+    <string name="hq_diagnostics_chooser_title">Export diagnostic report</string>
+
+    <string name="hq_update_dialog_title_ready">Update %1$s ready</string>
+    <string name="hq_update_dialog_title_available">New version %1$s</string>
+    <string name="hq_update_dialog_body">You have v%1$s installed. %2$s is now available with improvements and fixes.</string>
+    <string name="hq_update_dialog_install_now">Install now</string>
+    <string name="hq_update_dialog_update">Update</string>
+    <string name="hq_update_dialog_later">Later</string>
+
+    <string name="hq_quick_share_title_platform">Download from %1$s</string>
+    <string name="hq_quick_share_title_link">Download link</string>
+    <string name="hq_quick_share_folder_name_hint">Folder name</string>
+    <string name="hq_quick_share_cta_audio">Download Audio Only to %1$s</string>
+    <string name="hq_quick_share_cta_video">Download MP4 Video to %1$s</string>
+
+    <!-- Shared between Home & Quick Share -->
+    <string name="hq_destination_folder">Destination folder</string>
+    <string name="hq_action_new_feminine">New</string>
+    <string name="hq_action_clear">Clear</string>
+
+    <!-- HomeScreen: engine status pill -->
+    <string name="hq_home_status_ready">Ready</string>
+    <string name="hq_home_status_preparing">Preparing</string>
+    <string name="hq_home_status_updating">Updating</string>
+    <string name="hq_home_status_review">Check</string>
+
+    <!-- HomeScreen: banners -->
+    <string name="hq_home_update_banner_title">New version %1$s</string>
+    <string name="hq_home_update_banner_ready">Downloaded and ready to install.</string>
+    <string name="hq_home_update_banner_available">Update YtDw directly from the app.</string>
+    <string name="hq_home_update_banner_install">Install</string>
+    <string name="hq_home_update_banner_view">View</string>
+
+    <string name="hq_home_perm_banner_title">Storage permission</string>
+    <string name="hq_home_perm_banner_detail">Enable storage access to save your downloads in Download/YtDw.</string>
+    <string name="hq_home_perm_banner_allow">Allow</string>
+
+    <!-- HomeScreen: YouTube search card -->
+    <string name="hq_home_search_card_title">Search on YouTube</string>
+    <string name="hq_home_search_placeholder">Song, artist, or video...</string>
+    <string name="hq_home_search_detected_link_chip">Link detected • Move to Direct link</string>
+    <string name="hq_home_search_complete_cd">Complete search</string>
+    <string name="hq_home_search_recent_label">Recent</string>
+    <string name="hq_home_search_recent_clear">Clear</string>
+    <string name="hq_home_search_results_hint">Tap a result to play it or the side button to download</string>
+    <string name="hq_home_search_download_result_cd">Download result</string>
+
+    <!-- HomeScreen: direct link card -->
+    <string name="hq_home_link_card_title">Direct link or playlist</string>
+    <string name="hq_home_link_placeholder">Paste links (YouTube, Spotify, TikTok, Twitch...)...</string>
+    <string name="hq_home_link_paste_cd">Paste from clipboard</string>
+    <string name="hq_home_link_keywords_chip">Looking for a title? Search on YouTube</string>
+    <string name="hq_home_link_badge_playlist">Playlist detected • It will be organized in its folder</string>
+    <string name="hq_home_link_badge_single_platform">%1$s detected • 1 valid link</string>
+    <string name="hq_home_link_badge_single">1 valid link detected</string>
+    <string name="hq_home_link_badge_multiple">%1$d valid links detected</string>
+
+    <string name="hq_home_options_label">Quality and folder</string>
+    <string name="hq_home_options_cd">Configure options</string>
+    <string name="hq_home_options_summary_audio">%1$s • %2$d kbps • %3$s</string>
+    <string name="hq_home_options_summary_video">%1$s MP4 • %2$s</string>
+
+    <string name="hq_home_cta_resolving">ANALYZING PLAYLIST...</string>
+    <string name="hq_home_cta_playlist">DOWNLOAD PLAYLIST</string>
+    <string name="hq_home_cta_add_multiple">ADD %1$d TO QUEUE</string>
+    <string name="hq_home_cta_add_queue">ADD TO QUEUE</string>
+    <string name="hq_home_cta_download_now">DOWNLOAD NOW</string>
+    <string name="hq_home_cta_paste_hint">Paste a link to download</string>
+
+    <!-- HomeScreen: stat pills -->
+    <string name="hq_home_stat_queued">Queued</string>
+    <string name="hq_home_stat_active">Active</string>
+
+    <!-- HomeScreen: download sheets & dialogs -->
+    <string name="hq_home_sheet_options_title">Download options</string>
+    <string name="hq_home_audio_format">Audio format</string>
+    <string name="hq_home_audio_quality">Audio quality</string>
+    <string name="hq_home_video_resolution">Video resolution</string>
+    <string name="hq_home_action_download_now">Download now</string>
+    <string name="hq_home_action_play_preview">Play preview</string>
+    <string name="hq_home_action_play_preview_subtitle">Open in the built-in player</string>
+
+    <string name="hq_home_new_folder_title">New folder</string>
+    <string name="hq_home_new_folder_placeholder">E.g. Music, Podcasts, Courses</string>
+    <string name="hq_home_new_folder_confirm">Create and use</string>
+
+    <!-- DuplicateConflictDialog -->
+    <string name="hq_dup_title_multiple">Duplicate file (%1$d pending)</string>
+    <string name="hq_dup_title_single">File already downloaded</string>
+    <string name="hq_dup_existing_in">Already exists in: %1$s</string>
+    <string name="hq_dup_target_folder">Destination folder: %1$s</string>
+    <string name="hq_dup_apply_remaining">Apply to the remaining %1$d duplicate(s)</string>
+    <string name="hq_dup_action_skip">Skip</string>
+    <string name="hq_dup_action_copy">Copy here (no download)</string>
+    <string name="hq_dup_action_move">Move here</string>
+    <string name="hq_dup_action_redownload">Download again</string>
+
+    <!-- QueueScreen -->
+    <string name="hq_queue_title">Download queue</string>
+    <string name="hq_queue_subtitle_idle">Active background downloads</string>
+    <string name="hq_queue_count_active">%1$d active</string>
+    <string name="hq_queue_count_completed">%1$d done</string>
+    <string name="hq_queue_count_failed">%1$d error(s)</string>
+    <string name="hq_queue_retry_all">Retry all failed (%1$d)</string>
+    <string name="hq_queue_empty_title">No downloads in queue</string>
+    <string name="hq_queue_empty_text">Paste a link or playlist from Home, or share directly from any supported platform.</string>
+
+    <string name="hq_queue_status_retrying">Retrying</string>
+    <string name="hq_queue_status_queued">Queued</string>
+    <string name="hq_queue_status_connecting">Connecting...</string>
+    <string name="hq_queue_status_downloading">Downloading</string>
+    <string name="hq_queue_status_processing">Processing file...</string>
+    <string name="hq_queue_status_preparing">Preparing...</string>
+    <string name="hq_queue_status_completed">Completed</string>
+    <string name="hq_queue_status_failed">Error</string>
+    <string name="hq_queue_status_cancelled">Cancelled</string>
+
+    <string name="hq_queue_fetching_title">Fetching title...</string>
+    <string name="hq_queue_meta_audio">%1$s • %2$d kbps</string>
+    <string name="hq_queue_meta_video">%1$s MP4</string>
+    <string name="hq_queue_meta_clip"> • Clip</string>
+    <string name="hq_queue_meta_attempt"> • Attempt %1$d</string>
+    <string name="hq_queue_play_download_cd">Play download</string>
+    <string name="hq_queue_tap_to_play">Tap to play</string>
+    <string name="hq_queue_tap_to_play_with_size">%1$s • Tap to play</string>
+    <string name="hq_queue_eta_remaining">Remaining: %1$s</string>
+    <string name="hq_queue_hide_details">Hide details</string>
+    <string name="hq_queue_show_details">Show details</string>
+    <string name="hq_queue_attempt_history">Attempt history:</string>
+    <string name="hq_queue_copy_log_label">YtDw Error</string>
+    <string name="hq_queue_copy_log_toast">Log copied</string>
+    <string name="hq_queue_copy_log_button">Copy log</string>
+
+    <!-- DownloadForegroundService -->
+    <string name="hq_svc_cancelling">Cancelling downloads...</string>
+    <string name="hq_svc_connecting">Connecting to server...</string>
+    <string name="hq_svc_downloading_multiple">Downloading (%1$d pending)</string>
+    <string name="hq_svc_preparing">Preparing download...</string>
+    <string name="hq_svc_subtext_percent">%1$d%%</string>
+    <string name="hq_svc_subtext_queued">+%1$d queued</string>
+    <string name="hq_svc_processing">Processing file...</string>
+    <string name="hq_svc_queued">Queued...</string>
+    <string name="hq_svc_downloading">Downloading...</string>
+
+    <string name="hq_svc_err_title_single">Download error</string>
+    <string name="hq_svc_err_title_multiple">%1$d failed downloads</string>
+    <string name="hq_svc_err_detail_fallback">Check details in the Queue</string>
+
+    <string name="hq_svc_done_title_single">Download completed</string>
+    <string name="hq_svc_done_title_multiple">%1$d downloads completed</string>
+    <string name="hq_svc_done_detail_single">Saved to your Vault</string>
+    <string name="hq_svc_done_detail_multiple">Files saved to your Vault</string>
+
+    <string name="hq_svc_channel_progress_name">Active downloads</string>
+    <string name="hq_svc_channel_progress_desc">Live progress for audio and video downloads</string>
+    <string name="hq_svc_channel_result_name">Download alerts</string>
+    <string name="hq_svc_channel_result_desc">Completion confirmations and error alerts</string>
+    <string name="hq_svc_action_cancel_all">Cancel all</string>
+</resources>

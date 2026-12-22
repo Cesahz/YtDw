@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -22,10 +23,12 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="YtDw"
+        android:localeConfig="@xml/locales_config"
         android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MediaVault">
+        android:theme="@style/Theme.MediaVault"
+        tools:targetApi="33">
 
         <activity
             android:name=".MainActivity"
@@ -38,13 +41,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <intent-filter android:label="Descargar con YtDw">
+            <intent-filter android:label="@string/common_intent_download_with_ytdw">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
-            <intent-filter android:label="Importar playlist en YtDw">
+            <intent-filter android:label="@string/common_intent_import_playlist">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -53,7 +56,7 @@
                 <data android:mimeType="application/csv" />
             </intent-filter>
 
-            <intent-filter android:label="Importar playlist en YtDw">
+            <intent-filter android:label="@string/common_intent_import_playlist">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/csv" />
@@ -61,7 +64,7 @@
                 <data android:mimeType="application/csv" />
             </intent-filter>
 
-            <intent-filter android:label="Reproducir con YtDw">
+            <intent-filter android:label="@string/common_intent_play_with_ytdw">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />

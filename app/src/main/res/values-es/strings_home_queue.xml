@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MainActivity: toasts, update prompt, diagnostics, quick share -->
+    <string name="hq_toast_storage_settings_error">No se pudo abrir los ajustes de almacenamiento del sistema</string>
+    <string name="hq_toast_enable_unknown_sources">Habilita \'Instalar apps desconocidas\' para YtDw y vuelve a tocar Instalar.</string>
+    <string name="hq_toast_installer_error">No se pudo abrir el instalador de Android</string>
+    <string name="hq_toast_browser_error">No se pudo abrir el navegador</string>
+    <string name="hq_toast_diagnostics_export_error">No se pudo exportar el reporte de diagnóstico</string>
+    <string name="hq_diagnostics_subject">Reporte de diagnóstico YtDw</string>
+    <string name="hq_diagnostics_chooser_title">Exportar reporte de diagnóstico</string>
+
+    <string name="hq_update_dialog_title_ready">Actualización %1$s lista</string>
+    <string name="hq_update_dialog_title_available">Nueva versión %1$s</string>
+    <string name="hq_update_dialog_body">Tienes instalada la v%1$s. Ya está disponible %2$s con mejoras y correcciones.</string>
+    <string name="hq_update_dialog_install_now">Instalar ahora</string>
+    <string name="hq_update_dialog_update">Actualizar</string>
+    <string name="hq_update_dialog_later">Más tarde</string>
+
+    <string name="hq_quick_share_title_platform">Descargar desde %1$s</string>
+    <string name="hq_quick_share_title_link">Descargar enlace</string>
+    <string name="hq_quick_share_folder_name_hint">Nombre de la carpeta</string>
+    <string name="hq_quick_share_cta_audio">Descargar Solo Audio en %1$s</string>
+    <string name="hq_quick_share_cta_video">Descargar Video MP4 en %1$s</string>
+
+    <!-- Shared between Home & Quick Share -->
+    <string name="hq_destination_folder">Carpeta de destino</string>
+    <string name="hq_action_new_feminine">Nueva</string>
+    <string name="hq_action_clear">Limpiar</string>
+
+    <!-- HomeScreen: engine status pill -->
+    <string name="hq_home_status_ready">Listo</string>
+    <string name="hq_home_status_preparing">Preparando</string>
+    <string name="hq_home_status_updating">Actualizando</string>
+    <string name="hq_home_status_review">Revisar</string>
+
+    <!-- HomeScreen: banners -->
+    <string name="hq_home_update_banner_title">Nueva versión %1$s</string>
+    <string name="hq_home_update_banner_ready">Descargada y lista para instalar.</string>
+    <string name="hq_home_update_banner_available">Actualiza YtDw directamente desde la aplicación.</string>
+    <string name="hq_home_update_banner_install">Instalar</string>
+    <string name="hq_home_update_banner_view">Ver</string>
+
+    <string name="hq_home_perm_banner_title">Permiso de almacenamiento</string>
+    <string name="hq_home_perm_banner_detail">Habilita el acceso al almacenamiento para guardar tus descargas en Download/YtDw.</string>
+    <string name="hq_home_perm_banner_allow">Permitir</string>
+
+    <!-- HomeScreen: YouTube search card -->
+    <string name="hq_home_search_card_title">Buscar en YouTube</string>
+    <string name="hq_home_search_placeholder">Canción, artista o video...</string>
+    <string name="hq_home_search_detected_link_chip">Detectamos un enlace • Mover a Enlace directo</string>
+    <string name="hq_home_search_complete_cd">Completar búsqueda</string>
+    <string name="hq_home_search_recent_label">Recientes</string>
+    <string name="hq_home_search_recent_clear">Borrar</string>
+    <string name="hq_home_search_results_hint">Toca un resultado para reproducirlo o el botón lateral para descargar</string>
+    <string name="hq_home_search_download_result_cd">Descargar resultado</string>
+
+    <!-- HomeScreen: direct link card -->
+    <string name="hq_home_link_card_title">Enlace directo o playlist</string>
+    <string name="hq_home_link_placeholder">Pega enlaces (YouTube, Spotify, TikTok, Twitch...)...</string>
+    <string name="hq_home_link_paste_cd">Pegar desde portapapeles</string>
+    <string name="hq_home_link_keywords_chip">¿Buscas un título? Buscar en YouTube</string>
+    <string name="hq_home_link_badge_playlist">Playlist detectada • Se organizará en su carpeta</string>
+    <string name="hq_home_link_badge_single_platform">%1$s detectado • 1 enlace válido</string>
+    <string name="hq_home_link_badge_single">1 enlace válido detectado</string>
+    <string name="hq_home_link_badge_multiple">%1$d enlaces válidos detectados</string>
+
+    <string name="hq_home_options_label">Calidad y carpeta</string>
+    <string name="hq_home_options_cd">Configurar opciones</string>
+    <string name="hq_home_options_summary_audio">%1$s • %2$d kbps • %3$s</string>
+    <string name="hq_home_options_summary_video">%1$s MP4 • %2$s</string>
+
+    <string name="hq_home_cta_resolving">ANALIZANDO PLAYLIST...</string>
+    <string name="hq_home_cta_playlist">DESCARGAR PLAYLIST</string>
+    <string name="hq_home_cta_add_multiple">AÑADIR %1$d A LA COLA</string>
+    <string name="hq_home_cta_add_queue">AÑADIR A COLA</string>
+    <string name="hq_home_cta_download_now">DESCARGAR AHORA</string>
+    <string name="hq_home_cta_paste_hint">Pega un enlace para descargar</string>
+
+    <!-- HomeScreen: stat pills -->
+    <string name="hq_home_stat_queued">En cola</string>
+    <string name="hq_home_stat_active">Activas</string>
+
+    <!-- HomeScreen: download sheets & dialogs -->
+    <string name="hq_home_sheet_options_title">Opciones de descarga</string>
+    <string name="hq_home_audio_format">Formato de audio</string>
+    <string name="hq_home_audio_quality">Calidad de audio</string>
+    <string name="hq_home_video_resolution">Resolución de video</string>
+    <string name="hq_home_action_download_now">Descargar ahora</string>
+    <string name="hq_home_action_play_preview">Reproducir vista previa</string>
+    <string name="hq_home_action_play_preview_subtitle">Abrir en el reproductor integrado</string>
+
+    <string name="hq_home_new_folder_title">Nueva carpeta</string>
+    <string name="hq_home_new_folder_placeholder">Ej. Música, Podcasts, Cursos</string>
+    <string name="hq_home_new_folder_confirm">Crear y usar</string>
+
+    <!-- DuplicateConflictDialog -->
+    <string name="hq_dup_title_multiple">Archivo duplicado (%1$d pendientes)</string>
+    <string name="hq_dup_title_single">Archivo ya descargado</string>
+    <string name="hq_dup_existing_in">Ya existe en: %1$s</string>
+    <string name="hq_dup_target_folder">Carpeta destino: %1$s</string>
+    <string name="hq_dup_apply_remaining">Aplicar a los %1$d duplicado(s) restantes</string>
+    <string name="hq_dup_action_skip">Omitir</string>
+    <string name="hq_dup_action_copy">Copiar aquí (sin descargar)</string>
+    <string name="hq_dup_action_move">Mover aquí</string>
+    <string name="hq_dup_action_redownload">Descargar de nuevo</string>
+
+    <!-- QueueScreen -->
+    <string name="hq_queue_title">Cola de descargas</string>
+    <string name="hq_queue_subtitle_idle">Descargas activas en segundo plano</string>
+    <string name="hq_queue_count_active">%1$d activa(s)</string>
+    <string name="hq_queue_count_completed">%1$d lista(s)</string>
+    <string name="hq_queue_count_failed">%1$d error(es)</string>
+    <string name="hq_queue_retry_all">Reintentar todas las fallidas (%1$d)</string>
+    <string name="hq_queue_empty_title">Sin descargas en cola</string>
+    <string name="hq_queue_empty_text">Pega un enlace o playlist desde Inicio, o comparte directo desde cualquier plataforma compatible.</string>
+
+    <string name="hq_queue_status_retrying">Reintentando</string>
+    <string name="hq_queue_status_queued">En cola</string>
+    <string name="hq_queue_status_connecting">Conectando...</string>
+    <string name="hq_queue_status_downloading">Descargando</string>
+    <string name="hq_queue_status_processing">Procesando archivo...</string>
+    <string name="hq_queue_status_preparing">Preparando...</string>
+    <string name="hq_queue_status_completed">Completado</string>
+    <string name="hq_queue_status_failed">Error</string>
+    <string name="hq_queue_status_cancelled">Cancelado</string>
+
+    <string name="hq_queue_fetching_title">Obteniendo título...</string>
+    <string name="hq_queue_meta_audio">%1$s • %2$d kbps</string>
+    <string name="hq_queue_meta_video">%1$s MP4</string>
+    <string name="hq_queue_meta_clip"> • Clip</string>
+    <string name="hq_queue_meta_attempt"> • Intento %1$d</string>
+    <string name="hq_queue_play_download_cd">Reproducir descarga</string>
+    <string name="hq_queue_tap_to_play">Toca para reproducir</string>
+    <string name="hq_queue_tap_to_play_with_size">%1$s • Toca para reproducir</string>
+    <string name="hq_queue_eta_remaining">Restante: %1$s</string>
+    <string name="hq_queue_hide_details">Ocultar detalles</string>
+    <string name="hq_queue_show_details">Ver detalles</string>
+    <string name="hq_queue_attempt_history">Historial de intentos:</string>
+    <string name="hq_queue_copy_log_label">Error YtDw</string>
+    <string name="hq_queue_copy_log_toast">Registro copiado</string>
+    <string name="hq_queue_copy_log_button">Copiar registro</string>
+
+    <!-- DownloadForegroundService -->
+    <string name="hq_svc_cancelling">Cancelando descargas...</string>
+    <string name="hq_svc_connecting">Conectando con el servidor...</string>
+    <string name="hq_svc_downloading_multiple">Descargando (%1$d pendientes)</string>
+    <string name="hq_svc_preparing">Preparando descarga...</string>
+    <string name="hq_svc_subtext_percent">%1$d%%</string>
+    <string name="hq_svc_subtext_queued">+%1$d en cola</string>
+    <string name="hq_svc_processing">Procesando archivo...</string>
+    <string name="hq_svc_queued">En cola...</string>
+    <string name="hq_svc_downloading">Descargando...</string>
+
+    <string name="hq_svc_err_title_single">Error en la descarga</string>
+    <string name="hq_svc_err_title_multiple">%1$d descargas con error</string>
+    <string name="hq_svc_err_detail_fallback">Revisa los detalles en la Cola</string>
+
+    <string name="hq_svc_done_title_single">Descarga completada</string>
+    <string name="hq_svc_done_title_multiple">%1$d descargas completadas</string>
+    <string name="hq_svc_done_detail_single">Guardado en tu Bóveda</string>
+    <string name="hq_svc_done_detail_multiple">Archivos guardados en tu Bóveda</string>
+
+    <string name="hq_svc_channel_progress_name">Descargas activas</string>
+    <string name="hq_svc_channel_progress_desc">Progreso en vivo de descargas de audio y video</string>
+    <string name="hq_svc_channel_result_name">Avisos de descargas</string>
+    <string name="hq_svc_channel_result_desc">Confirmaciones de finalización y alertas de error</string>
+    <string name="hq_svc_action_cancel_all">Cancelar todo</string>
+</resources>

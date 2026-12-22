@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Storage filter & permissions -->
+    <string name="vm_min_duration_disabled">Minimum duration filter disabled</string>
+    <string name="vm_min_duration_enabled">Hiding external audio shorter than %1$ds</string>
+    <string name="vm_storage_permission_required_download">Grant storage permission to download to your Vault</string>
+    <string name="vm_storage_permission_revoked">Storage permission revoked. Enable it to access your Vault.</string>
+
+    <!-- Quick share -->
+    <string name="vm_share_links_captured">%1$d link(s) captured from Share</string>
+    <string name="vm_share_audio_queued">Audio sent to queue (%1$s)</string>
+    <string name="vm_share_video_queued">Video sent to queue (%1$s)</string>
+
+    <!-- Lyrics -->
+    <string name="vm_lyrics_no_alternatives">No alternative lyrics versions found</string>
+    <string name="vm_lyrics_updated">Lyrics updated: %1$s</string>
+    <string name="vm_lyrics_saved_cache">Lyrics saved to local cache</string>
+    <string name="vm_lyrics_removed">Lyrics removed</string>
+    <string name="vm_lyrics_sync_saved">Sync saved (%1$s)</string>
+
+    <!-- Updates & repository -->
+    <string name="vm_repo_invalid_format">Invalid format. Use owner/repository</string>
+    <string name="vm_repo_updated">Repository updated to %1$s</string>
+    <string name="vm_cache_cleared">Cache cleared: %1$s MB</string>
+    <string name="vm_cache_empty">No temporary files to clean</string>
+    <string name="vm_update_download_failed">Could not download the update</string>
+    <string name="vm_engine_updated">Engine updated to %1$s</string>
+    <string name="vm_engine_update_failed">Update failed: %1$s</string>
+    <string name="vm_repair_split_summary">Repair: %1$d merged, %2$d errors</string>
+
+    <!-- Links & downloads -->
+    <string name="vm_links_invalid">No valid http/https links detected</string>
+    <string name="vm_twitch_live_notice">This link is a live Twitch stream.</string>
+    <string name="vm_tasks_enqueued">%1$d task(s) sent to queue</string>
+    <string name="vm_added_to_queue">Added to queue: %1$s</string>
+    <string name="vm_downloading_audio">Downloading audio: %1$s</string>
+    <string name="vm_downloading_video">Downloading video: %1$s</string>
+    <string name="vm_retry_same_task">Retrying in the same task</string>
+    <string name="vm_retry_failed_count">Retrying %1$d failed download(s)</string>
+    <string name="vm_retry_failed_none">No failed downloads to retry</string>
+
+    <!-- Clips -->
+    <string name="vm_clip_missing_source_url">Original video link not found for trimming</string>
+    <string name="vm_clip_queued">Clip sent to queue (%1$s)</string>
+    <string name="vm_clip_already_queued">This clip is already in the download queue</string>
+    <string name="vm_clip_trimming">Trimming clip...</string>
+    <string name="vm_clip_saved">Clip saved: %1$s</string>
+    <string name="vm_clip_trim_failed">Could not trim: %1$s</string>
+    <string name="vm_ffmpeg_error">FFmpeg error</string>
+
+    <!-- Diagnostics -->
+    <string name="vm_diagnostics_cleared">Diagnostic log cleared</string>
+    <string name="vm_diagnostics_clear_failed">Could not clear diagnostic log</string>
+
+    <!-- Duplicate conflicts -->
+    <string name="vm_dup_copied_local">%1$d file(s) copied locally without downloading</string>
+    <string name="vm_dup_moved_local">%1$d file(s) moved to destination folder</string>
+    <string name="vm_dup_redownloaded">%1$d file(s) queued to download again</string>
+    <string name="vm_dup_skipped">%1$d duplicate(s) skipped</string>
+
+    <!-- Player -->
+    <string name="vm_player_shuffle_count">Shuffle playback (%1$d tracks)</string>
+    <string name="vm_sleep_timer_minutes">Sleep timer set for %1$d min</string>
+    <string name="vm_sleep_timer_extended">Timer extended +%1$d min</string>
+    <string name="vm_sleep_timer_end_track">Playback will pause after this track</string>
+    <string name="vm_sleep_timer_off">Sleep timer disabled</string>
+    <string name="vm_equalizer_set">Equalizer: %1$s</string>
+    <string name="vm_crossfade_off">Crossfade disabled</string>
+    <string name="vm_crossfade_set">Crossfade: %1$ds</string>
+    <string name="vm_play_next_single">Playing next</string>
+    <string name="vm_play_next_multi">%1$d track(s) added to play next</string>
+    <string name="vm_enqueue_single">Added to playback queue</string>
+    <string name="vm_enqueue_multi">%1$d track(s) added to playback queue</string>
+    <string name="vm_opening_vault_locate">Opening Vault to locate the file</string>
+
+    <!-- Favorites & playlists -->
+    <string name="vm_fav_added">Added to Favorites</string>
+    <string name="vm_fav_removed">Removed from Favorites</string>
+    <string name="vm_playlist_created">Playlist \'%1$s\' created</string>
+    <string name="vm_playlist_renamed">Playlist renamed to \'%1$s\'</string>
+    <string name="vm_playlist_deleted">Playlist deleted (your files remain intact)</string>
+    <string name="vm_playlist_tracks_added">%1$d track(s) added to playlist</string>
+    <string name="vm_playlist_tracks_already_present">These tracks are already in this playlist</string>
+    <string name="vm_playlist_no_tracks">This playlist has no available tracks</string>
+    <string name="vm_playlist_playing_shuffle">Shuffle: %1$s (%2$d)</string>
+    <string name="vm_playlist_playing">Playing %1$s (%2$d)</string>
+    <string name="vm_playlist_exported">Exported as %1$s</string>
+    <string name="vm_playlist_export_failed">Could not export playlist</string>
+
+    <!-- Local folders & transfers -->
+    <string name="vm_folder_unavailable">Selected folder is unavailable</string>
+    <string name="vm_folder_local_default">Local folder</string>
+    <string name="vm_folder_linked">Folder \'%1$s\' linked without duplicating files</string>
+    <string name="vm_folders_none_available">None of the selected folders are available</string>
+    <string name="vm_folders_linked_multi">%1$d folders linked without duplicating files</string>
+    <string name="vm_folder_uri_unreadable">Could not read that folder path (use internal storage)</string>
+    <string name="vm_folder_unlinked">Folder unlinked (your local files remain intact)</string>
+    <string name="vm_files_imported">%1$d file(s) imported into \'%2$s\'</string>
+    <string name="vm_files_import_none">Could not import any files</string>
+    <string name="vm_transfer_verb_moved">moved</string>
+    <string name="vm_transfer_verb_copied">copied</string>
+    <string name="vm_transfer_moved_copied">%1$d file(s) %2$s to \'%3$s\'</string>
+    <string name="vm_transfer_consolidated">%1$d already existed in \'%2$s\' (consolidated)</string>
+    <string name="vm_transfer_skipped_other_folder">%1$d skipped: already exists in another folder (use Copy to duplicate)</string>
+    <string name="vm_transfer_skipped_duplicates">%1$d duplicate(s) skipped</string>
+    <string name="vm_transfer_failed">Could not complete transfer to \'%1$s\'</string>
+    <string name="vm_transfer_no_changes">No changes: files were already in \'%1$s\'</string>
+
+    <!-- Metadata & covers -->
+    <string name="vm_info_updated">Information updated</string>
+    <string name="vm_cover_read_failed">Could not read the selected image</string>
+    <string name="vm_cover_custom_saved">Custom cover saved</string>
+    <string name="vm_cover_original_restored">Original cover restored</string>
+
+    <!-- Vault management -->
+    <string name="vm_folder_ready">Folder \'%1$s\' ready</string>
+    <string name="vm_folder_invalid_name">Invalid folder name</string>
+    <string name="vm_playing_selection">Playing %1$d selected file(s)</string>
+    <string name="vm_folder_renamed">Folder renamed to \"%1$s\"</string>
+    <string name="vm_folder_rename_failed">Could not rename folder</string>
+    <string name="vm_metadata_cleaned">%1$d track(s) cleaned in Vault metadata</string>
+    <string name="vm_semantic_dup_none">No similar duplicates found by title and duration</string>
+    <string name="vm_semantic_dup_found">%1$d similar song group(s) detected</string>
+    <string name="vm_file_deleted_named">File deleted: %1$s</string>
+    <string name="vm_file_delete_failed">Could not delete file</string>
+    <string name="vm_folder_general_protected">The General folder is default and cannot be deleted</string>
+    <string name="vm_folder_deleted_moved">Folder \'%1$s\' deleted - contents moved to General</string>
+    <string name="vm_folder_deleted_with_files">Folder \'%1$s\' and %2$d file(s) deleted</string>
+    <string name="vm_folder_deleted">Folder \'%1$s\' deleted</string>
+    <string name="vm_folder_delete_failed">Could not delete folder \'%1$s\'</string>
+    <string name="vm_dup_clean_none">No duplicates to clean in %1$s</string>
+    <string name="vm_dup_cleaning">Cleaning %1$d duplicate(s)...</string>
+    <string name="vm_dup_cleaned">%1$d duplicate copy/copies deleted (%2$s freed - originals intact)</string>
+    <string name="vm_dup_clean_none_found">No removable copies found in %1$s</string>
+    <string name="vm_file_deleted">File deleted</string>
+    <string name="vm_files_deleted_count">%1$d file(s) deleted</string>
+    <string name="vm_delete_failed">Could not delete</string>
+    <string name="vm_m3u8_rebuilt">.m3u8 playlists updated</string>
+
+    <!-- Preview & version swap -->
+    <string name="vm_preview_candidate_failed">Could not preview this candidate</string>
+    <string name="vm_preview_audio_failed">Could not play audio preview</string>
+    <string name="vm_preview_version_failed">Could not preview this version</string>
+    <string name="vm_swap_already_running">A replacement is already in progress for this song</string>
+    <string name="vm_swap_downloading">Downloading new version of \"%1$s\" in Queue...</string>
+    <string name="vm_swap_missing_file">Downloaded file not found; original track remains intact</string>
+    <string name="vm_swap_dest_unavailable">Could not access destination folder; original track remains intact</string>
+    <string name="vm_swap_copy_failed">Could not copy new version; original track remains intact</string>
+    <string name="vm_swap_finalize_failed">Could not finalize file replacement</string>
+    <string name="vm_swap_replaced_named">Version replaced: %1$s</string>
+    <string name="vm_swap_replaced">Version replaced</string>
+
+    <!-- Importer & playlist sync -->
+    <string name="vm_import_enqueued_and_skipped">Queued %1$d audio(s) (%2$d already in Queue)</string>
+    <string name="vm_import_playlist_mixed">Playlist \'%1$s\': %2$d from Vault + %3$d audio(s) queued</string>
+    <string name="vm_import_playlist_downloading">Downloading %1$d audio(s) for playlist \'%2$s\'</string>
+    <string name="vm_import_all_in_queue">All %1$d track(s) are already in the download queue</string>
+    <string name="vm_import_playlist_vault_only">Playlist \'%1$s\' created with %2$d track(s) from your Vault</string>
+    <string name="vm_sync_paste_source">Paste the link or import the updated .csv for \'%1$s\' to add new songs</string>
+    <string name="vm_sync_up_to_date">\'%1$s\' is already up to date (no new songs)</string>
+    <string name="vm_sync_no_new_with_missing">No new songs - %1$d track(s) are no longer at source but remain intact locally</string>
+    <string name="vm_sync_missing_notice"> - %1$d track(s) disappeared from source but remain intact on your device.</string>
+    <string name="vm_sync_note">Sync: %1$d new track(s) found%2$s</string>
+
+    <!-- Add-on scanners & repair -->
+    <string name="vm_covers_all_present">All identified songs already have cover art</string>
+    <string name="vm_covers_recovered">%1$d HD cover(s) recovered for your Vault</string>
+    <string name="vm_covers_none_found">No new covers found for missing tracks</string>
+    <string name="vm_lyrics_all_present">All identified songs already have saved lyrics</string>
+    <string name="vm_lyrics_recovered">%1$d verified lyrics saved to your Vault</string>
+    <string name="vm_lyrics_none_found">No new exact lyrics matches found</string>
+    <string name="vm_metadata_repaired">%1$d track(s) with crossed title or cover restored</string>
+    <string name="vm_metadata_no_crossed">No crossed titles or covers found in your library</string>
+
+    <!-- Ephemeral save -->
+    <string name="vm_ephemeral_saved">Saved to Vault (%1$s)</string>
+    <string name="vm_ephemeral_save_failed">Could not save file to Vault</string>
+
+    <!-- Cloud sync & backup -->
+    <string name="vm_drive_consent_failed">Could not complete Google Drive access</string>
+    <string name="vm_drive_dialog_error">Could not open Google dialog: %1$s</string>
+    <string name="vm_drive_dialog_error_fallback">check Google Play Services</string>
+    <string name="vm_drive_first_upload">Initial backup uploaded</string>
+    <string name="vm_drive_synced">Synced with Drive</string>
+    <string name="vm_drive_sync_summary">%1$s: %2$d playlist(s), %3$d listens, and %4$d lyrics</string>
+    <string name="vm_drive_sync_failed">Error syncing with Google Drive</string>
+    <string name="vm_drive_disconnected">Google Drive account disconnected from this device</string>
+    <string name="vm_backup_saved">Backup saved: %1$d playlist(s), %2$d metadata entries, and %3$d lyrics</string>
+    <string name="vm_backup_export_failed">Error exporting backup: %1$s</string>
+    <string name="vm_backup_restored">Backup restored: %1$d playlist(s), %2$d metadata entries, and %3$d lyrics</string>
+    <string name="vm_backup_import_failed">Error importing backup: %1$s</string>
+</resources>

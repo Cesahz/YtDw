@@ -61,12 +61,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mediavault.app.R
 import com.mediavault.app.data.VaultFolderInfo
 import com.mediavault.app.ui.ImportItemBucket
 import com.mediavault.app.ui.SpotifyImportItemUi
@@ -76,15 +78,16 @@ import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.app.ui.theme.StatusSuccess
+import com.mediavault.app.ui.theme.localizedLabel
 import com.mediavault.core.importer.VersionIteratorMode
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.search.SearchResult
 
-private enum class ImportFilterTab(val label: String) {
-    ALL("Todas"),
-    EXACT("Listas"),
-    IN_VAULT("En Bóveda"),
-    REVIEW("Revisar")
+private enum class ImportFilterTab(val labelResId: Int) {
+    ALL(R.string.vault_spotify_tab_all),
+    EXACT(R.string.vault_spotify_tab_ready),
+    IN_VAULT(R.string.vault_spotify_tab_in_vault),
+    REVIEW(R.string.vault_spotify_tab_review)
 }
 
 /**
@@ -185,17 +188,21 @@ internal fun SpotifyPlaylistImporterDialog(
                         onDismiss()
                     }
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar importador", tint = Color.White)
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.vault_spotify_close_cd),
+                        tint = Color.White
+                    )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Importador de Spotify",
+                        text = stringResource(R.string.vault_spotify_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Text(
-                        text = "Solo audio • portada y metadatos oficiales • Bóveda primero",
+                        text = stringResource(R.string.vault_spotify_subtitle),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.68f),
                         maxLines = 1,
@@ -214,8 +221,18 @@ internal fun SpotifyPlaylistImporterDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Rounded.Stop, contentDescription = "Detener vista previa", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Text("Parar", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                Icons.Rounded.Stop,
+                                contentDescription = stringResource(R.string.vault_swap_stop_preview_cd),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                stringResource(R.string.vault_spotify_stop),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -233,7 +250,7 @@ internal fun SpotifyPlaylistImporterDialog(
                     value = urlDraft,
                     onValueChange = { urlDraft = it },
                     singleLine = true,
-                    placeholder = { Text("Pega un enlace público de playlist, álbum o canción de Spotify...") },
+                    placeholder = { Text(stringResource(R.string.vault_spotify_url_placeholder)) },
                     modifier = Modifier.weight(1f)
                 )
                 FilledTonalButton(
@@ -242,7 +259,7 @@ internal fun SpotifyPlaylistImporterDialog(
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Analizar")
+                    Text(stringResource(R.string.vault_spotify_analyze))
                 }
             }
 
@@ -274,13 +291,17 @@ internal fun SpotifyPlaylistImporterDialog(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Playlist CSV detectada en Descargas",
+                                    text = stringResource(R.string.vault_spotify_csv_detected_title),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "${state.detectedCsvName.orEmpty()} • ${state.detectedCsvTrackCount} canciones",
+                                    text = stringResource(
+                                        R.string.vault_spotify_csv_detected_meta,
+                                        state.detectedCsvName.orEmpty(),
+                                        state.detectedCsvTrackCount
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.8f),
                                     maxLines = 1,
@@ -297,10 +318,10 @@ internal fun SpotifyPlaylistImporterDialog(
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                             ) {
-                                Text("Importar ahora", maxLines = 1)
+                                Text(stringResource(R.string.vault_spotify_csv_import_now), maxLines = 1)
                             }
                             OutlinedButton(onClick = onDismissDetectedCsv) {
-                                Text("Descartar")
+                                Text(stringResource(R.string.vault_spotify_csv_dismiss))
                             }
                         }
                     }
@@ -335,9 +356,13 @@ internal fun SpotifyPlaylistImporterDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val statusLabel = if (state.isFetchingPlaylist) {
-                        "Leyendo metadatos oficiales de Spotify..."
+                        stringResource(R.string.vault_spotify_progress_fetching)
                     } else {
-                        "Emparejando audio (${state.matchedProgress}/${state.totalToMatch}) respetando artista y versión..."
+                        stringResource(
+                            R.string.vault_spotify_progress_matching,
+                            state.matchedProgress,
+                            state.totalToMatch
+                        )
                     }
                     Text(
                         text = statusLabel,
@@ -389,7 +414,13 @@ internal fun SpotifyPlaylistImporterDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${state.items.size} pista(s) • $inVaultCount en Bóveda • $exactCount exactas • $reviewCount por revisar",
+                                text = stringResource(
+                                    R.string.vault_spotify_summary_counts,
+                                    state.items.size,
+                                    inVaultCount,
+                                    exactCount,
+                                    reviewCount
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -421,7 +452,7 @@ internal fun SpotifyPlaylistImporterDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "¿Tu playlist tiene más de 100 canciones? Exporta el .csv en Exportify y al volver a YtDw lo detectaremos automáticamente.",
+                                text = stringResource(R.string.vault_spotify_limit_banner),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -435,7 +466,11 @@ internal fun SpotifyPlaylistImporterDialog(
                                 ) {
                                     Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Abrir Exportify", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        stringResource(R.string.vault_spotify_open_exportify),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = onPickCsvFile,
@@ -443,7 +478,11 @@ internal fun SpotifyPlaylistImporterDialog(
                                 ) {
                                     Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Elegir .csv", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        stringResource(R.string.vault_spotify_pick_csv),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -497,7 +536,11 @@ internal fun SpotifyPlaylistImporterDialog(
                             )
                         ) {
                             Text(
-                                text = "${tab.label} (${counts[tab] ?: 0})",
+                                text = stringResource(
+                                    R.string.vault_spotify_tab_count,
+                                    stringResource(tab.labelResId),
+                                    counts[tab] ?: 0
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected || isAlertReview) FontWeight.Bold else FontWeight.Medium,
                                 color = when {
@@ -531,7 +574,7 @@ internal fun SpotifyPlaylistImporterDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "$reviewCount pista(s) para revisar y preescuchar antes de descargar",
+                                text = stringResource(R.string.vault_spotify_review_banner, reviewCount),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White,
                                 modifier = Modifier.weight(1f),
@@ -540,7 +583,7 @@ internal fun SpotifyPlaylistImporterDialog(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Revisar",
+                                text = stringResource(R.string.vault_spotify_tab_review),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = reviewAmber
@@ -560,7 +603,7 @@ internal fun SpotifyPlaylistImporterDialog(
                         TextButton(onClick = onSelectAllSuggestedReview) {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Agregar todas las sugeridas ($selectableReviewCount)")
+                            Text(stringResource(R.string.vault_spotify_add_all_suggested, selectableReviewCount))
                         }
                     }
                 }
@@ -612,12 +655,12 @@ internal fun SpotifyPlaylistImporterDialog(
                                 value = playlistNameDraft,
                                 onValueChange = { playlistNameDraft = it },
                                 singleLine = true,
-                                label = { Text("Nombre de playlist virtual") },
+                                label = { Text(stringResource(R.string.vault_spotify_playlist_name_label)) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         Text(
-                            text = "Guardar audios descargados en carpeta:",
+                            text = stringResource(R.string.vault_spotify_target_folder_label),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -643,11 +686,21 @@ internal fun SpotifyPlaylistImporterDialog(
                             Spacer(Modifier.width(8.dp))
                             val btnText = when {
                                 selectedToDownloadCount > 0 && inVaultCount > 0 ->
-                                    "Descargar $selectedToDownloadCount audio(s) y unir $inVaultCount de Bóveda"
+                                    stringResource(
+                                        R.string.vault_spotify_cta_download_and_join,
+                                        selectedToDownloadCount,
+                                        inVaultCount
+                                    )
                                 selectedToDownloadCount > 0 ->
-                                    "Descargar $selectedToDownloadCount audio(s) y crear playlist"
+                                    stringResource(
+                                        R.string.vault_spotify_cta_download_and_create,
+                                        selectedToDownloadCount
+                                    )
                                 else ->
-                                    "Crear playlist con $inVaultCount pista(s) de tu Bóveda"
+                                    stringResource(
+                                        R.string.vault_spotify_cta_create_from_vault,
+                                        inVaultCount
+                                    )
                             }
                             Text(btnText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -672,14 +725,14 @@ internal fun SpotifyPlaylistImporterDialog(
                             modifier = Modifier.size(52.dp)
                         )
                         Text(
-                            text = "Importa playlists públicas de Spotify",
+                            text = stringResource(R.string.vault_spotify_empty_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Pega un enlace de Spotify o compártelo directo desde la app. YtDw reutiliza lo que ya tienes en Bóveda, respeta artista y versión (slowed, cover, acústica), te deja preescuchar 15–30 s y descarga solo audio con portada oficial.",
+                            text = stringResource(R.string.vault_spotify_empty_text),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -691,7 +744,7 @@ internal fun SpotifyPlaylistImporterDialog(
                         ) {
                             Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Importar archivo .csv / .txt (sin límite)")
+                            Text(stringResource(R.string.vault_spotify_import_csv_btn))
                         }
                         OutlinedButton(
                             onClick = onOpenExportify,
@@ -699,7 +752,7 @@ internal fun SpotifyPlaylistImporterDialog(
                         ) {
                             Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Abrir Exportify (+100 temas o privadas)")
+                            Text(stringResource(R.string.vault_spotify_open_exportify_empty_btn))
                         }
                     }
                 }
@@ -729,12 +782,14 @@ private fun SpotifyImportTrackCard(
         ImportItemBucket.NEEDS_REVIEW -> Color(0xFFF59E0B)
         ImportItemBucket.NOT_FOUND -> StatusError
     }
-    val badgeLabel = when (item.bucket) {
-        ImportItemBucket.IN_VAULT -> "Ya en Bóveda"
-        ImportItemBucket.EXACT_READY -> "Coincidencia exacta"
-        ImportItemBucket.NEEDS_REVIEW -> "Revisar versión"
-        ImportItemBucket.NOT_FOUND -> "No encontrada"
-    }
+    val badgeLabel = stringResource(
+        when (item.bucket) {
+            ImportItemBucket.IN_VAULT -> R.string.vault_spotify_badge_in_vault
+            ImportItemBucket.EXACT_READY -> R.string.vault_spotify_badge_exact
+            ImportItemBucket.NEEDS_REVIEW -> R.string.vault_spotify_badge_review
+            ImportItemBucket.NOT_FOUND -> R.string.vault_spotify_badge_not_found
+        }
+    )
     val spPreviewKey = "sp_${src.index}"
     val spPlaying = activePreviewKey == spPreviewKey
     val spLoading = isLoadingPreviewKey == spPreviewKey
@@ -765,7 +820,7 @@ private fun SpotifyImportTrackCard(
                 if (isVault) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Ya en Bóveda",
+                        contentDescription = stringResource(R.string.vault_spotify_badge_in_vault),
                         tint = StatusSuccess,
                         modifier = Modifier.size(22.dp)
                     )
@@ -781,7 +836,7 @@ private fun SpotifyImportTrackCard(
                             } else {
                                 Icons.Rounded.RadioButtonUnchecked
                             },
-                            contentDescription = "Seleccionar pista",
+                            contentDescription = stringResource(R.string.vault_spotify_select_track_cd),
                             tint = if (item.isSelectedForDownload && item.selectedCandidate != null) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -855,12 +910,15 @@ private fun SpotifyImportTrackCard(
                         } else {
                             Icon(
                                 imageVector = if (spPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                contentDescription = "Preescuchar Spotify",
+                                contentDescription = stringResource(R.string.vault_spotify_preview_spotify_cd),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                         Spacer(Modifier.width(3.dp))
-                        Text(if (spPlaying) "Parar" else "30s", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            stringResource(if (spPlaying) R.string.vault_spotify_stop else R.string.vault_spotify_preview_30s),
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
             }
@@ -916,7 +974,7 @@ private fun SpotifyImportTrackCard(
                                 } else {
                                     Icon(
                                         imageVector = if (ytPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                        contentDescription = "Probar audio candidato",
+                                        contentDescription = stringResource(R.string.vault_spotify_preview_candidate_cd),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -932,7 +990,7 @@ private fun SpotifyImportTrackCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = item.matchReason.ifBlank { "Sin candidato elegido" },
+                        text = item.matchReason.ifBlank { stringResource(R.string.vault_spotify_no_candidate) },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -946,7 +1004,10 @@ private fun SpotifyImportTrackCard(
                         Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isIteratorExpanded) "Ocultar versiones" else "Otras versiones / covers",
+                            text = stringResource(
+                                if (isIteratorExpanded) R.string.vault_spotify_hide_versions
+                                else R.string.vault_spotify_other_versions
+                            ),
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -969,7 +1030,7 @@ private fun SpotifyImportTrackCard(
                                     onClick = { onIterateVersion(mode) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
-                                    Text(mode.label, style = MaterialTheme.typography.labelSmall)
+                                    Text(mode.localizedLabel(), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -1045,7 +1106,7 @@ private fun SpotifyImportTrackCard(
                                         } else {
                                             Icon(
                                                 imageVector = if (altPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                                contentDescription = "Preescuchar alternativa",
+                                                contentDescription = stringResource(R.string.vault_spotify_preview_alt_cd),
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
                                             )

@@ -83,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -92,6 +93,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mediavault.app.R
 import com.mediavault.app.data.ThemeMode
 import com.mediavault.app.ui.SettingsSection
 import com.mediavault.app.ui.VaultTab
@@ -109,7 +111,9 @@ import com.mediavault.app.ui.screens.ReplaceTrackVersionSheet
 import com.mediavault.app.ui.screens.SettingsScreen
 import com.mediavault.app.ui.screens.SpotifyPlaylistImporterDialog
 import com.mediavault.app.ui.screens.VaultScreen
+import com.mediavault.app.ui.theme.AppLanguage
 import com.mediavault.app.ui.theme.MediaVaultTheme
+import com.mediavault.app.ui.theme.ProvideAppLanguage
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadStatus
@@ -150,6 +154,7 @@ class MainActivity : ComponentActivity() {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             val accentColorArgb by viewModel.accentColorArgb.collectAsStateWithLifecycle()
             val backgroundStyle by viewModel.backgroundStyle.collectAsStateWithLifecycle()
+            val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
             val pendingApkPath by viewModel.pendingInstallApkPath.collectAsStateWithLifecycle()
 
             LaunchedEffect(pendingApkPath) {
@@ -163,13 +168,16 @@ class MainActivity : ComponentActivity() {
                 accentColorArgb = accentColorArgb,
                 backgroundStyle = backgroundStyle
             ) {
-                YtDwRoot(
-                    viewModel = viewModel,
-                    themeMode = themeMode,
-                    accentColorArgb = accentColorArgb,
-                    backgroundStyle = backgroundStyle,
-                    onRequestStoragePermission = { openAllFilesPermissionSettings() }
-                )
+                ProvideAppLanguage(appLanguage) {
+                    YtDwRoot(
+                        viewModel = viewModel,
+                        themeMode = themeMode,
+                        accentColorArgb = accentColorArgb,
+                        backgroundStyle = backgroundStyle,
+                        appLanguage = appLanguage,
+                        onRequestStoragePermission = { openAllFilesPermissionSettings() }
+                    )
+                }
             }
         }
     }
@@ -255,7 +263,7 @@ class MainActivity : ComponentActivity() {
                 }.onFailure {
                     Toast.makeText(
                         this,
-                        "No se pudo abrir los ajustes de almacenamiento del sistema",
+                        (application as MediaVaultApp).getLocalizedString(R.string.hq_toast_storage_settings_error),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -275,7 +283,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             Toast.makeText(
                 this,
-                "Habilita 'Instalar apps desconocidas' para YtDw y vuelve a tocar Instalar.",
+                (application as MediaVaultApp).getLocalizedString(R.string.hq_toast_enable_unknown_sources),
                 Toast.LENGTH_LONG
             ).show()
             val permIntent = Intent(
@@ -288,7 +296,11 @@ class MainActivity : ComponentActivity() {
         val app = application as MediaVaultApp
         val installIntent = app.appUpdateManager.buildInstallIntent(apkFile)
         runCatching { startActivity(installIntent) }.onFailure {
-            Toast.makeText(this, "No se pudo abrir el instalador de Android", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                app.getLocalizedString(R.string.hq_toast_installer_error),
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 }
@@ -300,6 +312,14 @@ private fun VaultTab.icon(): ImageVector = when (this) {
     VaultTab.SETTINGS -> Icons.Rounded.Settings
 }
 
+@Composable
+private fun VaultTab.localizedLabel(): String = when (this) {
+    VaultTab.HOME -> stringResource(R.string.common_tab_home)
+    VaultTab.QUEUE -> stringResource(R.string.common_tab_queue)
+    VaultTab.VAULT -> stringResource(R.string.common_tab_vault)
+    VaultTab.SETTINGS -> stringResource(R.string.common_tab_settings)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun YtDwRoot(
@@ -307,6 +327,7 @@ private fun YtDwRoot(
     themeMode: ThemeMode,
     accentColorArgb: Int,
     backgroundStyle: com.mediavault.app.data.BackgroundStyle,
+    appLanguage: AppLanguage,
     onRequestStoragePermission: () -> Unit
 ) {
     val context = LocalContext.current
@@ -416,12 +437,13 @@ private fun YtDwRoot(
                             ) {
                                 for (tab in VaultTab.entries) {
                                     val selected = tab == selectedTab
+                                    val tabLabel = tab.localizedLabel()
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { viewModel.selectTab(tab) },
                                         icon = {
                                             Box {
-                                                Icon(tab.icon(), contentDescription = tab.label)
+                                                Icon(tab.icon(), contentDescription = tabLabel)
                                                 if (tab == VaultTab.SETTINGS && hasAvailableUpdate) {
                                                     Box(
                                                         modifier = Modifier
@@ -433,7 +455,7 @@ private fun YtDwRoot(
                                                 }
                                             }
                                         },
-                                        label = { Text(tab.label) },
+                                        label = { Text(tabLabel) },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.primary,
                                             selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -457,12 +479,13 @@ private fun YtDwRoot(
                         NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)) {
                             for (tab in VaultTab.entries) {
                                 val selected = tab == selectedTab
+                                val tabLabel = tab.localizedLabel()
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(tab) },
                                     icon = {
                                         Box {
-                                            Icon(tab.icon(), contentDescription = tab.label)
+                                            Icon(tab.icon(), contentDescription = tabLabel)
                                             if (tab == VaultTab.SETTINGS && hasAvailableUpdate) {
                                                 Box(
                                                     modifier = Modifier
@@ -474,7 +497,7 @@ private fun YtDwRoot(
                                             }
                                         }
                                     },
-                                    label = { Text(tab.label) },
+                                    label = { Text(tabLabel) },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -544,6 +567,7 @@ private fun YtDwRoot(
                                             themeMode = themeMode,
                                             accentColorArgb = accentColorArgb,
                                             backgroundStyle = backgroundStyle,
+                                            appLanguage = appLanguage,
                                             reduceAnimations = reduceAnimations,
                                             appUpdateState = appUpdateState,
                                             onRequestStoragePermission = onRequestStoragePermission
@@ -596,9 +620,9 @@ private fun YtDwRoot(
                     title = {
                         Text(
                             text = if (readyToInstall) {
-                                "Actualización ${release.tagName} lista"
+                                stringResource(R.string.hq_update_dialog_title_ready, release.tagName)
                             } else {
-                                "Nueva versión ${release.tagName}"
+                                stringResource(R.string.hq_update_dialog_title_available, release.tagName)
                             },
                             fontWeight = FontWeight.Bold
                         )
@@ -606,7 +630,11 @@ private fun YtDwRoot(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Tienes instalada la v${BuildConfig.VERSION_NAME}. Ya está disponible ${release.tagName} con mejoras y correcciones.",
+                                text = stringResource(
+                                    R.string.hq_update_dialog_body,
+                                    BuildConfig.VERSION_NAME,
+                                    release.tagName
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -640,14 +668,20 @@ private fun YtDwRoot(
                                 }
                             }
                         ) {
-                            Text(if (readyToInstall) "Instalar ahora" else "Actualizar")
+                            Text(
+                                if (readyToInstall) {
+                                    stringResource(R.string.hq_update_dialog_install_now)
+                                } else {
+                                    stringResource(R.string.hq_update_dialog_update)
+                                }
+                            )
                         }
                     },
                     dismissButton = {
                         TextButton(
                             onClick = { viewModel.dismissUpdatePrompt(release.tagName) }
                         ) {
-                            Text("Más tarde")
+                            Text(stringResource(R.string.hq_update_dialog_later))
                         }
                     }
                 )
@@ -869,6 +903,7 @@ private fun SettingsRoute(
     themeMode: ThemeMode,
     accentColorArgb: Int,
     backgroundStyle: com.mediavault.app.data.BackgroundStyle,
+    appLanguage: AppLanguage,
     reduceAnimations: Boolean,
     appUpdateState: com.mediavault.app.update.AppUpdateState,
     onRequestStoragePermission: () -> Unit
@@ -914,6 +949,7 @@ private fun SettingsRoute(
         themeMode = themeMode,
         accentColorArgb = accentColorArgb,
         backgroundStyle = backgroundStyle,
+        appLanguage = appLanguage,
         reduceAnimations = reduceAnimations,
         useOriginalCoverAspect = useOriginalCoverAspect,
         engineState = engineState,
@@ -956,6 +992,7 @@ private fun SettingsRoute(
         lastCloudSyncMillis = lastCloudSyncMillis,
         isSyncingCloud = isSyncingCloud,
         cloudSyncLastError = cloudSyncLastError,
+        isCloudSyncSupported = viewModel.isCloudSyncSupported,
         installedSigningSha1 = viewModel.installedSigningSha1,
         onSyncGoogleDrive = { viewModel.startGoogleDriveSync(activity) },
         onDisconnectGoogleDrive = viewModel::disconnectGoogleDriveSync,
@@ -973,6 +1010,7 @@ private fun SettingsRoute(
         onThemeChange = viewModel::setThemeMode,
         onAccentColorChange = viewModel::setAccentColorArgb,
         onBackgroundStyleChange = viewModel::setBackgroundStyle,
+        onAppLanguageChange = viewModel::setAppLanguage,
         onToggleReduceAnimations = viewModel::setReduceAnimations,
         onToggleUseOriginalCoverAspect = viewModel::setUseOriginalCoverAspect,
         onCheckAppUpdate = { viewModel.checkAppUpdate(silent = false) },
@@ -998,17 +1036,17 @@ private fun SettingsRoute(
                 )
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Reporte de diagnóstico YtDw")
+                    putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.hq_diagnostics_subject))
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(
-                    Intent.createChooser(shareIntent, "Exportar reporte de diagnóstico")
+                    Intent.createChooser(shareIntent, context.getString(R.string.hq_diagnostics_chooser_title))
                 )
             }.onFailure {
                 Toast.makeText(
                     context,
-                    "No se pudo exportar el reporte de diagnóstico",
+                    context.getString(R.string.hq_toast_diagnostics_export_error),
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -1111,7 +1149,11 @@ private fun SpotifyImportHost(
         onOpenExportify = {
             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://exportify.net/"))
             runCatching { context.startActivity(browserIntent) }.onFailure {
-                Toast.makeText(context, "No se pudo abrir el navegador", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.hq_toast_browser_error),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         },
         onPickCsvFile = {
@@ -1212,7 +1254,11 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = if (platformLabel != null) "Descargar desde $platformLabel" else "Descargar enlace",
+                    text = if (platformLabel != null) {
+                        stringResource(R.string.hq_quick_share_title_platform, platformLabel)
+                    } else {
+                        stringResource(R.string.hq_quick_share_title_link)
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -1246,14 +1292,20 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Carpeta de destino",
+                                text = stringResource(R.string.hq_destination_folder),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         TextButton(onClick = { showCreateFolderRow = !showCreateFolderRow }) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(if (showCreateFolderRow) "Cerrar" else "Nueva")
+                            Text(
+                                if (showCreateFolderRow) {
+                                    stringResource(R.string.common_action_close)
+                                } else {
+                                    stringResource(R.string.hq_action_new_feminine)
+                                }
+                            )
                         }
                     }
 
@@ -1269,7 +1321,7 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                                 value = newFolderName,
                                 onValueChange = { newFolderName = it },
                                 singleLine = true,
-                                placeholder = { Text("Nombre de la carpeta") },
+                                placeholder = { Text(stringResource(R.string.hq_quick_share_folder_name_hint)) },
                                 modifier = Modifier.weight(1f)
                             )
                             FilledTonalButton(
@@ -1285,7 +1337,7 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                                 },
                                 enabled = newFolderName.trim().isNotEmpty()
                             ) {
-                                Text("Usar")
+                                Text(stringResource(R.string.common_action_use))
                             }
                         }
                     }
@@ -1310,9 +1362,9 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                 ) {
                     Text(
                         if (selectedMode == MediaMode.AUDIO) {
-                            "Descargar Solo Audio en $selectedFolder"
+                            stringResource(R.string.hq_quick_share_cta_audio, selectedFolder)
                         } else {
-                            "Descargar Video MP4 en $selectedFolder"
+                            stringResource(R.string.hq_quick_share_cta_video, selectedFolder)
                         }
                     )
                 }

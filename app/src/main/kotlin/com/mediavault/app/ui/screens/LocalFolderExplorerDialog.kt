@@ -64,11 +64,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mediavault.app.R
 import com.mediavault.app.data.DetectedLocalAudioFolder
 import com.mediavault.app.data.MappedFolderEntity
 import com.mediavault.app.data.VaultFolderInfo
@@ -194,10 +197,13 @@ internal fun LocalFolderExplorerDialog(
         detectedFolders.filter { it.dirPath !in mappedPathsSet }
     }
 
-    val quickShortcuts = remember(storageRoot) {
+    val context = LocalContext.current
+    val homeShortcutLabel = stringResource(R.string.vault_explorer_shortcut_home)
+    val internalStorageLabel = stringResource(R.string.vault_explorer_internal_storage)
+    val quickShortcuts = remember(storageRoot, homeShortcutLabel) {
         val rootFile = File(storageRoot)
         listOf(
-            "Inicio" to storageRoot,
+            homeShortcutLabel to storageRoot,
             "Music" to File(rootFile, Environment.DIRECTORY_MUSIC).absolutePath,
             "Download" to File(rootFile, Environment.DIRECTORY_DOWNLOADS).absolutePath,
             "Movies" to File(rootFile, Environment.DIRECTORY_MOVIES).absolutePath,
@@ -232,8 +238,8 @@ internal fun LocalFolderExplorerDialog(
     val canNavigateUp = remember(currentDirPath, storageRoot) {
         currentDirPath != storageRoot && File(currentDirPath).parentFile?.absolutePath?.startsWith(storageRoot) == true
     }
-    val readableRelativePath = remember(currentDirPath, storageRoot) {
-        if (currentDirPath == storageRoot) "Almacenamiento interno"
+    val readableRelativePath = remember(currentDirPath, storageRoot, internalStorageLabel) {
+        if (currentDirPath == storageRoot) internalStorageLabel
         else currentDirPath.removePrefix(storageRoot).ifBlank { "/" }
     }
 
@@ -270,13 +276,19 @@ internal fun LocalFolderExplorerDialog(
                 ) {
                     Icon(
                         imageVector = if (canNavigateUp) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Close,
-                        contentDescription = if (canNavigateUp) "Subir nivel" else "Cerrar explorador",
+                        contentDescription = stringResource(
+                            if (canNavigateUp) R.string.vault_explorer_navigate_up_cd else R.string.vault_explorer_close_cd
+                        ),
                         tint = Color.White
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (currentDirPath == storageRoot) "Explorar dispositivo" else File(currentDirPath).name,
+                        text = if (currentDirPath == storageRoot) {
+                            stringResource(R.string.vault_explorer_title)
+                        } else {
+                            File(currentDirPath).name
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
@@ -315,12 +327,16 @@ internal fun LocalFolderExplorerDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Filtros del explorador",
+                            contentDescription = stringResource(R.string.vault_explorer_filters_cd),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (minMappedAudioDurationSec > 0) "≥ ${minMappedAudioDurationSec}s" else "Filtros",
+                            text = if (minMappedAudioDurationSec > 0) {
+                                stringResource(R.string.vault_explorer_min_duration_chip, minMappedAudioDurationSec)
+                            } else {
+                                stringResource(R.string.vault_explorer_filters)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
@@ -331,7 +347,7 @@ internal fun LocalFolderExplorerDialog(
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cerrar explorador",
+                            contentDescription = stringResource(R.string.vault_explorer_close_cd),
                             tint = Color.White.copy(alpha = 0.8f)
                         )
                     }
@@ -354,8 +370,8 @@ internal fun LocalFolderExplorerDialog(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val tabs = listOf(
-                        true to "Con música (${detectedFolders.size})",
-                        false to "Explorar todo"
+                        true to stringResource(R.string.vault_explorer_tab_with_music, detectedFolders.size),
+                        false to stringResource(R.string.vault_explorer_tab_browse_all)
                     )
                     tabs.forEach { (isDetectedTab, label) ->
                         val selected = showDetectedAudioTab == isDetectedTab
@@ -418,32 +434,35 @@ internal fun LocalFolderExplorerDialog(
                         ) {
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
-                                text = "Filtro permanente antes de importar o vincular",
+                                text = stringResource(R.string.vault_explorer_filter_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         Text(
-                            text = "Duración mínima de audio (oculta audios de WhatsApp y memes cortos)",
+                            text = stringResource(R.string.vault_explorer_filter_min_duration_label),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         ChipRow(
                             items = durationShieldOptions,
                             selected = durationShieldOptions.minByOrNull { kotlin.math.abs(it - minMappedAudioDurationSec) } ?: 30,
-                            labelOf = { if (it == 0) "Sin filtro" else "≥ ${it}s" },
+                            labelOf = {
+                                if (it == 0) context.getString(R.string.vault_explorer_filter_none)
+                                else context.getString(R.string.vault_explorer_min_duration_chip, it)
+                            },
                             onSelect = onSetMinMappedAudioDurationSec
                         )
                         ToggleRow(
-                            title = "Omitir carpetas ruidosas",
-                            subtitle = "Ignora WhatsApp Audio, Notifications, Ringtones y Recordings",
+                            title = stringResource(R.string.vault_explorer_filter_skip_noisy_title),
+                            subtitle = stringResource(R.string.vault_explorer_filter_skip_noisy_subtitle),
                             checked = excludeNoisyFolders,
                             onCheckedChange = onSetExcludeNoisyFolders
                         )
                         ToggleRow(
-                            title = "Incluir también videos",
-                            subtitle = "Muestra y permite importar o vincular archivos MP4/MKV/WEBM",
+                            title = stringResource(R.string.vault_explorer_filter_include_video_title),
+                            subtitle = stringResource(R.string.vault_explorer_filter_include_video_subtitle),
                             checked = includeVideo,
                             onCheckedChange = { includeVideo = it }
                         )
@@ -463,7 +482,7 @@ internal fun LocalFolderExplorerDialog(
                             value = detectedSearchQuery,
                             onValueChange = { detectedSearchQuery = it },
                             singleLine = true,
-                            placeholder = { Text("Filtrar carpetas detectadas...") },
+                            placeholder = { Text(stringResource(R.string.vault_explorer_search_detected_placeholder)) },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -479,9 +498,9 @@ internal fun LocalFolderExplorerDialog(
                     ) {
                         Text(
                             text = if (isScanningDetected) {
-                                "Escaneando carpetas con música..."
+                                stringResource(R.string.vault_explorer_scanning_music)
                             } else {
-                                "${filteredDetectedFolders.size} carpeta(s) con audio detectada(s)"
+                                stringResource(R.string.vault_explorer_detected_count, filteredDetectedFolders.size)
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -504,7 +523,7 @@ internal fun LocalFolderExplorerDialog(
                             ) {
                                 Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Vincular todas (${unlinkedDetectedFolders.size})")
+                                Text(stringResource(R.string.vault_explorer_link_all, unlinkedDetectedFolders.size))
                             }
                         }
                     }
@@ -522,7 +541,7 @@ internal fun LocalFolderExplorerDialog(
                                 ) {
                                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                     Text(
-                                        text = "Buscando carpetas con canciones en el dispositivo...",
+                                        text = stringResource(R.string.vault_explorer_searching_folders),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -531,8 +550,8 @@ internal fun LocalFolderExplorerDialog(
                         } else if (filteredDetectedFolders.isEmpty()) {
                             EmptyState(
                                 icon = Icons.Rounded.MusicNote,
-                                title = "No se detectaron carpetas con audio",
-                                text = "Puedes reducir el filtro de duración en Filtros o cambiar a 'Explorar todo' para buscar manualmente."
+                                title = stringResource(R.string.vault_explorer_no_detected_title),
+                                text = stringResource(R.string.vault_explorer_no_detected_text)
                             )
                         } else {
                             LazyColumn(
@@ -607,10 +626,12 @@ internal fun LocalFolderExplorerDialog(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 val counts = buildString {
-                                                    if (det.audioCount > 0) append("${det.audioCount} canción(es)")
+                                                    if (det.audioCount > 0) {
+                                                        append(context.getString(R.string.vault_count_songs, det.audioCount))
+                                                    }
                                                     if (det.videoCount > 0) {
                                                         if (isNotEmpty()) append(" • ")
-                                                        append("${det.videoCount} video(s)")
+                                                        append(context.getString(R.string.vault_count_videos, det.videoCount))
                                                     }
                                                 }
                                                 Text(
@@ -627,7 +648,7 @@ internal fun LocalFolderExplorerDialog(
                                                     color = StatusSuccess.copy(alpha = 0.16f)
                                                 ) {
                                                     Text(
-                                                        text = "Vinculada",
+                                                        text = stringResource(R.string.vault_badge_linked),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = StatusSuccess,
@@ -641,7 +662,10 @@ internal fun LocalFolderExplorerDialog(
                                                 ) {
                                                     Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(15.dp))
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text("Vincular", style = MaterialTheme.typography.labelMedium)
+                                                    Text(
+                                                        stringResource(R.string.vault_explorer_link),
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
                                                 }
                                             }
                                         }
@@ -661,9 +685,20 @@ internal fun LocalFolderExplorerDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val summary = buildString {
-                    append("${scanSnapshot.subFolders.size} carpeta(s) • ${scanSnapshot.visibleFiles.size} archivo(s)")
+                    append(
+                        context.getString(
+                            R.string.vault_explorer_browse_summary,
+                            scanSnapshot.subFolders.size,
+                            scanSnapshot.visibleFiles.size
+                        )
+                    )
                     if (scanSnapshot.filteredOutShortCount > 0) {
-                        append(" (${scanSnapshot.filteredOutShortCount} cortos ocultos)")
+                        append(
+                            context.getString(
+                                R.string.vault_explorer_browse_hidden_short,
+                                scanSnapshot.filteredOutShortCount
+                            )
+                        )
                     }
                 }
                 Text(
@@ -685,7 +720,12 @@ internal fun LocalFolderExplorerDialog(
                     ) {
                         Icon(Icons.Rounded.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (allChecked) "Ninguno" else "Seleccionar todo")
+                        Text(
+                            stringResource(
+                                if (allChecked) R.string.vault_explorer_select_none
+                                else R.string.vault_action_select_all
+                            )
+                        )
                     }
                 }
             }
@@ -703,11 +743,15 @@ internal fun LocalFolderExplorerDialog(
                 } else if (scanSnapshot.subFolders.isEmpty() && scanSnapshot.visibleFiles.isEmpty()) {
                     EmptyState(
                         icon = Icons.Rounded.FolderOpen,
-                        title = "Carpeta sin contenido visible",
+                        title = stringResource(R.string.vault_explorer_empty_folder_title),
                         text = if (scanSnapshot.filteredOutShortCount > 0) {
-                            "Se ocultaron ${scanSnapshot.filteredOutShortCount} audio(s) corto(s) según tu filtro (≥ ${minMappedAudioDurationSec}s)."
+                            stringResource(
+                                R.string.vault_explorer_empty_folder_filtered_text,
+                                scanSnapshot.filteredOutShortCount,
+                                minMappedAudioDurationSec
+                            )
                         } else {
-                            "No se detectaron canciones ni subcarpetas aquí. Puedes activar 'Incluir videos' en Filtros."
+                            stringResource(R.string.vault_explorer_empty_folder_text)
                         }
                     )
                 } else {
@@ -770,7 +814,7 @@ internal fun LocalFolderExplorerDialog(
                                                     color = StatusSuccess.copy(alpha = 0.16f)
                                                 ) {
                                                     Text(
-                                                        text = "Vinculada",
+                                                        text = stringResource(R.string.vault_badge_linked),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = StatusSuccess,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -779,12 +823,16 @@ internal fun LocalFolderExplorerDialog(
                                             }
                                         }
                                         val countLabel = buildString {
-                                            if (folder.audioCount > 0) append("${folder.audioCount} audio(s)")
+                                            if (folder.audioCount > 0) {
+                                                append(context.getString(R.string.vault_count_audios, folder.audioCount))
+                                            }
                                             if (folder.videoCount > 0) {
                                                 if (isNotEmpty()) append(" • ")
-                                                append("${folder.videoCount} video(s)")
+                                                append(context.getString(R.string.vault_count_videos, folder.videoCount))
                                             }
-                                            if (isEmpty()) append("Toca para explorar")
+                                            if (isEmpty()) {
+                                                append(context.getString(R.string.vault_explorer_tap_to_browse))
+                                            }
                                         }
                                         Text(
                                             text = countLabel,
@@ -860,7 +908,12 @@ internal fun LocalFolderExplorerDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val meta = buildString {
-                                            append(if (file.mode == MediaMode.VIDEO) "Video" else "Audio")
+                                            append(
+                                                context.getString(
+                                                    if (file.mode == MediaMode.VIDEO) R.string.common_mode_video
+                                                    else R.string.common_mode_audio
+                                                )
+                                            )
                                             if (file.durationMs > 0L) {
                                                 append(" • ")
                                                 append(formatEta(file.durationMs / 1000L))
@@ -903,17 +956,22 @@ internal fun LocalFolderExplorerDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Guardar importación en:",
+                            text = stringResource(R.string.vault_explorer_save_import_to),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { moveOnImport = !moveOnImport }) {
-                                Text(if (moveOnImport) "Modo: Mover" else "Modo: Copiar")
+                                Text(
+                                    stringResource(
+                                        if (moveOnImport) R.string.vault_explorer_mode_move
+                                        else R.string.vault_explorer_mode_copy
+                                    )
+                                )
                             }
                             TextButton(onClick = { showInlineCreateFolder = !showInlineCreateFolder }) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Nueva")
+                                Text(stringResource(R.string.vault_explorer_new_folder_btn))
                             }
                         }
                     }
@@ -928,7 +986,7 @@ internal fun LocalFolderExplorerDialog(
                                 value = newVaultFolderName,
                                 onValueChange = { newVaultFolderName = it },
                                 singleLine = true,
-                                placeholder = { Text("Nombre de nueva carpeta...") },
+                                placeholder = { Text(stringResource(R.string.vault_explorer_new_folder_placeholder)) },
                                 modifier = Modifier.weight(1f)
                             )
                             FilledTonalButton(
@@ -944,7 +1002,7 @@ internal fun LocalFolderExplorerDialog(
                                 },
                                 enabled = newVaultFolderName.trim().isNotEmpty()
                             ) {
-                                Text("Crear")
+                                Text(stringResource(R.string.common_action_create))
                             }
                         }
                     }
@@ -957,11 +1015,11 @@ internal fun LocalFolderExplorerDialog(
                     )
 
                     Text(
-                        text = if (moveOnImport) {
-                            "Vincular lee sin duplicar • Mover desplaza archivos hacia «$targetFolder»"
-                        } else {
-                            "Vincular lee sin duplicar • Copiar duplica explícitamente en «$targetFolder»"
-                        },
+                        text = stringResource(
+                            if (moveOnImport) R.string.vault_explorer_hint_move
+                            else R.string.vault_explorer_hint_copy,
+                            targetFolder
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -982,8 +1040,12 @@ internal fun LocalFolderExplorerDialog(
                             Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (moveOnImport) "Mover ${selectedFilePaths.size} a $targetFolder"
-                                else "Copiar ${selectedFilePaths.size} a $targetFolder"
+                                stringResource(
+                                    if (moveOnImport) R.string.vault_explorer_cta_move_selected
+                                    else R.string.vault_explorer_cta_copy_selected,
+                                    selectedFilePaths.size,
+                                    targetFolder
+                                )
                             )
                         }
                     } else {
@@ -1010,7 +1072,13 @@ internal fun LocalFolderExplorerDialog(
                                         modifier = Modifier.size(17.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
-                                    Text(if (isCurrentLinked) "Desvincular" else "Vincular", maxLines = 1)
+                                    Text(
+                                        stringResource(
+                                            if (isCurrentLinked) R.string.vault_explorer_unlink
+                                            else R.string.vault_explorer_link
+                                        ),
+                                        maxLines = 1
+                                    )
                                 }
                             }
                             Button(
@@ -1028,11 +1096,12 @@ internal fun LocalFolderExplorerDialog(
                                 Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = if (moveOnImport) {
-                                        "Mover (${scanSnapshot.visibleFiles.size}) a $targetFolder"
-                                    } else {
-                                        "Copiar (${scanSnapshot.visibleFiles.size}) a $targetFolder"
-                                    },
+                                    text = stringResource(
+                                        if (moveOnImport) R.string.vault_explorer_cta_move_all
+                                        else R.string.vault_explorer_cta_copy_all,
+                                        scanSnapshot.visibleFiles.size,
+                                        targetFolder
+                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

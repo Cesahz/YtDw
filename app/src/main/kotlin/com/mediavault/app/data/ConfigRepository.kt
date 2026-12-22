@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mediavault.app.BuildConfig
 import com.mediavault.app.player.AudioEqualizerPreset
+import com.mediavault.app.ui.theme.AppLanguage
 import com.mediavault.core.library.SessionSnapshot
 import com.mediavault.core.model.AudioBitrate
 import com.mediavault.core.model.AudioFormat
@@ -84,6 +85,7 @@ class ConfigRepository(private val context: Context) {
         val ENABLE_SPONSOR_BLOCK = booleanPreferencesKey("enable_sponsor_block")
         val ENABLE_AUDIO_NORMALIZATION = booleanPreferencesKey("enable_audio_normalization")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val INCLUDE_PRERELEASES = booleanPreferencesKey("include_prereleases")
         val REACTIVE_BACKGROUND = booleanPreferencesKey("reactive_background")
@@ -138,6 +140,10 @@ class ConfigRepository(private val context: Context) {
     val themeModeFlow: Flow<ThemeMode> = context.configDataStore.data.map { prefs ->
         prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.OLED_DARK
+    }
+
+    val appLanguageFlow: Flow<AppLanguage> = context.configDataStore.data.map { prefs ->
+        AppLanguage.fromTag(prefs[Keys.APP_LANGUAGE])
     }
 
     val githubRepoFlow: Flow<String> = context.configDataStore.data.map { prefs ->
@@ -259,6 +265,12 @@ class ConfigRepository(private val context: Context) {
     suspend fun saveThemeMode(themeMode: ThemeMode) {
         context.configDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = themeMode.name
+        }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.APP_LANGUAGE] = language.tag
         }
     }
 

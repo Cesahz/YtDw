@@ -17,6 +17,10 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.mediavault.app.BuildConfig
 import com.mediavault.app.MediaVaultApp
+import com.mediavault.app.R
+import com.mediavault.app.ui.theme.AppLanguage
+import com.mediavault.app.ui.theme.localizedLabel
+import com.mediavault.app.ui.theme.withAppLanguage
 import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ConfigRepository
@@ -260,6 +264,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     val themeMode: StateFlow<ThemeMode> = app.configRepo.themeModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.OLED_DARK)
+
+    val appLanguage: StateFlow<AppLanguage> = app.configRepo.appLanguageFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.SYSTEM)
+
+    val isCloudSyncSupported: Boolean get() = app.driveSyncManager.isSupported
 
     val accentColorArgb: StateFlow<Int> = app.configRepo.accentColorArgbFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccentPalette.DEFAULT_ACCENT_ARGB)
@@ -790,9 +799,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             app.configRepo.saveMinMappedAudioDurationSec(seconds)
             refreshLibraryInternal(skipIndexing = true)
             _feedbackMessage.value = if (seconds == 0) {
-                "Filtro de duración mínima desactivado"
+                app.getLocalizedString(R.string.vm_min_duration_disabled)
             } else {
-                "Ocultando audios externos menores a ${seconds}s"
+                app.getLocalizedString(R.string.vm_min_duration_enabled, seconds)
             }
         }
     }
@@ -922,7 +931,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _urlInput.value = extracted.joinToString("\n")
             _selectedTab.value = VaultTab.HOME
             val twitchNotice = if (extracted.size == 1) UrlExtractor.detectTwitchNotice(firstUrl) else null
-            _feedbackMessage.value = twitchNotice ?: "${extracted.size} enlace(s) capturado(s) desde Compartir"
+            _feedbackMessage.value = twitchNotice ?: app.getLocalizedString(R.string.vm_share_links_captured, extracted.size)
         }
     }
 
@@ -934,7 +943,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val granted = checkStoragePermission()
         _hasStoragePermission.value = granted
         if (!granted) {
-            _feedbackMessage.value = "Concede permiso de almacenamiento para descargar en tu Bóveda"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_storage_permission_required_download)
         }
         return granted
     }
@@ -958,9 +967,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val destLabel = safeFolder ?: app.vaultPolicy.singlesFolderName
         _selectedTab.value = VaultTab.QUEUE
         _feedbackMessage.value = if (mode == MediaMode.AUDIO) {
-            "Audio enviado a la cola ($destLabel)"
+            app.getLocalizedString(R.string.vm_share_audio_queued, destLabel)
         } else {
-            "Video enviado a la cola ($destLabel)"
+            app.getLocalizedString(R.string.vm_share_video_queued, destLabel)
         }
     }
 
@@ -1040,7 +1049,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (found.isEmpty()) {
-                _feedbackMessage.value = "No se encontraron versiones alternativas de letra"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_lyrics_no_alternatives)
             }
         }
     }
@@ -1073,7 +1082,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         errorMessage = null
                     )
                 }
-                _feedbackMessage.value = "Letra actualizada: ${candidate.artistName.ifBlank { candidate.trackName }}"
+                _feedbackMessage.value = app.getLocalizedString(
+                    R.string.vm_lyrics_updated,
+                    candidate.artistName.ifBlank { candidate.trackName }
+                )
             }
         }
     }
@@ -1094,7 +1106,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 loaded = saved,
                 errorMessage = if (saved == null) "Letra eliminada" else null
             )
-            _feedbackMessage.value = if (saved != null) "Letra guardada en caché local" else "Letra eliminada"
+            _feedbackMessage.value = if (saved != null) {
+                app.getLocalizedString(R.string.vm_lyrics_saved_cache)
+            } else {
+                app.getLocalizedString(R.string.vm_lyrics_removed)
+            }
         }
     }
 
@@ -1123,7 +1139,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = null
                 )
                 val secLabel = String.format(java.util.Locale.getDefault(), "%+.1f s", offsetMs / 1000.0)
-                _feedbackMessage.value = "Sincronización guardada ($secLabel)"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_lyrics_sync_saved, secLabel)
             }
         }
     }
@@ -1134,7 +1150,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _hasStoragePermission.value = nowGranted
         if (!nowGranted) {
             if (wasGranted) {
-                _feedbackMessage.value = "Permiso de almacenamiento revocado. Actívalo para acceder a tu Bóveda."
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_storage_permission_revoked)
             }
             return
         }
@@ -1168,6 +1184,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.configRepo.setAppLanguage(language)
+        }
+    }
+
     fun setAccentColorArgb(argb: Int) {
         viewModelScope.launch {
             app.configRepo.saveAccentColorArgb(argb)
@@ -1183,12 +1205,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun saveGithubRepo(repoSlug: String) {
         val trimmed = repoSlug.trim()
         if (!GitHubReleaseParser.isValidRepoSlug(trimmed)) {
-            _feedbackMessage.value = "Formato inválido. Usa usuario/repositorio"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_repo_invalid_format)
             return
         }
         viewModelScope.launch {
             app.configRepo.saveGithubRepo(trimmed)
-            _feedbackMessage.value = "Repositorio actualizado a $trimmed"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_repo_updated, trimmed)
         }
     }
 
@@ -1244,9 +1266,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             refreshLibraryInternal()
             val mb = summary.freedBytes / (1024.0 * 1024.0)
             _feedbackMessage.value = if (summary.freedBytes > 0L) {
-                "Caché liberada: %.1f MB".format(mb)
+                app.getLocalizedString(R.string.vm_cache_cleared, "%.1f".format(mb))
             } else {
-                "Sin residuos temporales que limpiar"
+                app.getLocalizedString(R.string.vm_cache_empty)
             }
         }
     }
@@ -1289,7 +1311,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             if (apk != null) {
                 _pendingInstallApkPath.value = apk.absolutePath
             } else {
-                _feedbackMessage.value = appUpdateState.value.message ?: "No se pudo descargar la actualización"
+                _feedbackMessage.value = appUpdateState.value.message
+                    ?: app.getLocalizedString(R.string.vm_update_download_failed)
             }
         }
     }
@@ -1307,7 +1330,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (!ensureStoragePermissionForDownload()) return
         val urls = UrlExtractor.extract(_urlInput.value)
         if (urls.isEmpty()) {
-            _feedbackMessage.value = "No se detectaron enlaces http/https válidos"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_links_invalid)
             return
         }
         if (urls.size == 1 && UrlExtractor.isSpotifyUrl(urls.first())) {
@@ -1317,7 +1340,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (urls.size == 1 && UrlExtractor.isTwitchLiveChannelUrl(urls.first())) {
             _feedbackMessage.value = UrlExtractor.detectTwitchNotice(urls.first())
-                ?: "Este enlace es un directo en vivo de Twitch."
+                ?: app.getLocalizedString(R.string.vm_twitch_live_notice)
             return
         }
         val activeConfig = config.value
@@ -1378,7 +1401,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 ) + fallbackDirectUrls.size
 
                 if (enqueuedCount > 0) {
-                    _feedbackMessage.value = "$enqueuedCount tarea(s) enviada(s) a la cola"
+                    _feedbackMessage.value = app.getLocalizedString(R.string.vm_tasks_enqueued, enqueuedCount)
                     if (_pendingConflicts.value.isEmpty()) {
                         _selectedTab.value = VaultTab.QUEUE
                     }
@@ -1410,7 +1433,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 prefilledMeta = mapOf(result.url to (result.title to result.thumbnailUrl))
             )
             if (enqueued > 0) {
-                _feedbackMessage.value = "Añadido a la cola: ${result.title}"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_added_to_queue, result.title)
             }
         }
     }
@@ -1433,7 +1456,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 prefilledMeta = mapOf(url to (track.title to track.thumbnailUrl))
             )
             if (enqueued > 0) {
-                _feedbackMessage.value = "Descargando ${if (customConfig.mode == MediaMode.AUDIO) "audio" else "video"}: ${track.title}"
+                _feedbackMessage.value = if (customConfig.mode == MediaMode.AUDIO) {
+                    app.getLocalizedString(R.string.vm_downloading_audio, track.title)
+                } else {
+                    app.getLocalizedString(R.string.vm_downloading_video, track.title)
+                }
             }
         }
     }
@@ -1455,7 +1482,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             ?: track.videoId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
         if (url == null) {
             app.diagnosticLogger.log("CLIP", "Descarga de clip abortada: pista online sin URL original (id=${track.id})")
-            _feedbackMessage.value = "No se encontró el enlace original del video para recortar"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_clip_missing_source_url)
             return
         }
 
@@ -1498,10 +1525,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             prefilledMeta = mapOf(url to (clipLabel to track.thumbnailUrl))
         )
         if (enqueued > 0) {
-            _feedbackMessage.value = "Clip enviado a la cola (${ClipRange.formatShortTimestamp(clipRange.durationSeconds)})"
+            _feedbackMessage.value = app.getLocalizedString(
+                R.string.vm_clip_queued,
+                ClipRange.formatShortTimestamp(clipRange.durationSeconds)
+            )
         } else {
             app.diagnosticLogger.log("CLIP", "Clip no encolado (duplicado en curso o cola vacía): mode=$mode range=${clipRange.startSeconds}-${clipRange.endSeconds}")
-            _feedbackMessage.value = "Este clip ya está en la cola de descargas"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_clip_already_queued)
         }
     }
 
@@ -1510,7 +1540,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun trimLocalVaultItem(item: VaultMediaItem, clipRange: ClipRange, keepOriginal: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            _feedbackMessage.value = "Recortando clip..."
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_clip_trimming)
             val result = app.engineBridge.trimLocalMediaFile(
                 sourcePath = item.path,
                 mode = item.mode,
@@ -1520,9 +1550,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             )
             result.onSuccess { outFile ->
                 refreshLibraryInternal()
-                _feedbackMessage.value = "Clip guardado: ${outFile.name}"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_clip_saved, outFile.name)
             }.onFailure { err ->
-                _feedbackMessage.value = "No se pudo recortar: ${err.message ?: "error de FFmpeg"}"
+                _feedbackMessage.value = app.getLocalizedString(
+                    R.string.vm_clip_trim_failed,
+                    err.message ?: app.getLocalizedString(R.string.vm_ffmpeg_error)
+                )
             }
         }
     }
@@ -1568,9 +1601,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun clearDiagnosticLogs() {
         val cleared = app.diagnosticLogger.clear()
         _feedbackMessage.value = if (cleared) {
-            "Registro de diagnóstico limpiado"
+            app.getLocalizedString(R.string.vm_diagnostics_cleared)
         } else {
-            "No se pudo limpiar el registro de diagnóstico"
+            app.getLocalizedString(R.string.vm_diagnostics_clear_failed)
         }
     }
 
@@ -1698,10 +1731,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _feedbackMessage.value = when {
-                copied > 0 -> "$copied archivo(s) copiado(s) localmente sin descargar"
-                moved > 0 -> "$moved archivo(s) movido(s) a la carpeta destino"
-                redownloaded > 0 -> "$redownloaded archivo(s) enviado(s) a descargar de nuevo"
-                skipped > 0 -> "$skipped duplicado(s) omitido(s)"
+                copied > 0 -> app.getLocalizedString(R.string.vm_dup_copied_local, copied)
+                moved > 0 -> app.getLocalizedString(R.string.vm_dup_moved_local, moved)
+                redownloaded > 0 -> app.getLocalizedString(R.string.vm_dup_redownloaded, redownloaded)
+                skipped > 0 -> app.getLocalizedString(R.string.vm_dup_skipped, skipped)
                 else -> null
             }
         }
@@ -1743,7 +1776,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             shuffle = true,
             expandPlayer = false
         )
-        _feedbackMessage.value = "Reproducción aleatoria (${tracks.size} pistas)"
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_player_shuffle_count, tracks.size)
     }
 
     fun togglePlayPause() = app.playerController.togglePlayPause()
@@ -1755,19 +1788,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun cyclePlayerRepeat() = app.playerController.cycleRepeatMode()
     fun setSleepTimerMinutes(minutes: Int) {
         app.playerController.setSleepTimerMinutes(minutes)
-        if (minutes > 0) _feedbackMessage.value = "Apagado programado en $minutes min"
+        if (minutes > 0) _feedbackMessage.value = app.getLocalizedString(R.string.vm_sleep_timer_minutes, minutes)
     }
     fun extendSleepTimerMinutes(extraMinutes: Int) {
         app.playerController.extendSleepTimerMinutes(extraMinutes)
-        _feedbackMessage.value = "Temporizador extendido +$extraMinutes min"
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_sleep_timer_extended, extraMinutes)
     }
     fun setSleepTimerEndOfTrack() {
         app.playerController.setSleepTimerEndOfTrack()
-        _feedbackMessage.value = "Se pausará al finalizar esta pista"
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_sleep_timer_end_track)
     }
     fun cancelSleepTimer() {
         app.playerController.cancelSleepTimer()
-        _feedbackMessage.value = "Temporizador desactivado"
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_sleep_timer_off)
     }
     fun setPlaybackSpeed(speed: Float) {
         app.playerController.setPlaybackSpeed(speed)
@@ -1777,7 +1810,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.configRepo.saveEqualizerPreset(preset)
         }
-        _feedbackMessage.value = "Ecualizador: ${preset.label}"
+        _feedbackMessage.value = app.getLocalizedString(
+            R.string.vm_equalizer_set,
+            preset.localizedLabel(app.withAppLanguage(appLanguage.value))
+        )
     }
     fun setCrossfadeSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(0, 8)
@@ -1785,25 +1821,29 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.configRepo.saveCrossfadeSeconds(clamped)
         }
-        _feedbackMessage.value = if (clamped == 0) "Transición suave desactivada" else "Transición suave: ${clamped}s"
+        _feedbackMessage.value = if (clamped == 0) {
+            app.getLocalizedString(R.string.vm_crossfade_off)
+        } else {
+            app.getLocalizedString(R.string.vm_crossfade_set, clamped)
+        }
     }
     fun activeAudioSessionId(): Int = app.playerController.activeAudioSessionId()
     fun playNextVaultItems(items: List<VaultMediaItem>) {
         if (items.isEmpty()) return
         app.playerController.playNextInQueue(items.map { it.toPlayableTrack() })
         _feedbackMessage.value = if (items.size == 1) {
-            "Se reproducirá a continuación"
+            app.getLocalizedString(R.string.vm_play_next_single)
         } else {
-            "${items.size} pista(s) añadidas a continuación"
+            app.getLocalizedString(R.string.vm_play_next_multi, items.size)
         }
     }
     fun enqueueVaultItems(items: List<VaultMediaItem>) {
         if (items.isEmpty()) return
         app.playerController.enqueueAtEndOfQueue(items.map { it.toPlayableTrack() })
         _feedbackMessage.value = if (items.size == 1) {
-            "Añadido a la cola de reproducción"
+            app.getLocalizedString(R.string.vm_enqueue_single)
         } else {
-            "${items.size} pista(s) añadidas a la cola"
+            app.getLocalizedString(R.string.vm_enqueue_multi, items.size)
         }
     }
     fun jumpToQueuePosition(orderPos: Int) = app.playerController.playQueueOrderPosition(orderPos)
@@ -1858,7 +1898,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 refreshLibraryInternal()
                 _selectedTab.value = VaultTab.VAULT
-                _feedbackMessage.value = "Abriendo Bóveda para localizar el archivo"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_opening_vault_locate)
             }
         }
     }
@@ -1877,15 +1917,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun retryTask(task: DownloadTask) {
         app.retryDownload(task.id)
-        _feedbackMessage.value = "Reintentando en la misma tarea"
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_retry_same_task)
     }
 
     fun retryAllFailedTasks() {
         val count = app.retryAllFailedDownloads()
         _feedbackMessage.value = if (count > 0) {
-            "Reintentando $count descarga(s) fallida(s)"
+            app.getLocalizedString(R.string.vm_retry_failed_count, count)
         } else {
-            "No hay descargas fallidas para reintentar"
+            app.getLocalizedString(R.string.vm_retry_failed_none)
         }
     }
 
@@ -2240,7 +2280,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         desiredFavoriteState[filePath] = targetAdd
-        _feedbackMessage.value = if (targetAdd) "Añadida a Favoritas" else "Quitada de Favoritas"
+        _feedbackMessage.value = if (targetAdd) {
+            app.getLocalizedString(R.string.vm_fav_added)
+        } else {
+            app.getLocalizedString(R.string.vm_fav_removed)
+        }
 
         // 2. Persistencia serializada en Room (~2 ms) sin bloquear ni escanear disco
         viewModelScope.launch(Dispatchers.IO) {
@@ -2297,7 +2341,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 reloadPlaylistsStateOnlyLocked()
             }
-            _feedbackMessage.value = "Playlist '$clean' creada"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_playlist_created, clean)
         }
     }
 
@@ -2309,7 +2353,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 app.database.userPlaylistDao().renamePlaylist(playlistId, clean, System.currentTimeMillis())
                 reloadPlaylistsStateOnlyLocked()
             }
-            _feedbackMessage.value = "Playlist renombrada a '$clean'"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_playlist_renamed, clean)
         }
     }
 
@@ -2324,7 +2368,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 reloadPlaylistsStateOnlyLocked()
             }
-            _feedbackMessage.value = "Playlist eliminada (tus archivos siguen intactos)"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_playlist_deleted)
         }
     }
 
@@ -2355,9 +2399,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 count
             }
             _feedbackMessage.value = if (added > 0) {
-                "$added pista(s) añadida(s) a la playlist"
+                app.getLocalizedString(R.string.vm_playlist_tracks_added, added)
             } else {
-                "Las pistas ya estaban en esta playlist"
+                app.getLocalizedString(R.string.vm_playlist_tracks_already_present)
             }
         }
     }
@@ -2400,7 +2444,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val itemsByPath = _libraryState.value.items.associateBy { it.path }
         val resolvedItems = playlist.trackPaths.mapNotNull { itemsByPath[it] }
         if (resolvedItems.isEmpty()) {
-            _feedbackMessage.value = "Esta playlist no tiene pistas disponibles"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_playlist_no_tracks)
             return
         }
         val tracks = resolvedItems.map { it.toPlayableTrack() }
@@ -2412,9 +2456,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             expandPlayer = false
         )
         _feedbackMessage.value = if (shuffle) {
-            "Aleatorio: ${playlist.name} (${tracks.size})"
+            app.getLocalizedString(R.string.vm_playlist_playing_shuffle, playlist.name, tracks.size)
         } else {
-            "Reproduciendo ${playlist.name} (${tracks.size})"
+            app.getLocalizedString(R.string.vm_playlist_playing, playlist.name, tracks.size)
         }
     }
 
@@ -2422,9 +2466,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val out = app.libraryRepo.exportVirtualPlaylistM3u8(playlist.name, playlist.trackPaths)
             _feedbackMessage.value = if (out != null) {
-                "Exportada como ${out.name}"
+                app.getLocalizedString(R.string.vm_playlist_exported, out.name)
             } else {
-                "No se pudo exportar la playlist"
+                app.getLocalizedString(R.string.vm_playlist_export_failed)
             }
         }
     }
@@ -2439,10 +2483,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val dir = File(dirPath)
         if (!dir.isDirectory) {
-            _feedbackMessage.value = "La carpeta seleccionada no está disponible"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_unavailable)
             return
         }
-        val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: dir.name.ifBlank { "Carpeta local" }
+        val cleanName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: dir.name.ifBlank { app.getLocalizedString(R.string.vm_folder_local_default) }
         viewModelScope.launch(Dispatchers.IO) {
             app.database.mappedFolderDao().upsert(
                 MappedFolderEntity(
@@ -2454,7 +2499,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             refreshLibraryInternal(skipIndexing = false)
-            _feedbackMessage.value = "Carpeta '$cleanName' vinculada sin duplicar archivos"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_linked, cleanName)
         }
     }
 
@@ -2474,7 +2519,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (valid.isEmpty()) {
-            _feedbackMessage.value = "Ninguna de las carpetas seleccionadas está disponible"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_folders_none_available)
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -2482,9 +2527,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             valid.forEach { dao.upsert(it) }
             refreshLibraryInternal(skipIndexing = false)
             _feedbackMessage.value = if (valid.size == 1) {
-                "Carpeta '${valid.first().displayName}' vinculada sin duplicar archivos"
+                app.getLocalizedString(R.string.vm_folder_linked, valid.first().displayName)
             } else {
-                "${valid.size} carpetas vinculadas sin duplicar archivos"
+                app.getLocalizedString(R.string.vm_folders_linked_multi, valid.size)
             }
         }
     }
@@ -2492,7 +2537,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun linkDocumentTreeUri(treeUri: Uri, includeAudio: Boolean = true, includeVideo: Boolean = false) {
         val resolved = app.libraryRepo.resolveDocumentTreeUriToPath(treeUri)
         if (resolved == null) {
-            _feedbackMessage.value = "No se pudo leer la ruta de esa carpeta (usa almacenamiento interno)"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_uri_unreadable)
             return
         }
         linkLocalFolder(resolved, includeAudio = includeAudio, includeVideo = includeVideo)
@@ -2502,7 +2547,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             app.database.mappedFolderDao().deleteByPath(dirPath)
             refreshLibraryInternal(skipIndexing = true)
-            _feedbackMessage.value = "Carpeta desvinculada (tus archivos locales siguen intactos)"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_unlinked)
         }
     }
 
@@ -2512,9 +2557,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val count = app.libraryRepo.importExternalUris(uris, targetFolder)
             if (count > 0) {
                 refreshLibraryInternal(skipIndexing = false)
-                _feedbackMessage.value = "$count archivo(s) importado(s) en '$targetFolder'"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_files_imported, count, targetFolder)
             } else {
-                _feedbackMessage.value = "No se pudo importar ningún archivo"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_files_import_none)
             }
         }
     }
@@ -2584,25 +2629,41 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         targetFolder: String,
         moveFiles: Boolean
     ): String {
-        val verb = if (moveFiles) "movido(s)" else "copiado(s)"
+        val verb = if (moveFiles) {
+            app.getLocalizedString(R.string.vm_transfer_verb_moved)
+        } else {
+            app.getLocalizedString(R.string.vm_transfer_verb_copied)
+        }
         val parts = mutableListOf<String>()
         if (summary.movedOrCopiedCount > 0) {
-            parts += "${summary.movedOrCopiedCount} archivo(s) $verb a '$targetFolder'"
+            parts += app.getLocalizedString(
+                R.string.vm_transfer_moved_copied,
+                summary.movedOrCopiedCount,
+                verb,
+                targetFolder
+            )
         }
         if (summary.deduplicatedPaths.isNotEmpty()) {
-            parts += "${summary.deduplicatedPaths.size} ya existía(n) en '$targetFolder' (consolidado)"
+            parts += app.getLocalizedString(
+                R.string.vm_transfer_consolidated,
+                summary.deduplicatedPaths.size,
+                targetFolder
+            )
         }
         if (summary.skippedAlreadyInOtherVaultFolder > 0) {
-            parts += "${summary.skippedAlreadyInOtherVaultFolder} omitido(s): ya existe(n) en otra carpeta (usa Copiar para duplicar)"
+            parts += app.getLocalizedString(
+                R.string.vm_transfer_skipped_other_folder,
+                summary.skippedAlreadyInOtherVaultFolder
+            )
         }
         if (summary.skippedDuplicates > 0) {
-            parts += "${summary.skippedDuplicates} duplicado(s) omitido(s)"
+            parts += app.getLocalizedString(R.string.vm_transfer_skipped_duplicates, summary.skippedDuplicates)
         }
         if (parts.isEmpty()) {
             return if (summary.failedCount > 0) {
-                "No se pudo completar el traslado a '$targetFolder'"
+                app.getLocalizedString(R.string.vm_transfer_failed, targetFolder)
             } else {
-                "Sin cambios: los archivos ya estaban en '$targetFolder'"
+                app.getLocalizedString(R.string.vm_transfer_no_changes, targetFolder)
             }
         }
         return parts.joinToString(" • ")
@@ -2637,7 +2698,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             refreshLibraryInternal(skipIndexing = true)
-            _feedbackMessage.value = "Información actualizada"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_info_updated)
         }
     }
 
@@ -2645,7 +2706,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val savedFile = app.coverArtStore.saveCustomCoverFromUri(item.path, imageUri)
             if (savedFile == null) {
-                _feedbackMessage.value = "No se pudo leer la imagen seleccionada"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_cover_read_failed)
                 return@launch
             }
             val dao = app.database.localMediaMetadataDao()
@@ -2675,7 +2736,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
             app.notifyCoverArtUpdated()
             refreshLibraryInternal(skipIndexing = true)
-            _feedbackMessage.value = "Portada personalizada guardada"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_cover_custom_saved)
         }
     }
 
@@ -2708,7 +2769,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             com.mediavault.app.ui.components.ThumbnailMemoryCache.clear()
             app.notifyCoverArtUpdated()
             refreshLibraryInternal(skipIndexing = true)
-            _feedbackMessage.value = "Portada original restaurada"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_cover_original_restored)
         }
     }
 
@@ -2789,9 +2850,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val created = app.libraryRepo.createFolder(mode, name)
             if (created != null) {
                 refreshLibraryInternal()
-                _feedbackMessage.value = "Carpeta '${created.name}' lista"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_ready, created.name)
             } else {
-                _feedbackMessage.value = "Nombre de carpeta inválido"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_invalid_name)
             }
         }
     }
@@ -2807,7 +2868,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             shuffle = false,
             expandPlayer = first.mode == MediaMode.VIDEO
         )
-        _feedbackMessage.value = "Reproduciendo ${tracks.size} archivo(s) seleccionados"
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_playing_selection, tracks.size)
     }
 
     fun moveItem(item: VaultMediaItem, targetFolder: String) {
@@ -2869,9 +2930,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     _vaultOpenFolder.value = resolvedNew
                 }
                 refreshLibraryInternal(skipIndexing = true)
-                _feedbackMessage.value = "Carpeta renombrada a \"$resolvedNew\""
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_renamed, resolvedNew)
             } else {
-                _feedbackMessage.value = result.errorMessage ?: "No se pudo renombrar la carpeta"
+                _feedbackMessage.value = result.errorMessage ?: app.getLocalizedString(R.string.vm_folder_rename_failed)
             }
         }
     }
@@ -2942,7 +3003,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 dao.upsertAll(batch)
             }
             refreshLibraryInternal(skipIndexing = true)
-            _feedbackMessage.value = "${batch.size} pista(s) limpiadas en metadatos de Bóveda"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_metadata_cleaned, batch.size)
         }
     }
 
@@ -2983,9 +3044,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _feedbackMessage.value = if (groups.isEmpty()) {
-                    "No se encontraron duplicados similares por título y duración"
+                    app.getLocalizedString(R.string.vm_semantic_dup_none)
                 } else {
-                    "${groups.size} grupo(s) de canciones similares detectado(s)"
+                    app.getLocalizedString(R.string.vm_semantic_dup_found, groups.size)
                 }
             } catch (_: Throwable) {
                 _libraryState.update { it.copy(isScanningSemanticDuplicates = false) }
@@ -3005,9 +3066,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 app.playerController.removeLocalTrackPaths(setOf(item.path))
                 refreshLibraryInternal(skipIndexing = true)
                 scanSemanticDuplicates()
-                _feedbackMessage.value = "Archivo eliminado: ${item.displayTitle}"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_file_deleted_named, item.displayTitle)
             } else {
-                _feedbackMessage.value = "No se pudo eliminar el archivo"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_file_delete_failed)
             }
         }
     }
@@ -3015,7 +3076,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteVaultFolder(folderName: String, moveContentsToGeneral: Boolean) {
         val clean = folderName.trim()
         if (clean.isEmpty() || clean.equals("General", ignoreCase = true)) {
-            _feedbackMessage.value = "La carpeta General es predeterminada y no se puede eliminar"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_folder_general_protected)
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -3065,13 +3126,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _feedbackMessage.value = when {
                 result.folderRemoved && moveContentsToGeneral &&
                     (result.movedToGeneralPaths.isNotEmpty() || result.deduplicatedToGeneralPaths.isNotEmpty()) ->
-                    "Carpeta '$clean' eliminada • contenido movido a General"
+                    app.getLocalizedString(R.string.vm_folder_deleted_moved, clean)
                 result.folderRemoved && result.deletedPaths.isNotEmpty() ->
-                    "Carpeta '$clean' y ${result.deletedPaths.size} archivo(s) eliminados"
+                    app.getLocalizedString(R.string.vm_folder_deleted_with_files, clean, result.deletedPaths.size)
                 result.folderRemoved ->
-                    "Carpeta '$clean' eliminada"
+                    app.getLocalizedString(R.string.vm_folder_deleted, clean)
                 else ->
-                    "No se pudo eliminar la carpeta '$clean'"
+                    app.getLocalizedString(R.string.vm_folder_delete_failed, clean)
             }
         }
     }
@@ -3089,11 +3150,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private fun cleanDuplicateReport(report: FolderDuplicateReport, scopeLabel: String) {
         if (duplicateCleanJob?.isActive == true) return
         if (report.isEmpty) {
-            _feedbackMessage.value = "No hay duplicados por limpiar en $scopeLabel"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_dup_clean_none, scopeLabel)
             return
         }
         _libraryState.update { it.copy(isCleaningDuplicates = true) }
-        _feedbackMessage.value = "Limpiando ${report.redundantCount} duplicado(s)..."
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_dup_cleaning, report.redundantCount)
 
         duplicateCleanJob = viewModelScope.launch(Dispatchers.IO) {
             val mediaDao = app.database.downloadedMediaDao()
@@ -3140,9 +3201,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackMessage.value = if (deletedCount > 0) {
                     val mb = reclaimedBytes / (1024.0 * 1024.0)
                     val sizeLabel = if (mb >= 1.0) "%.1f MB".format(mb) else "${reclaimedBytes / 1024L} KB"
-                    "$deletedCount copia(s) duplicada(s) eliminada(s) ($sizeLabel liberados • originales intactos)"
+                    app.getLocalizedString(R.string.vm_dup_cleaned, deletedCount, sizeLabel)
                 } else {
-                    "No se encontraron copias eliminables en $scopeLabel"
+                    app.getLocalizedString(R.string.vm_dup_clean_none_found, scopeLabel)
                 }
             }
         }
@@ -3178,9 +3239,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
             refreshLibraryInternal()
             _feedbackMessage.value = when {
-                deletedCount == 1 && items.size == 1 -> "Archivo eliminado"
-                deletedCount > 0 -> "$deletedCount archivo(s) eliminado(s)"
-                else -> "No se pudo eliminar"
+                deletedCount == 1 && items.size == 1 -> app.getLocalizedString(R.string.vm_file_deleted)
+                deletedCount > 0 -> app.getLocalizedString(R.string.vm_files_deleted_count, deletedCount)
+                else -> app.getLocalizedString(R.string.vm_delete_failed)
             }
         }
     }
@@ -3189,15 +3250,15 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             app.libraryRepo.rebuildAllAudioPlaylists()
             refreshLibraryInternal()
-            _feedbackMessage.value = "Playlists .m3u8 actualizadas"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_m3u8_rebuilt)
         }
     }
 
     fun updateYtDlp(nightly: Boolean = false) {
         viewModelScope.launch {
             when (val res = app.engineBridge.updateYtDlp(nightly)) {
-                is UpdateResult.Updated -> _feedbackMessage.value = "Motor actualizado a ${res.version}"
-                is UpdateResult.Failed -> _feedbackMessage.value = "Error al actualizar: ${res.reason}"
+                is UpdateResult.Updated -> _feedbackMessage.value = app.getLocalizedString(R.string.vm_engine_updated, res.version)
+                is UpdateResult.Failed -> _feedbackMessage.value = app.getLocalizedString(R.string.vm_engine_update_failed, res.reason)
             }
         }
     }
@@ -3206,8 +3267,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val summary: RepairSummary = app.engineBridge.repairSplitVideos()
             refreshLibrary()
-            _feedbackMessage.value =
-                "Reparación: ${summary.mergedCount} unidos, ${summary.errorCount} errores"
+            _feedbackMessage.value = app.getLocalizedString(
+                R.string.vm_repair_split_summary,
+                summary.mergedCount,
+                summary.errorCount
+            )
         }
     }
 
@@ -3650,7 +3714,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
             if (directUrl.isNullOrBlank()) {
                 _spotifyImportState.update { it.copy(loadingPreviewKey = null) }
-                _feedbackMessage.value = "No se pudo preescuchar este candidato"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_preview_candidate_failed)
                 return@launch
             }
             previewStreamUrlCache[youtubeUrl] = directUrl
@@ -3699,7 +3763,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
                         override fun onPlayerError(error: PlaybackException) {
                             stopImportPreview()
-                            _feedbackMessage.value = "No se pudo reproducir la vista previa de audio"
+                            _feedbackMessage.value = app.getLocalizedString(R.string.vm_preview_audio_failed)
                         }
                     })
                     setMediaItem(MediaItem.fromUri(streamUrl))
@@ -3907,7 +3971,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
             if (directUrl.isNullOrBlank()) {
                 _trackVersionSwapState.update { it.copy(loadingPreviewKey = null) }
-                _feedbackMessage.value = "No se pudo preescuchar esta versión"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_preview_version_failed)
                 return@launch
             }
             previewStreamUrlCache[youtubeUrl] = directUrl
@@ -3941,7 +4005,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             replaceTargetPath = oldItem.path
         )
         if (created.isEmpty()) {
-            _feedbackMessage.value = "Ya hay un reemplazo en curso para esta canción"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_already_running)
             return
         }
         val task = created.first()
@@ -3952,7 +4016,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             mode = state.selectedMode,
             keepOriginalMetadata = state.keepOriginalMetadata
         )
-        _feedbackMessage.value = "Descargando nueva versión de «${oldItem.displayTitle}» en Cola..."
+        _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_downloading, oldItem.displayTitle)
     }
 
     private suspend fun applyPendingTrackVersionSwapsSuspend() = versionSwapMutex.withLock {
@@ -3968,7 +4032,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val stagingDir = stagedFile?.parentFile?.takeIf { it.name.startsWith("swap_") }
             if (stagedFile == null || !stagedFile.isFile || stagedFile.length() <= 0L) {
                 stagingDir?.let { runCatching { it.deleteRecursively() } }
-                _feedbackMessage.value = "No se encontró el archivo descargado; la pista original sigue intacta"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_missing_file)
                 continue
             }
 
@@ -3977,7 +4041,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 ?: app.libraryRepo.createFolder(MediaMode.AUDIO, swap.oldItem.folderName)
             if (destDir == null || !destDir.isDirectory) {
                 stagingDir?.let { runCatching { it.deleteRecursively() } }
-                _feedbackMessage.value = "No se pudo acceder a la carpeta destino; la pista original sigue intacta"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_dest_unavailable)
                 continue
             }
 
@@ -4005,7 +4069,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             if (!stagedCopied) {
                 runCatching { tempSibling.delete() }
                 stagingDir?.let { runCatching { it.deleteRecursively() } }
-                _feedbackMessage.value = "No se pudo copiar la nueva versión; la pista original sigue intacta"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_copy_failed)
                 continue
             }
 
@@ -4025,7 +4089,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             stagingDir?.let { runCatching { it.deleteRecursively() } }
             if (!placed || !finalFile.isFile || finalFile.length() <= 0L) {
                 runCatching { tempSibling.delete() }
-                _feedbackMessage.value = "No se pudo finalizar el reemplazo de archivo"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_finalize_failed)
                 continue
             }
 
@@ -4142,7 +4206,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (replacedAny) {
             app.notifyCoverArtUpdated()
             refreshLibraryInternal(skipIndexing = true)
-            _feedbackMessage.value = lastReplacedTitle?.let { "Versión reemplazada: $it" } ?: "Versión reemplazada"
+            _feedbackMessage.value = lastReplacedTitle?.let {
+                app.getLocalizedString(R.string.vm_swap_replaced_named, it)
+            } ?: app.getLocalizedString(R.string.vm_swap_replaced)
         }
     }
 
@@ -4345,15 +4411,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _selectedTab.value = if (enqueuedCount > 0) VaultTab.QUEUE else VaultTab.VAULT
             _feedbackMessage.value = when {
                 enqueuedCount > 0 && skippedInFlight > 0 ->
-                    "Encolado(s) $enqueuedCount audio(s) ($skippedInFlight ya estaban en Cola)"
+                    app.getLocalizedString(R.string.vm_import_enqueued_and_skipped, enqueuedCount, skippedInFlight)
                 enqueuedCount > 0 && immediateVaultPaths.isNotEmpty() ->
-                    "Playlist '$cleanPlName': ${immediateVaultPaths.size} de Bóveda + $enqueuedCount audio(s) en cola"
+                    app.getLocalizedString(
+                        R.string.vm_import_playlist_mixed,
+                        cleanPlName,
+                        immediateVaultPaths.size,
+                        enqueuedCount
+                    )
                 enqueuedCount > 0 ->
-                    "Descargando $enqueuedCount audio(s) para playlist '$cleanPlName'"
+                    app.getLocalizedString(R.string.vm_import_playlist_downloading, enqueuedCount, cleanPlName)
                 skippedInFlight > 0 ->
-                    "Las $skippedInFlight pista(s) ya están en la cola de descargas"
+                    app.getLocalizedString(R.string.vm_import_all_in_queue, skippedInFlight)
                 else ->
-                    "Playlist '$cleanPlName' creada con ${immediateVaultPaths.size} pista(s) de tu Bóveda"
+                    app.getLocalizedString(
+                        R.string.vm_import_playlist_vault_only,
+                        cleanPlName,
+                        immediateVaultPaths.size
+                    )
             }
         }
     }
@@ -4374,7 +4449,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         !MetadataCleaner.isRawOrUnidentifiedName(item.displayTitle)
                 }
                 if (missing.isEmpty()) {
-                    _feedbackMessage.value = "Todas tus canciones identificadas ya tienen portada"
+                    _feedbackMessage.value = app.getLocalizedString(R.string.vm_covers_all_present)
                     return@launch
                 }
                 _coverScanProgress.value = 0 to missing.size
@@ -4434,9 +4509,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     refreshLibraryInternal(skipIndexing = true)
                 }
                 _feedbackMessage.value = if (found > 0) {
-                    "$found portada(s) HD recuperada(s) para tu Bóveda"
+                    app.getLocalizedString(R.string.vm_covers_recovered, found)
                 } else {
-                    "No se encontraron portadas nuevas para las pistas faltantes"
+                    app.getLocalizedString(R.string.vm_covers_none_found)
                 }
             } finally {
                 _isScanningMissingCovers.value = false
@@ -4462,7 +4537,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (missing.isEmpty()) {
-                    _feedbackMessage.value = "Todas tus canciones identificadas ya tienen letra guardada"
+                    _feedbackMessage.value = app.getLocalizedString(R.string.vm_lyrics_all_present)
                     return@launch
                 }
                 _lyricsScanProgress.value = 0 to missing.size
@@ -4493,9 +4568,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
                 val found = foundCounter.get()
                 _feedbackMessage.value = if (found > 0) {
-                    "$found letra(s) verificada(s) guardada(s) en tu Bóveda"
+                    app.getLocalizedString(R.string.vm_lyrics_recovered, found)
                 } else {
-                    "No se encontraron coincidencias exactas nuevas de letras"
+                    app.getLocalizedString(R.string.vm_lyrics_none_found)
                 }
             } finally {
                 _isScanningMissingLyrics.value = false
@@ -4561,9 +4636,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 app.configRepo.markMetadataCrossRepairV1Done()
                 refreshLibraryInternal(skipIndexing = false)
                 _feedbackMessage.value = if (repaired > 0) {
-                    "Se restauraron $repaired pista(s) con nombre o portada cruzada"
+                    app.getLocalizedString(R.string.vm_metadata_repaired, repaired)
                 } else {
-                    "Tu biblioteca no presenta nombres ni portadas cruzadas"
+                    app.getLocalizedString(R.string.vm_metadata_no_crossed)
                 }
             } finally {
                 _isRepairingMetadata.value = false
@@ -5036,7 +5111,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val sourceUrl = playlist.sourceUrl?.trim().orEmpty()
         if (sourceUrl.isBlank()) {
             openSpotifyImporter("")
-            _feedbackMessage.value = "Pega el enlace o importa el .csv actualizado de '${playlist.name}' para añadir canciones nuevas"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_sync_paste_source, playlist.name)
             return
         }
 
@@ -5089,22 +5164,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 _spotifyImportState.value = SpotifyImportUiState(isOpen = false)
                 refreshLibraryInternal(skipIndexing = true)
                 _feedbackMessage.value = if (diff.missingOnRemote.isEmpty()) {
-                    "'${playlist.name}' ya está al día (sin canciones nuevas)"
+                    app.getLocalizedString(R.string.vm_sync_up_to_date, playlist.name)
                 } else {
-                    "Sin canciones nuevas • ${diff.missingOnRemote.size} pista(s) ya no están en origen pero siguen intactas en local"
+                    app.getLocalizedString(R.string.vm_sync_no_new_with_missing, diff.missingOnRemote.size)
                 }
                 return@launch
             }
 
             val missingNotice = if (diff.missingOnRemote.isNotEmpty()) {
-                " • ${diff.missingOnRemote.size} pista(s) desaparecieron en origen pero se conservan intactas en tu teléfono."
+                app.getLocalizedString(R.string.vm_sync_missing_notice, diff.missingOnRemote.size)
             } else {
                 ""
             }
             val syncMeta = remoteMeta.copy(
                 title = playlist.name,
                 tracks = diff.newTracks.mapIndexed { idx, t -> t.copy(index = idx) },
-                note = "Sincronización: ${diff.newTracks.size} pista(s) nueva(s) encontrada(s)$missingNotice"
+                note = app.getLocalizedString(R.string.vm_sync_note, diff.newTracks.size, missingNotice)
             )
             runPlaylistMatchingPipeline(syncMeta)
         }
@@ -5169,10 +5244,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             if (copied) {
                 app.libraryRepo.scanFiles(listOf(dest.absolutePath))
                 refreshLibraryInternal(skipIndexing = false)
-                _feedbackMessage.value = "Guardado en Bóveda (${app.vaultPolicy.singlesFolderName})"
+                _feedbackMessage.value = app.getLocalizedString(
+                    R.string.vm_ephemeral_saved,
+                    app.vaultPolicy.singlesFolderName
+                )
             } else {
                 runCatching { if (dest.exists()) dest.delete() }
-                _feedbackMessage.value = "No se pudo guardar el archivo en la Bóveda"
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_ephemeral_save_failed)
             }
         }
     }
@@ -5216,7 +5294,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { err ->
                     _isSyncingCloud.value = false
-                    val msg = err.message ?: "No se pudo completar el acceso a Google Drive"
+                    val msg = err.message ?: app.getLocalizedString(R.string.vm_drive_consent_failed)
                     _cloudSyncLastError.value = msg
                     _feedbackMessage.value = msg
                 }
@@ -5225,7 +5303,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onGoogleDriveConsentLaunchError(err: Throwable) {
         _pendingDriveConsentIntent.value = null
-        val msg = "No se pudo abrir el diálogo de Google: ${err.message ?: "revisa Google Play Services"}"
+        val msg = app.getLocalizedString(
+            R.string.vm_drive_dialog_error,
+            err.message ?: app.getLocalizedString(R.string.vm_drive_dialog_error_fallback)
+        )
         app.diagnosticLogger.log("CLOUD_SYNC", msg, err)
         _cloudSyncLastError.value = msg
         _feedbackMessage.value = msg
@@ -5238,12 +5319,21 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     _cloudSyncLastError.value = null
                     refreshLibraryInternal(skipIndexing = true)
                     refreshListeningStats()
-                    val actionWord = if (summary.wasFirstUpload) "Respaldo inicial subido" else "Sincronizado con Drive"
-                    _feedbackMessage.value =
-                        "$actionWord: ${summary.playlistCount} playlist(s), ${summary.listeningEventsCount} escuchas y ${summary.lyricsCount} letra(s)"
+                    val actionWord = if (summary.wasFirstUpload) {
+                        app.getLocalizedString(R.string.vm_drive_first_upload)
+                    } else {
+                        app.getLocalizedString(R.string.vm_drive_synced)
+                    }
+                    _feedbackMessage.value = app.getLocalizedString(
+                        R.string.vm_drive_sync_summary,
+                        actionWord,
+                        summary.playlistCount,
+                        summary.listeningEventsCount,
+                        summary.lyricsCount
+                    )
                 }
                 .onFailure { err ->
-                    val msg = err.message ?: "Error al sincronizar con Google Drive"
+                    val msg = err.message ?: app.getLocalizedString(R.string.vm_drive_sync_failed)
                     _cloudSyncLastError.value = msg
                     _feedbackMessage.value = msg
                 }
@@ -5256,7 +5346,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             app.driveSyncManager.disconnectLocalCloudState()
             _cloudSyncLastError.value = null
-            _feedbackMessage.value = "Cuenta de Google Drive desvinculada de este dispositivo"
+            _feedbackMessage.value = app.getLocalizedString(R.string.vm_drive_disconnected)
         }
     }
 
@@ -5266,11 +5356,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             app.backupRepo.exportToUri(uri, BuildConfig.VERSION_NAME)
                 .onSuccess { summary ->
-                    _feedbackMessage.value =
-                        "Respaldo guardado: ${summary.playlistCount} playlist(s), ${summary.metadataCount} metadatos y ${summary.lyricsCount} letra(s)"
+                    _feedbackMessage.value = app.getLocalizedString(
+                        R.string.vm_backup_saved,
+                        summary.playlistCount,
+                        summary.metadataCount,
+                        summary.lyricsCount
+                    )
                 }
                 .onFailure { err ->
-                    _feedbackMessage.value = "Error al exportar respaldo: ${err.message}"
+                    _feedbackMessage.value = app.getLocalizedString(
+                        R.string.vm_backup_export_failed,
+                        err.message.orEmpty()
+                    )
                 }
         }
     }
@@ -5281,11 +5378,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { summary ->
                     refreshLibraryInternal(skipIndexing = true)
                     refreshListeningStats()
-                    _feedbackMessage.value =
-                        "Respaldo restaurado: ${summary.playlistsRestored} playlist(s), ${summary.metadataRestored} metadatos y ${summary.lyricsRestored} letra(s)"
+                    _feedbackMessage.value = app.getLocalizedString(
+                        R.string.vm_backup_restored,
+                        summary.playlistsRestored,
+                        summary.metadataRestored,
+                        summary.lyricsRestored
+                    )
                 }
                 .onFailure { err ->
-                    _feedbackMessage.value = "Error al importar respaldo: ${err.message}"
+                    _feedbackMessage.value = app.getLocalizedString(
+                        R.string.vm_backup_import_failed,
+                        err.message.orEmpty()
+                    )
                 }
         }
     }

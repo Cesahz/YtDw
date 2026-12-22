@@ -62,6 +62,33 @@ jobs:
       - name: Verify R8 release shrinking
         run: ./gradlew :app:assembleRelease --no-daemon
 
+      - name: Verify FOSS APK contains zero GMS references
+        run: |
+          python3 - <<'PY'
+          import sys
+          import zipfile
+
+          apk_path = "app/build/outputs/apk/foss/release/app-foss-release.apk"
+          needle = b"Lcom/google/android/gms/"
+          hits = []
+          dex_count = 0
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              for name in sorted(zf.namelist()):
+                  if name.startswith("classes") and name.endswith(".dex"):
+                      dex_count += 1
+                      data = zf.read(name)
+                      count = data.count(needle)
+                      if count:
+                          hits.append((name, count))
+          if dex_count == 0:
+              print("ERROR: No classes*.dex entries found in FOSS APK", file=sys.stderr)
+              sys.exit(1)
+          if hits:
+              print(f"ERROR: Found GMS references in FOSS APK: {hits}", file=sys.stderr)
+              sys.exit(1)
+          print(f"PASS: Verified {dex_count} dex entries in {apk_path}; 0 GMS references found.")
+          PY
+
       - name: Upload failure reports
         if: failure()
         uses: actions/upload-artifact@v4

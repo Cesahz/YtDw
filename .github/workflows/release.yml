@@ -96,26 +96,38 @@ jobs:
         run: |
           mkdir -p release-assets
           TAG="${{ steps.meta.outputs.tag }}"
-          APK_OUT="release-assets/YtDw-${TAG}-arm64-v8a.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+          APK_FULL_OUT="release-assets/YtDw-${TAG}-arm64-v8a.apk"
+          APK_FOSS_OUT="release-assets/YtDw-${TAG}-foss-arm64-v8a.apk"
+          cp app/build/outputs/apk/full/release/app-full-release.apk "$APK_FULL_OUT"
+          cp app/build/outputs/apk/foss/release/app-foss-release.apk "$APK_FOSS_OUT"
 
-          # Generar parches delta ligeros (~2-5 MB) desde el último estable y desde el tag previo más reciente
+          # Generate lightweight delta patches (~2-5 MB) from latest stable and most recent prior tag
           PREV_STABLE=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -Ev -- '-alpha|-beta|-rc' | grep -vx "$TAG" | head -n 1 || true)
           PREV_ANY=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)
           DELTA_BASES=$(printf "%s\n%s\n" "$PREV_STABLE" "$PREV_ANY" | awk 'NF && !seen[$0]++')
           for BASE_TAG in $DELTA_BASES; do
-            PREV_APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${BASE_TAG}/YtDw-${BASE_TAG}-arm64-v8a.apk"
-            if curl -fsSL --retry 2 -o "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$PREV_APK_URL"; then
-              DELTA_OUT="release-assets/YtDw-delta-from-${BASE_TAG}-to-${TAG}.ydelta"
-              if python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$APK_OUT" "$DELTA_OUT"; then
-                python3 scripts/build_apk_delta.py --verify "$RUNNER_TEMP/prev-${BASE_TAG}.apk" "$DELTA_OUT" "$APK_OUT" || rm -f "$DELTA_OUT"
+            PREV_FULL_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${BASE_TAG}/YtDw-${BASE_TAG}-arm64-v8a.apk"
+            if curl -fsSL --retry 2 -o "$RUNNER_TEMP/prev-${BASE_TAG}-full.apk" "$PREV_FULL_URL"; then
+              DELTA_FULL_OUT="release-assets/YtDw-delta-from-${BASE_TAG}-to-${TAG}.ydelta"
+              if python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev-${BASE_TAG}-full.apk" "$APK_FULL_OUT" "$DELTA_FULL_OUT"; then
+                python3 scripts/build_apk_delta.py --verify "$RUNNER_TEMP/prev-${BASE_TAG}-full.apk" "$DELTA_FULL_OUT" "$APK_FULL_OUT" || rm -f "$DELTA_FULL_OUT"
               else
-                rm -f "$DELTA_OUT"
+                rm -f "$DELTA_FULL_OUT"
+              fi
+            fi
+
+            PREV_FOSS_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${BASE_TAG}/YtDw-${BASE_TAG}-foss-arm64-v8a.apk"
+            if curl -fsSL --retry 2 -o "$RUNNER_TEMP/prev-${BASE_TAG}-foss.apk" "$PREV_FOSS_URL"; then
+              DELTA_FOSS_OUT="release-assets/YtDw-foss-delta-from-${BASE_TAG}-to-${TAG}.ydelta"
+              if python3 scripts/build_apk_delta.py "$RUNNER_TEMP/prev-${BASE_TAG}-foss.apk" "$APK_FOSS_OUT" "$DELTA_FOSS_OUT"; then
+                python3 scripts/build_apk_delta.py --verify "$RUNNER_TEMP/prev-${BASE_TAG}-foss.apk" "$DELTA_FOSS_OUT" "$APK_FOSS_OUT" || rm -f "$DELTA_FOSS_OUT"
+              else
+                rm -f "$DELTA_FOSS_OUT"
               fi
             fi
           done
 
-          (cd release-assets && sha256sum *.apk *.ydelta 2>/dev/null > SHA256SUMS.txt || sha256sum *.apk > SHA256SUMS.txt)
+          (cd release-assets && shopt -s nullglob && sha256sum *.apk *.ydelta > SHA256SUMS.txt)
 
           NOTES_SRC="docs/releases/${TAG}.md"
           if [ -f "$NOTES_SRC" ]; then

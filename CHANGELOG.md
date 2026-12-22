@@ -2,6 +2,13 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
+## [v1.0.0-rc.1] — Pre-release en validación (`develop`)
+
+- Interfaz bilingüe completa (`English` / `Español`) con recursos en `res/values/` y `res/values-es/`, selector de idioma en **Ajustes → Apariencia** (`Sistema`, `Español`, `English`) y cambio en vivo mediante `ProvideAppLanguage` y mensajes localizados de `VaultViewModel`.
+- Nuevos flavors de compilación `full` (con Google Drive `appDataFolder` opcional) y `foss` puro sin Google Play Services (oculta la sección de Google Drive y mantiene intacto el respaldo `.ytdw-backup`).
+- Actualizador OTA consciente de sabor en `GitHubReleaseParser` (`preferFoss`) para JSON y Atom, evitando instalar APKs con GMS en compilaciones `foss`.
+- Metadatos bilingües Fastlane en `fastlane/metadata/android/{en-US,es-ES}/` y nuevas pruebas en `V100CoreTest`, `RepoGovernanceTest` y `YtDwV100LocalizationAndFossTest`. Ver [notas completas](docs/releases/v1.0.0-rc.1.md).
+
 ## [v0.5.4] — Estable actual (`main`)
 
 - Nueva función **Cambiar versión** desde el menú `⋮` de canciones en Bóveda, playlists virtuales y reproductor local de audio: busca alternativas por variante (**Original / Oficial**, **Covers**, **Otros artistas**, **Slowed / Reverb**, **Acústica**, **En vivo**, **Remix**), texto libre o enlace directo de YouTube, con preescucha integrada por candidato e insignia `Actual`.

@@ -69,7 +69,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w411dp-h915dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "es-w411dp-h915dp-xxhdpi")
 class YtDwUiTest {
 
     @get:Rule
@@ -1399,7 +1399,8 @@ class YtDwUiTest {
         composeRule.onNodeWithText("Conectando con el servidor...").assertIsDisplayed()
         composeRule.onNodeWithText("Preparando...").assertIsDisplayed()
         // Tamaño en MB reales durante descarga activa
-        composeRule.onNodeWithText("36% • 18.0 / 50.0 MB • 4.2MiB/s • Restante: 00:08").assertIsDisplayed()
+        val expectedMb = "${"%.1f".format(18.0)} / ${"%.1f".format(50.0)} MB"
+        composeRule.onNodeWithText("36% • $expectedMb • 4.2MiB/s • Restante: 00:08").assertIsDisplayed()
         // Detalle de error con botón Copiar registro
         composeRule.onNodeWithText("Ver detalles").performClick()
         composeRule.waitForIdle()
@@ -1735,7 +1736,7 @@ class YtDwUiTest {
         composeRule.waitForIdle()
         assertEquals(MediaMode.VIDEO, config.mode)
 
-        composeRule.onNodeWithText("Solo Audio").performScrollTo().performClick()
+        composeRule.onNodeWithText("Solo audio").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(MediaMode.AUDIO, config.mode)
     }

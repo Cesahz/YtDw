@@ -74,10 +74,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.mediavault.app.R
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.ui.UserPlaylistUi
 import com.mediavault.app.ui.components.EmptyState
@@ -92,7 +94,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Tarjeta de playlist virtual (Favoritas ♥ o lista creada por el usuario) sin duplicación física.
+ * Tarjeta de playlist virtual (Favoritas o lista creada por el usuario) sin duplicación física.
  */
 @Composable
 internal fun VirtualPlaylistCard(
@@ -169,7 +171,7 @@ internal fun VirtualPlaylistCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${playlist.trackPaths.size} pista(s) • Orden personalizado",
+                    text = stringResource(R.string.vault_playlist_card_subtitle, playlist.trackPaths.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -179,7 +181,7 @@ internal fun VirtualPlaylistCard(
                 IconButton(onClick = onPlay) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Reproducir playlist",
+                        contentDescription = stringResource(R.string.vault_playlist_play_cd),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(26.dp)
                     )
@@ -398,7 +400,10 @@ internal fun VirtualPlaylistDetailView(
                 ) {
                     Icon(
                         imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = if (showSearchBar) "Cerrar búsqueda" else "Buscar en playlist",
+                        contentDescription = stringResource(
+                            if (showSearchBar) R.string.vault_playlist_close_search_cd
+                            else R.string.vault_playlist_search_cd
+                        ),
                         tint = if (showSearchBar || isFiltering) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -410,7 +415,7 @@ internal fun VirtualPlaylistDetailView(
             IconButton(onClick = { showOptionsSheet = true }) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Opciones de playlist",
+                    contentDescription = stringResource(R.string.vault_playlist_options_cd),
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -421,7 +426,7 @@ internal fun VirtualPlaylistDetailView(
                 value = filterQuery,
                 onValueChange = { filterQuery = it },
                 singleLine = true,
-                placeholder = { Text("Buscar canción o artista en esta playlist...") },
+                placeholder = { Text(stringResource(R.string.vault_playlist_search_placeholder)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -434,7 +439,7 @@ internal fun VirtualPlaylistDetailView(
                         IconButton(onClick = { filterQuery = "" }) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Limpiar búsqueda",
+                                contentDescription = stringResource(R.string.common_action_clear_search),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -461,7 +466,7 @@ internal fun VirtualPlaylistDetailView(
                     value = renameText,
                     onValueChange = { renameText = it },
                     singleLine = true,
-                    placeholder = { Text("Nuevo nombre de playlist") },
+                    placeholder = { Text(stringResource(R.string.vault_playlist_rename_placeholder)) },
                     modifier = Modifier.weight(1f)
                 )
                 FilledTonalButton(
@@ -474,7 +479,7 @@ internal fun VirtualPlaylistDetailView(
                     },
                     enabled = renameText.trim().isNotEmpty()
                 ) {
-                    Text("Guardar")
+                    Text(stringResource(R.string.common_action_save))
                 }
             }
         }
@@ -496,13 +501,15 @@ internal fun VirtualPlaylistDetailView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "¿Eliminar playlist? (tus archivos no se borran)",
+                        text = stringResource(R.string.vault_playlist_delete_confirm_inline),
                         style = MaterialTheme.typography.bodySmall,
                         color = StatusError,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = { confirmDelete = false }) { Text("No") }
-                    TextButton(onClick = onDeletePlaylist) { Text("Eliminar", color = StatusError) }
+                    TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.common_action_no)) }
+                    TextButton(onClick = onDeletePlaylist) {
+                        Text(stringResource(R.string.common_action_delete), color = StatusError)
+                    }
                 }
             }
         }
@@ -520,22 +527,30 @@ internal fun VirtualPlaylistDetailView(
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Reproducir")
+                Text(stringResource(R.string.vault_action_play))
             }
             FilledTonalButton(
                 onClick = onShufflePlay,
                 enabled = resolvedItems.isNotEmpty(),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Icon(Icons.Rounded.Shuffle, contentDescription = "Aleatorio", modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.Shuffle,
+                    contentDescription = stringResource(R.string.vault_playlist_shuffle_cd),
+                    modifier = Modifier.size(18.dp)
+                )
             }
             FilledTonalButton(
                 onClick = { showAddTracksSheet = true },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Añadir canciones a playlist", modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.vault_playlist_add_tracks_cd),
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.width(4.dp))
-                Text("Añadir")
+                Text(stringResource(R.string.vault_action_add))
             }
         }
 
@@ -548,9 +563,13 @@ internal fun VirtualPlaylistDetailView(
         ) {
             Text(
                 text = if (isFiltering) {
-                    "${indexedItems.size} de ${resolvedItems.size} pista(s)"
+                    stringResource(
+                        R.string.vault_playlist_count_filtered,
+                        indexedItems.size,
+                        resolvedItems.size
+                    )
                 } else {
-                    "${resolvedItems.size} pista(s) en secuencia guardada"
+                    stringResource(R.string.vault_playlist_count_saved, resolvedItems.size)
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -580,11 +599,11 @@ internal fun VirtualPlaylistDetailView(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (isPlayerPlaying) {
-                                "Sonando #${activeTrackOriginalIndex + 1}"
-                            } else {
-                                "Pausada #${activeTrackOriginalIndex + 1}"
-                            },
+                            text = stringResource(
+                                if (isPlayerPlaying) R.string.vault_playlist_now_playing_pill
+                                else R.string.vault_playlist_paused_pill,
+                                activeTrackOriginalIndex + 1
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -593,7 +612,7 @@ internal fun VirtualPlaylistDetailView(
                 }
             } else if (!isFiltering && resolvedItems.size > 1) {
                 Text(
-                    text = "Arrastra o usa ↑↓",
+                    text = stringResource(R.string.vault_playlist_reorder_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -610,13 +629,13 @@ internal fun VirtualPlaylistDetailView(
             ) {
                 EmptyState(
                     icon = if (playlist.isFavorites) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic,
-                    title = "Playlist vacía",
-                    text = "Agrega canciones de tu Bóveda o carpetas vinculadas con el botón Añadir."
+                    title = stringResource(R.string.vault_playlist_empty_title),
+                    text = stringResource(R.string.vault_playlist_empty_text)
                 )
                 FilledTonalButton(onClick = { showAddTracksSheet = true }) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Añadir canciones")
+                    Text(stringResource(R.string.vault_playlist_add_tracks))
                 }
             }
         } else if (indexedItems.isEmpty()) {
@@ -627,11 +646,11 @@ internal fun VirtualPlaylistDetailView(
             ) {
                 EmptyState(
                     icon = Icons.Rounded.Search,
-                    title = "Sin coincidencias",
-                    text = "Ninguna pista coincide con \"${filterQuery.trim()}\" en esta playlist."
+                    title = stringResource(R.string.vault_empty_no_matches_title),
+                    text = stringResource(R.string.vault_playlist_no_matches_text, filterQuery.trim())
                 )
                 FilledTonalButton(onClick = { filterQuery = "" }) {
-                    Text("Limpiar búsqueda")
+                    Text(stringResource(R.string.common_action_clear_search))
                 }
             }
         } else {
@@ -709,7 +728,7 @@ internal fun VirtualPlaylistDetailView(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.DragHandle,
-                                            contentDescription = "Arrastrar pista",
+                                            contentDescription = stringResource(R.string.vault_playlist_drag_cd),
                                             tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(19.dp)
                                         )
@@ -734,7 +753,10 @@ internal fun VirtualPlaylistDetailView(
                                         if (isNowPlaying) {
                                             Icon(
                                                 imageVector = Icons.Rounded.GraphicEq,
-                                                contentDescription = if (isPlayerPlaying) "Reproduciendo ahora" else "En pausa",
+                                                contentDescription = stringResource(
+                                                    if (isPlayerPlaying) R.string.vault_status_playing_cd
+                                                    else R.string.vault_status_paused
+                                                ),
                                                 tint = if (isPlayerPlaying) {
                                                     MaterialTheme.colorScheme.primary
                                                 } else {
@@ -780,7 +802,7 @@ internal fun VirtualPlaylistDetailView(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowUp,
-                                            contentDescription = "Subir en la playlist",
+                                            contentDescription = stringResource(R.string.vault_playlist_move_up_cd),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -793,7 +815,7 @@ internal fun VirtualPlaylistDetailView(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
-                                            contentDescription = "Bajar en la playlist",
+                                            contentDescription = stringResource(R.string.vault_playlist_move_down_cd),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -805,7 +827,7 @@ internal fun VirtualPlaylistDetailView(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = "Más opciones de canción",
+                                        contentDescription = stringResource(R.string.vault_playlist_track_more_cd),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(19.dp)
                                     )
@@ -853,8 +875,8 @@ internal fun VirtualPlaylistDetailView(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
                 SheetActionRow(
-                    title = "Añadir canciones",
-                    subtitle = "Incluir pistas de tu Bóveda o carpetas vinculadas",
+                    title = stringResource(R.string.vault_playlist_add_tracks),
+                    subtitle = stringResource(R.string.vault_playlist_opt_add_subtitle),
                     icon = Icons.Rounded.Add,
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = {
@@ -864,12 +886,14 @@ internal fun VirtualPlaylistDetailView(
                 )
                 if (!playlist.isFavorites) {
                     SheetActionRow(
-                        title = "Sincronizar playlist",
-                        subtitle = if (!playlist.sourceUrl.isNullOrBlank()) {
-                            "Busca canciones nuevas en origen sin borrar tus archivos locales"
-                        } else {
-                            "Compara con un enlace de Spotify o archivo .csv nuevo"
-                        },
+                        title = stringResource(R.string.vault_playlist_opt_sync_title),
+                        subtitle = stringResource(
+                            if (!playlist.sourceUrl.isNullOrBlank()) {
+                                R.string.vault_playlist_opt_sync_subtitle_source
+                            } else {
+                                R.string.vault_playlist_opt_sync_subtitle_manual
+                            }
+                        ),
                         icon = Icons.Rounded.Sync,
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = {
@@ -878,8 +902,8 @@ internal fun VirtualPlaylistDetailView(
                         }
                     )
                     SheetActionRow(
-                        title = "Renombrar playlist",
-                        subtitle = "Cambiar el nombre sin modificar tus archivos",
+                        title = stringResource(R.string.vault_playlist_opt_rename_title),
+                        subtitle = stringResource(R.string.vault_playlist_opt_rename_subtitle),
                         icon = Icons.Rounded.Edit,
                         onClick = {
                             showOptionsSheet = false
@@ -889,8 +913,8 @@ internal fun VirtualPlaylistDetailView(
                 }
                 if (resolvedItems.isNotEmpty()) {
                     SheetActionRow(
-                        title = "Exportar lista compatible (.m3u8)",
-                        subtitle = "Guarda un archivo .m3u8 para abrir este mismo orden en otros reproductores",
+                        title = stringResource(R.string.vault_playlist_opt_export_title),
+                        subtitle = stringResource(R.string.vault_playlist_opt_export_subtitle),
                         icon = Icons.Rounded.SaveAlt,
                         onClick = {
                             showOptionsSheet = false
@@ -900,8 +924,8 @@ internal fun VirtualPlaylistDetailView(
                 }
                 if (!playlist.isFavorites) {
                     SheetActionRow(
-                        title = "Eliminar playlist",
-                        subtitle = "Elimina solo la lista; tus archivos en disco siguen intactos",
+                        title = stringResource(R.string.vault_playlist_opt_delete_title),
+                        subtitle = stringResource(R.string.vault_playlist_opt_delete_subtitle),
                         icon = Icons.Rounded.Delete,
                         tint = StatusError,
                         onClick = {
@@ -942,7 +966,7 @@ internal fun VirtualPlaylistDetailView(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Añadir a ${playlist.name}",
+                    text = stringResource(R.string.vault_playlist_add_sheet_title, playlist.name),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -952,7 +976,7 @@ internal fun VirtualPlaylistDetailView(
                     onValueChange = { searchFilter = it },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    placeholder = { Text("Filtrar canciones disponibles...") },
+                    placeholder = { Text(stringResource(R.string.vault_playlist_add_sheet_placeholder)) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 val addListState = rememberLazyListState()
@@ -1035,7 +1059,7 @@ internal fun VirtualPlaylistDetailView(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Añadir ${pickedPaths.size} pista(s)")
+                    Text(stringResource(R.string.vault_playlist_add_sheet_cta, pickedPaths.size))
                 }
             }
         }

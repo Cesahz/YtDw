@@ -1,0 +1,11 @@
+YtDw is a local-first Android media vault and player designed for offline audio and video libraries, privacy, and zero-bloat playback.
+
+Key features:
+- Local offline library with playlists, listening history, metadata, and synced lyrics.
+- Background audio playback powered by AndroidX Media3 with rich media session controls.
+- Portable local backup and restore using .ytdw-backup archives.
+- Bilingual English and Spanish interface (EN/ES).
+- Lightweight OTA update checker with SHA-256 verification, signing certificate checks, and delta patch support.
+- Dedicated pure FOSS flavor with zero Google Play Services (GMS) dependencies. The standard "full" flavor adds optional private Google Drive appDataFolder cloud sync, while the "foss" flavor omits GMS completely for F-Droid and de-Googled devices.
+
+No ads, no telemetry, and full user control over local files.

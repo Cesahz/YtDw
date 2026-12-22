@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -314,13 +315,13 @@ fun ClipTrimmerBottomSheet(
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cerrar editor de clips",
+                        contentDescription = stringResource(R.string.player_clip_cd_close),
                         tint = Color.White
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Recortar clip",
+                        text = stringResource(R.string.player_clip_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -347,7 +348,11 @@ fun ClipTrimmerBottomSheet(
                         ) {
                             Icon(
                                 imageVector = if (effectiveIsPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (effectiveIsPlaying) "Pausar vista previa" else "Reproducir vista previa",
+                                contentDescription = if (effectiveIsPlaying) {
+                                    stringResource(R.string.player_clip_cd_pause_preview)
+                                } else {
+                                    stringResource(R.string.player_clip_cd_play_preview)
+                                },
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -427,7 +432,7 @@ fun ClipTrimmerBottomSheet(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Reproducir",
+                                    contentDescription = stringResource(R.string.player_cd_play),
                                     tint = Color.White,
                                     modifier = Modifier.size(30.dp)
                                 )
@@ -444,7 +449,11 @@ fun ClipTrimmerBottomSheet(
                                 .padding(10.dp)
                         ) {
                             Text(
-                                text = "Bucle ${ClipRange.formatShortTimestamp(startSec)}–${ClipRange.formatShortTimestamp(safeEnd)}",
+                                text = stringResource(
+                                    R.string.player_clip_loop_badge,
+                                    ClipRange.formatShortTimestamp(startSec),
+                                    ClipRange.formatShortTimestamp(safeEnd)
+                                ),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -503,9 +512,13 @@ fun ClipTrimmerBottomSheet(
                         )
                         Text(
                             text = if (effectiveIsLooping) {
-                                "Reproduciendo corte en bucle (${ClipRange.formatShortTimestamp(startSec)} – ${ClipRange.formatShortTimestamp(safeEnd)})"
+                                stringResource(
+                                    R.string.player_clip_looping_hint,
+                                    ClipRange.formatShortTimestamp(startSec),
+                                    ClipRange.formatShortTimestamp(safeEnd)
+                                )
                             } else {
-                                "Toca la línea de tiempo o las manijas para escuchar el punto exacto"
+                                stringResource(R.string.player_clip_scrub_hint)
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
@@ -539,8 +552,8 @@ fun ClipTrimmerBottomSheet(
                             MediaModeSegmentedSwitch(
                                 selectedMode = selectedMode,
                                 onSelectMode = { selectedMode = it },
-                                audioLabel = "Audio",
-                                videoLabel = "Video MP4"
+                                audioLabel = stringResource(R.string.common_mode_audio),
+                                videoLabel = stringResource(R.string.common_mode_video_mp4)
                             )
                         }
 
@@ -573,7 +586,10 @@ fun ClipTrimmerBottomSheet(
                                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                         ) {
                                             Text(
-                                                text = "En ${ClipRange.formatShortTimestamp(playheadSec)}",
+                                                text = stringResource(
+                                                    R.string.player_clip_at_time,
+                                                    ClipRange.formatShortTimestamp(playheadSec)
+                                                ),
                                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.primary,
@@ -582,7 +598,10 @@ fun ClipTrimmerBottomSheet(
                                         }
                                     }
                                     Text(
-                                        text = "Duración ${ClipRange.formatShortTimestamp(clipDuration)}",
+                                        text = stringResource(
+                                            R.string.player_clip_duration,
+                                            ClipRange.formatShortTimestamp(clipDuration)
+                                        ),
                                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -614,7 +633,7 @@ fun ClipTrimmerBottomSheet(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         CompactClipPill(
-                                            label = "Inicio aquí",
+                                            label = stringResource(R.string.player_clip_start_here),
                                             icon = Icons.Rounded.FirstPage,
                                             onClick = {
                                                 val clamped = playheadSec.coerceIn(0L, (safeEnd - 1L).coerceAtLeast(0L))
@@ -624,7 +643,7 @@ fun ClipTrimmerBottomSheet(
                                             modifier = Modifier.weight(1f)
                                         )
                                         CompactClipPill(
-                                            label = "Fin aquí",
+                                            label = stringResource(R.string.player_clip_end_here),
                                             icon = Icons.AutoMirrored.Rounded.LastPage,
                                             onClick = {
                                                 val safeMaxEnd = totalSeconds.coerceAtLeast(startSec + 1L)
@@ -652,7 +671,7 @@ fun ClipTrimmerBottomSheet(
                                                     effectiveSeekTo?.invoke(clamped * 1000L)
                                                 }
                                             },
-                                            label = { Text("Inicio") },
+                                            label = { Text(stringResource(R.string.player_clip_start)) },
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
@@ -684,7 +703,7 @@ fun ClipTrimmerBottomSheet(
                                                     effectiveSeekTo?.invoke((clamped - 1L).coerceAtLeast(startSec) * 1000L)
                                                 }
                                             },
-                                            label = { Text("Fin") },
+                                            label = { Text(stringResource(R.string.player_clip_end)) },
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
@@ -719,25 +738,31 @@ fun ClipTrimmerBottomSheet(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (effectiveIsLooping) "Detener prueba de corte" else "Probar corte en bucle")
+                                Text(
+                                    if (effectiveIsLooping) {
+                                        stringResource(R.string.player_clip_loop_stop)
+                                    } else {
+                                        stringResource(R.string.player_clip_loop_start)
+                                    }
+                                )
                             }
                         }
 
                         OutlinedTextField(
                             value = customTitle,
                             onValueChange = { customTitle = it },
-                            label = { Text("Nombre del clip (opcional)") },
-                            placeholder = { Text("Se guardará en Clips") },
+                            label = { Text(stringResource(R.string.player_clip_name_label)) },
+                            placeholder = { Text(stringResource(R.string.player_clip_name_placeholder)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
 
                         ToggleRow(
-                            title = "Corte exacto",
+                            title = stringResource(R.string.player_clip_exact_title),
                             subtitle = if (clipDuration > 300L) {
-                                "Recodifica al segundo exacto (puede tardar más en clips > 5 min)"
+                                stringResource(R.string.player_clip_exact_subtitle_long)
                             } else {
-                                "Mayor precisión al segundo (por defecto usa corte rápido sin recodificar)"
+                                stringResource(R.string.player_clip_exact_subtitle_short)
                             },
                             checked = exactCut,
                             onCheckedChange = { exactCut = it }
@@ -745,8 +770,8 @@ fun ClipTrimmerBottomSheet(
 
                         if (showKeepOriginalToggle) {
                             ToggleRow(
-                                title = "Conservar archivo original",
-                                subtitle = "Si lo desactivas, el original se elimina solo tras verificar el clip",
+                                title = stringResource(R.string.player_clip_keep_original_title),
+                                subtitle = stringResource(R.string.player_clip_keep_original_subtitle),
                                 checked = keepOriginal,
                                 onCheckedChange = { keepOriginal = it }
                             )
@@ -768,7 +793,13 @@ fun ClipTrimmerBottomSheet(
                     ) {
                         Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (showKeepOriginalToggle) "Crear clip en Bóveda" else "Descargar clip")
+                        Text(
+                            if (showKeepOriginalToggle) {
+                                stringResource(R.string.player_clip_cta_vault)
+                            } else {
+                                stringResource(R.string.player_clip_cta_download)
+                            }
+                        )
                     }
                 }
             }

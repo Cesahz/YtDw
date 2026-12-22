@@ -29,12 +29,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mediavault.app.R
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.SectionCard
 import com.mediavault.app.ui.components.SubScreenHeader
+import com.mediavault.app.ui.theme.localizedLabel
 import com.mediavault.core.stats.ListeningStatsSummary
 import com.mediavault.core.stats.StatsTimeWindow
 
@@ -50,7 +53,7 @@ internal fun ListeningStatsSubScreen(
     onSelectWindow: (StatsTimeWindow) -> Unit,
     onBack: () -> Unit
 ) {
-    SubScreenHeader(title = "Estadísticas de escucha", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_hub_stats_title), onBack = onBack)
 
     // Selector de ventana temporal
     Row(
@@ -72,7 +75,7 @@ internal fun ListeningStatsSubScreen(
                 )
             ) {
                 Text(
-                    text = window.label,
+                    text = window.localizedLabel(),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
@@ -83,7 +86,7 @@ internal fun ListeningStatsSubScreen(
     }
 
     Text(
-        text = "Solo registra música reproducida 30 s o más (o ≥ 70 % en pistas de 25–60 s), incluyendo repeticiones en bucle. Videos, clips cortos y archivos externos sin guardar no se cuentan.",
+        text = stringResource(R.string.settings_stats_note),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -92,8 +95,8 @@ internal fun ListeningStatsSubScreen(
         Spacer(Modifier.height(12.dp))
         EmptyState(
             icon = Icons.Rounded.BarChart,
-            title = "Sin escuchas registradas en este periodo",
-            text = "Reproduce tus canciones al menos 30 segundos para construir tu historial personal de por vida directamente en el dispositivo."
+            title = stringResource(R.string.settings_stats_empty_title),
+            text = stringResource(R.string.settings_stats_empty_text)
         )
         return
     }
@@ -104,12 +107,12 @@ internal fun ListeningStatsSubScreen(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         StatKpiCard(
-            label = "Tiempo escuchado",
+            label = stringResource(R.string.settings_stats_kpi_time),
             value = formatListeningDuration(summary.totalListenedMs),
             modifier = Modifier.weight(1f)
         )
         StatKpiCard(
-            label = "Reproducciones",
+            label = stringResource(R.string.settings_stats_kpi_plays),
             value = summary.totalPlays.toString(),
             modifier = Modifier.weight(1f)
         )
@@ -119,12 +122,12 @@ internal fun ListeningStatsSubScreen(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         StatKpiCard(
-            label = "Canciones distintas",
+            label = stringResource(R.string.settings_stats_kpi_tracks),
             value = summary.uniqueTracks.toString(),
             modifier = Modifier.weight(1f)
         )
         StatKpiCard(
-            label = "Artistas distintos",
+            label = stringResource(R.string.settings_stats_kpi_artists),
             value = summary.uniqueArtists.toString(),
             modifier = Modifier.weight(1f)
         )
@@ -133,8 +136,9 @@ internal fun ListeningStatsSubScreen(
     // Top canciones
     if (summary.topTracks.isNotEmpty()) {
         val maxPlays = summary.topTracks.maxOf { it.playCount }.coerceAtLeast(1)
+        val unknownArtist = stringResource(R.string.settings_stats_unknown_artist)
         SectionCard(
-            title = "Canciones más escuchadas",
+            title = stringResource(R.string.settings_stats_top_tracks_title),
             icon = Icons.Rounded.MusicNote
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -142,7 +146,7 @@ internal fun ListeningStatsSubScreen(
                     RankedStatBarRow(
                         rank = idx + 1,
                         title = stat.title,
-                        subtitle = stat.artist.ifBlank { "Sin artista" },
+                        subtitle = stat.artist.ifBlank { unknownArtist },
                         trailing = "${stat.playCount} • ${formatListeningDuration(stat.totalListenedMs)}",
                         fraction = (stat.playCount.toFloat() / maxPlays.toFloat()).coerceIn(0.08f, 1f)
                     )
@@ -155,7 +159,7 @@ internal fun ListeningStatsSubScreen(
     if (summary.topArtists.isNotEmpty()) {
         val maxPlays = summary.topArtists.maxOf { it.playCount }.coerceAtLeast(1)
         SectionCard(
-            title = "Artistas principales",
+            title = stringResource(R.string.settings_stats_top_artists_title),
             icon = Icons.Rounded.Person
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -164,7 +168,7 @@ internal fun ListeningStatsSubScreen(
                         rank = idx + 1,
                         title = stat.artist,
                         subtitle = formatListeningDuration(stat.totalListenedMs),
-                        trailing = "${stat.playCount} rep.",
+                        trailing = stringResource(R.string.settings_stats_plays_short, stat.playCount),
                         fraction = (stat.playCount.toFloat() / maxPlays.toFloat()).coerceIn(0.08f, 1f)
                     )
                 }
@@ -176,7 +180,7 @@ internal fun ListeningStatsSubScreen(
     if (summary.yearlyBreakdown.isNotEmpty()) {
         val maxYearMs = summary.yearlyBreakdown.maxOf { it.totalListenedMs }.coerceAtLeast(1L)
         SectionCard(
-            title = "Evolución anual",
+            title = stringResource(R.string.settings_stats_yearly_title),
             icon = Icons.Rounded.CalendarMonth
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -184,7 +188,7 @@ internal fun ListeningStatsSubScreen(
                     RankedStatBarRow(
                         rank = null,
                         title = yearStat.year.toString(),
-                        subtitle = "${yearStat.playCount} reproducciones",
+                        subtitle = stringResource(R.string.settings_stats_plays_long, yearStat.playCount),
                         trailing = formatListeningDuration(yearStat.totalListenedMs),
                         fraction = (yearStat.totalListenedMs.toFloat() / maxYearMs.toFloat()).coerceIn(0.08f, 1f)
                     )

@@ -1,0 +1,384 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sub-tabs -->
+    <string name="vault_subtab_folders">Carpetas</string>
+    <string name="vault_subtab_songs">Canciones</string>
+    <string name="vault_subtab_playlists">Playlists</string>
+    <string name="vault_subtab_videos">Videos</string>
+    <string name="vault_subtab_clips">Clips</string>
+    <string name="vault_subtab_artists">Artistas</string>
+
+    <!-- Shared Vault labels and counts -->
+    <string name="vault_unknown_artist">Artista desconocido</string>
+    <string name="vault_count_songs">%1$d canción(es)</string>
+    <string name="vault_count_audios">%1$d audio(s)</string>
+    <string name="vault_count_videos">%1$d video(s)</string>
+    <string name="vault_badge_linked">Vinculada</string>
+    <string name="vault_badge_pinned">Fijada</string>
+    <string name="vault_badge_dup_short">%1$d dup.</string>
+    <string name="vault_badge_original_protected">Original (protegido)</string>
+    <string name="vault_badge_duplicate_copy">Copia duplicada</string>
+    <string name="vault_status_playing_now">Sonando ahora</string>
+    <string name="vault_status_playing_cd">Reproduciendo ahora</string>
+    <string name="vault_status_paused">En pausa</string>
+    <string name="vault_action_play">Reproducir</string>
+    <string name="vault_action_add">Añadir</string>
+    <string name="vault_action_select_all">Seleccionar todo</string>
+    <string name="vault_action_got_it">Entendido</string>
+    <string name="vault_empty_no_matches_title">Sin coincidencias</string>
+
+    <!-- Header & Search -->
+    <string name="vault_loading_library">Cargando biblioteca...</string>
+    <string name="vault_subtitle_summary">%1$d archivo(s) • %2$.1f GB libres</string>
+    <string name="vault_subtitle_indexing"> • Indexando...</string>
+    <string name="vault_action_add_or_import_cd">Agregar o importar</string>
+    <string name="vault_action_sort_cd">Ordenar Bóveda</string>
+    <string name="vault_action_shuffle_play_cd">Reproducir en aleatorio</string>
+    <string name="vault_search_placeholder">Buscar por título, artista o carpeta...</string>
+    <string name="vault_search_in_placeholder">Buscar en %1$s...</string>
+
+    <!-- Multi-select batch bar -->
+    <string name="vault_select_cancel_cd">Cancelar selección</string>
+    <string name="vault_select_count">%1$d seleccionado(s)</string>
+    <string name="vault_select_deselect_all">Deseleccionar todo</string>
+    <string name="vault_select_selected_cd">Seleccionado</string>
+    <string name="vault_select_unselected_cd">No seleccionado</string>
+    <string name="vault_batch_playlist">Playlist</string>
+    <string name="vault_batch_enqueue">A la cola</string>
+
+    <!-- Active filter chips -->
+    <string name="vault_filter_chip_duration">Filtro: %1$s</string>
+    <string name="vault_filter_clear_duration_cd">Quitar filtro de duración</string>
+    <string name="vault_filter_only_duplicates">Solo duplicados</string>
+    <string name="vault_filter_clear_duplicates_cd">Quitar filtro de duplicados</string>
+
+    <!-- Duplicate report banner -->
+    <string name="vault_dup_banner_title">%1$d copia(s) duplicada(s) (%2$s)</string>
+    <string name="vault_dup_banner_subtitle">Originales protegidos • Al limpiar se conserva siempre 1 copia intacta</string>
+    <string name="vault_dup_view_all">Ver todos</string>
+    <string name="vault_dup_view_only">Ver duplicados</string>
+    <string name="vault_dup_clean_safe">Limpiar sin riesgo</string>
+
+    <!-- Playlists / Artists / Folders levels -->
+    <string name="vault_playlists_header">Playlists virtuales (0 bytes duplicados)</string>
+    <string name="vault_playlists_new_btn">Nueva playlist</string>
+    <string name="vault_playlists_new_placeholder">Nombre de la playlist (ej. Gym, Viaje)</string>
+    <string name="vault_playlists_empty_title">Crea tu primera playlist</string>
+    <string name="vault_playlists_empty_text">Agrupa canciones en varias playlists sin copiar archivos y guarda tu orden manual exacto.</string>
+    <string name="vault_artists_empty_title">Sin artistas indexados</string>
+    <string name="vault_artists_empty_text">Cuando tengas canciones en la Bóveda o carpetas vinculadas, aparecerán agrupadas por artista aquí.</string>
+    <string name="vault_folders_empty_title">Bóveda vacía</string>
+    <string name="vault_folders_empty_text">Tus descargas aparecerán aquí o toca + arriba para vincular carpetas locales de tu teléfono.</string>
+
+    <!-- Item empty states -->
+    <string name="vault_empty_no_dups_title">Sin duplicados aquí</string>
+    <string name="vault_empty_no_range_title">Sin pistas en este rango</string>
+    <string name="vault_empty_no_clips_title">Sin clips guardados</string>
+    <string name="vault_empty_no_videos_title">Sin videos locales</string>
+    <string name="vault_empty_no_songs_title">Sin canciones locales</string>
+    <string name="vault_empty_folder_title">Carpeta vacía</string>
+    <string name="vault_empty_no_dups_text">No hay archivos repetidos en esta vista. Todos tus archivos son únicos.</string>
+    <string name="vault_empty_no_matches_text">No se encontraron archivos para \"%1$s\".</string>
+    <string name="vault_empty_no_range_text">Prueba otro filtro de duración o espera a que termine la indexación.</string>
+    <string name="vault_empty_no_clips_text">Usa «Recortar clip» en el reproductor o en cualquier archivo de tu Bóveda.</string>
+    <string name="vault_empty_folder_with_name_text">Importa canciones o videos directamente en «%1$s» o usa el botón + arriba.</string>
+    <string name="vault_empty_default_text">Descarga contenido o toca el botón + arriba para explorar y vincular tus carpetas locales.</string>
+    <string name="vault_empty_import_to_folder">Importar archivos a %1$s</string>
+
+    <!-- Folder card -->
+    <string name="vault_folder_type_mixed">Audio y Video</string>
+    <string name="vault_folder_count_mixed">%1$d audio(s) · %2$d video(s)</string>
+    <string name="vault_folder_count_empty">Sin archivos</string>
+    <string name="vault_folder_pin_cd">Fijar carpeta %1$s</string>
+    <string name="vault_folder_unpin_cd">Desfijar carpeta %1$s</string>
+    <string name="vault_folder_options_cd">Opciones de carpeta %1$s</string>
+    <string name="vault_item_more_cd">Más opciones</string>
+
+    <!-- Add menu sheet -->
+    <string name="vault_add_menu_title">Añadir a tu Bóveda</string>
+    <string name="vault_add_menu_explore_title">Explorar carpetas e importar o vincular</string>
+    <string name="vault_add_menu_explore_subtitle">Navega tu teléfono en YtDw, filtra basura y mira vista previa antes de añadir</string>
+    <string name="vault_add_menu_spotify_title">Importar playlist de Spotify</string>
+    <string name="vault_add_menu_spotify_subtitle">Solo audio con portada oficial, Bóveda primero, preescucha 30 s e iterador de versiones</string>
+    <string name="vault_add_menu_new_folder_title">Nueva carpeta</string>
+    <string name="vault_add_menu_new_folder_subtitle">Crea una carpeta vacía de Audio o Video en tu Bóveda</string>
+    <string name="vault_add_menu_new_playlist_title">Nueva playlist virtual</string>
+    <string name="vault_add_menu_new_playlist_subtitle">Agrupa canciones en orden personalizado sin duplicar archivos</string>
+    <string name="vault_add_menu_quick_access">Acceso rápido a carpetas detectadas</string>
+    <string name="vault_add_menu_open_folder">Abrir %1$s</string>
+    <string name="vault_add_menu_linked_folders">Carpetas vinculadas (%1$d)</string>
+    <string name="vault_add_menu_unlink_cd">Desvincular carpeta %1$s</string>
+
+    <!-- Sort & filter sheet -->
+    <string name="vault_sort_rebuild_m3u8">Actualizar .m3u8</string>
+    <string name="vault_sort_active">Activo</string>
+    <string name="vault_sort_duration_title">Filtrar vista por duración</string>
+    <string name="vault_sort_only_dups_folder">Solo duplicados en %1$s</string>
+    <string name="vault_sort_only_dups_global">Solo archivos duplicados</string>
+    <string name="vault_sort_dups_subtitle_found">%1$d copia(s) repetida(s) (%2$s)</string>
+    <string name="vault_sort_dups_subtitle_none">No hay copias byte-a-byte duplicadas aquí</string>
+    <string name="vault_sort_dups_clean_btn">Limpiar %1$d duplicado(s) sin riesgo</string>
+    <string name="vault_sort_clean_meta_title">Limpiar títulos y metadatos</string>
+    <string name="vault_sort_clean_meta_subtitle">Quita ruido como (Official Video), y2mate e IDs con vista previa Antes → Después</string>
+    <string name="vault_sort_unidentified_subtitle">Nombres crudos como AUD-... sin etiquetas internas; edítalos rápido</string>
+    <string name="vault_sort_permanent_filters_hint">Los filtros permanentes anti-basura de carpetas locales se configuran en Ajustes → Almacenamiento o directamente al importar.</string>
+
+    <!-- Batch playlist sheet -->
+    <string name="vault_batch_pl_title">Añadir %1$d pista(s) a playlist</string>
+    <string name="vault_batch_pl_placeholder">Crear nueva playlist...</string>
+
+    <!-- Song action sheet -->
+    <string name="vault_item_action_play_title">Reproducir en YtDw</string>
+    <string name="vault_item_action_play_subtitle">Reproductor nativo integrado</string>
+    <string name="vault_item_action_remove_from_pl_title">Quitar de «%1$s»</string>
+    <string name="vault_item_action_remove_from_pl_subtitle">Solo la quita de esta lista; el archivo sigue en tu Bóveda</string>
+    <string name="vault_item_action_unfav_title">Quitar de Favoritas</string>
+    <string name="vault_item_action_fav_title">Añadir a Favoritas</string>
+    <string name="vault_item_action_fav_subtitle">Acceso rápido sin duplicar el archivo</string>
+    <string name="vault_item_action_add_pl_title">Añadir a playlist</string>
+    <string name="vault_item_action_add_pl_subtitle">Incluir en playlists virtuales (0 bytes duplicados)</string>
+    <string name="vault_item_action_new_pl_placeholder">Nueva playlist...</string>
+    <string name="vault_item_action_edit_meta_title">Editar información</string>
+    <string name="vault_item_action_edit_meta_subtitle">Corregir título limpio y artista sin alterar el archivo</string>
+    <string name="vault_item_action_change_version_subtitle">Buscar, preescuchar y reemplazar el audio sin perder tus playlists</string>
+    <string name="vault_item_meta_title_label">Título</string>
+    <string name="vault_item_meta_artist_label">Artista</string>
+    <string name="vault_item_meta_change_cover">Cambiar portada</string>
+    <string name="vault_item_meta_restore_cover">Portada original</string>
+    <string name="vault_item_meta_save">Guardar cambios</string>
+    <string name="vault_item_action_play_next_title">Reproducir a continuación</string>
+    <string name="vault_item_action_play_next_subtitle">Insertar justo después de la pista actual</string>
+    <string name="vault_item_action_enqueue_title">Añadir a la cola</string>
+    <string name="vault_item_action_enqueue_subtitle">Agregar al final de la cola activa</string>
+    <string name="vault_item_action_trim_title">Recortar clip</string>
+    <string name="vault_item_action_trim_subtitle">Extraer fragmento y guardar en Clips</string>
+    <string name="vault_item_action_open_ext_title">Abrir con otra app</string>
+    <string name="vault_item_action_open_ext_subtitle">Usar reproductor externo del sistema</string>
+    <string name="vault_item_action_move_title">Mover a otra carpeta</string>
+    <string name="vault_item_action_move_subtitle">Desplaza el archivo físico desde %1$s sin crear duplicados</string>
+    <string name="vault_item_action_copy_title">Copiar a otra carpeta</string>
+    <string name="vault_item_action_copy_subtitle">Crea una copia explícita conservando el original en %1$s</string>
+    <string name="vault_item_action_details_title">Detalles del archivo</string>
+
+    <!-- Details & file operation dialogs -->
+    <string name="vault_details_title">Detalles</string>
+    <string name="vault_details_file">Archivo: %1$s</string>
+    <string name="vault_details_artist">Artista: %1$s</string>
+    <string name="vault_details_duration">Duración: %1$s</string>
+    <string name="vault_details_folder">Carpeta: %1$s</string>
+    <string name="vault_details_size">Tamaño: %1$s</string>
+    <string name="vault_details_date">Fecha: %1$s</string>
+    <string name="vault_details_path">Ubicación: %1$s</string>
+    <string name="vault_delete_title">Eliminar archivo</string>
+    <string name="vault_delete_msg">¿Eliminar \"%1$s\" de la Bóveda?</string>
+    <string name="vault_batch_delete_title">Eliminar %1$d archivo(s)</string>
+    <string name="vault_batch_delete_msg">¿Eliminar los %1$d archivos seleccionados de la Bóveda?</string>
+    <string name="vault_batch_delete_confirm">Eliminar todo</string>
+    <string name="vault_batch_move_title">Mover %1$d archivo(s)</string>
+    <string name="vault_batch_move_msg">Desplaza los archivos físicos hacia la carpeta elegida sin duplicarlos.</string>
+    <string name="vault_batch_copy_title">Copiar %1$d archivo(s)</string>
+    <string name="vault_batch_copy_msg">Crea una copia explícita en la carpeta elegida conservando los archivos originales.</string>
+    <string name="vault_move_title">Mover a carpeta</string>
+    <string name="vault_copy_title">Copiar a carpeta</string>
+    <string name="vault_move_copy_empty">Crea otra carpeta primero con el botón + superior.</string>
+    <string name="vault_move_msg">Se desplazará el archivo físico sin dejar copias repetidas.</string>
+    <string name="vault_copy_msg">Se creará una copia explícita conservando el archivo original.</string>
+
+    <!-- Rename folder dialog -->
+    <string name="vault_rename_folder_title">Renombrar carpeta</string>
+    <string name="vault_rename_folder_msg">Todos los archivos, metadatos y playlists virtuales que apuntan a «%1$s» se actualizarán automáticamente.</string>
+    <string name="vault_rename_folder_label">Nuevo nombre</string>
+
+    <!-- Metadata cleanup preview dialog -->
+    <string name="vault_meta_clean_title">Limpiador de títulos y metadatos</string>
+    <string name="vault_meta_clean_empty">Tu biblioteca ya tiene títulos y metadatos limpios. No se detectaron nombres con ruido pendiente.</string>
+    <string name="vault_meta_clean_summary">Se actualizarán %1$d pista(s) únicamente en el índice de Bóveda (no se renombran archivos ni se rompen playlists).</string>
+    <string name="vault_meta_clean_variant">Variante: %1$s</string>
+    <string name="vault_meta_clean_more">… y %1$d pista(s) más.</string>
+    <string name="vault_meta_clean_apply">Aplicar (%1$d)</string>
+
+    <!-- Unidentified files sheet -->
+    <string name="vault_unidentified_title">Archivos sin identificar (%1$d)</string>
+    <string name="vault_unidentified_subtitle">Estos archivos tienen nombres crudos y no incluían metadatos internos (título o artista). Toca reproducir para identificarlos o editar para completarlos.</string>
+    <string name="vault_unidentified_play_cd">Escuchar %1$s</string>
+    <string name="vault_unidentified_edit_cd">Editar %1$s</string>
+
+    <!-- Folder options sheet & dialogs -->
+    <string name="vault_folder_opt_unpin">Desfijar carpeta</string>
+    <string name="vault_folder_opt_pin">Fijar arriba</string>
+    <string name="vault_folder_opt_pin_subtitle">Mantiene esta carpeta al principio de tu Bóveda</string>
+    <string name="vault_folder_opt_import_title">Importar archivos aquí</string>
+    <string name="vault_folder_opt_import_subtitle">Abre el explorador local apuntando a «%1$s»</string>
+    <string name="vault_folder_opt_filter_dups_title">Filtrar duplicados de esta carpeta</string>
+    <string name="vault_folder_opt_filter_dups_found">%1$d copia(s) duplicada(s) (%2$s)</string>
+    <string name="vault_folder_opt_filter_dups_none">Sin archivos duplicados detectados</string>
+    <string name="vault_folder_opt_clean_dups_subtitle">Borra solo las %1$d copia(s) repetida(s) y protege los originales</string>
+    <string name="vault_folder_opt_unlink_title">Desvincular carpeta</string>
+    <string name="vault_folder_opt_unlink_subtitle">Quita esta carpeta de YtDw; tus archivos del teléfono siguen intactos</string>
+    <string name="vault_folder_opt_rename_subtitle">Cambia el nombre sin perder archivos ni playlists virtuales</string>
+    <string name="vault_folder_opt_delete_title">Eliminar carpeta</string>
+    <string name="vault_folder_opt_delete_subtitle_nonempty">Podrás mover sus %1$d archivo(s) a General o eliminar todo</string>
+    <string name="vault_folder_opt_delete_subtitle_empty">Elimina esta carpeta vacía de tu Bóveda</string>
+    <string name="vault_delete_folder_title">Eliminar carpeta «%1$s»</string>
+    <string name="vault_delete_folder_empty_msg">¿Eliminar esta carpeta vacía de tu Bóveda?</string>
+    <string name="vault_delete_folder_nonempty_msg">Esta carpeta contiene %1$d archivo(s). Elige qué hacer con su contenido:</string>
+    <string name="vault_delete_folder_move_to_general">Mover contenido a General y eliminar</string>
+    <string name="vault_delete_folder_and_files">Eliminar carpeta y sus %1$d archivo(s)</string>
+    <string name="vault_clean_dups_folder_title">Limpiar duplicados en %1$s</string>
+    <string name="vault_clean_dups_folder_msg">Se eliminarán únicamente las %1$d copia(s) redundante(s) (%2$s). Cada canción conservará intacto 1 archivo original y tus playlists se actualizarán automáticamente si apuntaban a una copia.</string>
+    <string name="vault_clean_dups_global_title">Limpiar duplicados en la Bóveda</string>
+    <string name="vault_clean_dups_global_msg">Se eliminarán únicamente las %1$d copia(s) duplicada(s) (%2$s). Se protege siempre 1 archivo original por cada pista y las playlists se reasignan automáticamente.</string>
+    <string name="vault_create_folder_placeholder">Nombre de la carpeta</string>
+
+    <!-- External open / share -->
+    <string name="vault_open_with_chooser">Abrir con</string>
+    <string name="vault_open_external_error">No se pudo abrir este archivo externamente</string>
+    <string name="vault_share_chooser">Compartir archivo</string>
+    <string name="vault_share_error">No se pudo compartir este archivo</string>
+
+    <!-- Virtual playlists (VaultPlaylistComponents) -->
+    <string name="vault_playlist_card_subtitle">%1$d pista(s) • Orden personalizado</string>
+    <string name="vault_playlist_play_cd">Reproducir playlist</string>
+    <string name="vault_playlist_close_search_cd">Cerrar búsqueda</string>
+    <string name="vault_playlist_search_cd">Buscar en playlist</string>
+    <string name="vault_playlist_options_cd">Opciones de playlist</string>
+    <string name="vault_playlist_search_placeholder">Buscar canción o artista en esta playlist...</string>
+    <string name="vault_playlist_rename_placeholder">Nuevo nombre de playlist</string>
+    <string name="vault_playlist_delete_confirm_inline">¿Eliminar playlist? (tus archivos no se borran)</string>
+    <string name="vault_playlist_shuffle_cd">Aleatorio</string>
+    <string name="vault_playlist_add_tracks_cd">Añadir canciones a playlist</string>
+    <string name="vault_playlist_count_filtered">%1$d de %2$d pista(s)</string>
+    <string name="vault_playlist_count_saved">%1$d pista(s) en secuencia guardada</string>
+    <string name="vault_playlist_now_playing_pill">Sonando #%1$d</string>
+    <string name="vault_playlist_paused_pill">Pausada #%1$d</string>
+    <string name="vault_playlist_reorder_hint">Arrastra o usa ↑↓</string>
+    <string name="vault_playlist_empty_title">Playlist vacía</string>
+    <string name="vault_playlist_empty_text">Agrega canciones de tu Bóveda o carpetas vinculadas con el botón Añadir.</string>
+    <string name="vault_playlist_add_tracks">Añadir canciones</string>
+    <string name="vault_playlist_no_matches_text">Ninguna pista coincide con \"%1$s\" en esta playlist.</string>
+    <string name="vault_playlist_drag_cd">Arrastrar pista</string>
+    <string name="vault_playlist_move_up_cd">Subir en la playlist</string>
+    <string name="vault_playlist_move_down_cd">Bajar en la playlist</string>
+    <string name="vault_playlist_track_more_cd">Más opciones de canción</string>
+    <string name="vault_playlist_opt_add_subtitle">Incluir pistas de tu Bóveda o carpetas vinculadas</string>
+    <string name="vault_playlist_opt_sync_title">Sincronizar playlist</string>
+    <string name="vault_playlist_opt_sync_subtitle_source">Busca canciones nuevas en origen sin borrar tus archivos locales</string>
+    <string name="vault_playlist_opt_sync_subtitle_manual">Compara con un enlace de Spotify o archivo .csv nuevo</string>
+    <string name="vault_playlist_opt_rename_title">Renombrar playlist</string>
+    <string name="vault_playlist_opt_rename_subtitle">Cambiar el nombre sin modificar tus archivos</string>
+    <string name="vault_playlist_opt_export_title">Exportar lista compatible (.m3u8)</string>
+    <string name="vault_playlist_opt_export_subtitle">Guarda un archivo .m3u8 para abrir este mismo orden en otros reproductores</string>
+    <string name="vault_playlist_opt_delete_title">Eliminar playlist</string>
+    <string name="vault_playlist_opt_delete_subtitle">Elimina solo la lista; tus archivos en disco siguen intactos</string>
+    <string name="vault_playlist_add_sheet_title">Añadir a %1$s</string>
+    <string name="vault_playlist_add_sheet_placeholder">Filtrar canciones disponibles...</string>
+    <string name="vault_playlist_add_sheet_cta">Añadir %1$d pista(s)</string>
+
+    <!-- Local Folder Explorer -->
+    <string name="vault_explorer_shortcut_home">Inicio</string>
+    <string name="vault_explorer_internal_storage">Almacenamiento interno</string>
+    <string name="vault_explorer_navigate_up_cd">Subir nivel</string>
+    <string name="vault_explorer_close_cd">Cerrar explorador</string>
+    <string name="vault_explorer_title">Explorar dispositivo</string>
+    <string name="vault_explorer_filters_cd">Filtros del explorador</string>
+    <string name="vault_explorer_filters">Filtros</string>
+    <string name="vault_explorer_min_duration_chip">≥ %1$ds</string>
+    <string name="vault_explorer_tab_with_music">Con música (%1$d)</string>
+    <string name="vault_explorer_tab_browse_all">Explorar todo</string>
+    <string name="vault_explorer_filter_title">Filtro permanente antes de importar o vincular</string>
+    <string name="vault_explorer_filter_min_duration_label">Duración mínima de audio (oculta audios de WhatsApp y memes cortos)</string>
+    <string name="vault_explorer_filter_none">Sin filtro</string>
+    <string name="vault_explorer_filter_skip_noisy_title">Omitir carpetas ruidosas</string>
+    <string name="vault_explorer_filter_skip_noisy_subtitle">Ignora WhatsApp Audio, Notifications, Ringtones y Recordings</string>
+    <string name="vault_explorer_filter_include_video_title">Incluir también videos</string>
+    <string name="vault_explorer_filter_include_video_subtitle">Muestra y permite importar o vincular archivos MP4/MKV/WEBM</string>
+    <string name="vault_explorer_search_detected_placeholder">Filtrar carpetas detectadas...</string>
+    <string name="vault_explorer_scanning_music">Escaneando carpetas con música...</string>
+    <string name="vault_explorer_detected_count">%1$d carpeta(s) con audio detectada(s)</string>
+    <string name="vault_explorer_link_all">Vincular todas (%1$d)</string>
+    <string name="vault_explorer_searching_folders">Buscando carpetas con canciones en el dispositivo...</string>
+    <string name="vault_explorer_no_detected_title">No se detectaron carpetas con audio</string>
+    <string name="vault_explorer_no_detected_text">Puedes reducir el filtro de duración en Filtros o cambiar a \'Explorar todo\' para buscar manualmente.</string>
+    <string name="vault_explorer_link">Vincular</string>
+    <string name="vault_explorer_unlink">Desvincular</string>
+    <string name="vault_explorer_browse_summary">%1$d carpeta(s) • %2$d archivo(s)</string>
+    <string name="vault_explorer_browse_hidden_short"> (%1$d cortos ocultos)</string>
+    <string name="vault_explorer_select_none">Ninguno</string>
+    <string name="vault_explorer_empty_folder_title">Carpeta sin contenido visible</string>
+    <string name="vault_explorer_empty_folder_filtered_text">Se ocultaron %1$d audio(s) corto(s) según tu filtro (≥ %2$ds).</string>
+    <string name="vault_explorer_empty_folder_text">No se detectaron canciones ni subcarpetas aquí. Puedes activar \'Incluir videos\' en Filtros.</string>
+    <string name="vault_explorer_tap_to_browse">Toca para explorar</string>
+    <string name="vault_explorer_save_import_to">Guardar importación en:</string>
+    <string name="vault_explorer_mode_move">Modo: Mover</string>
+    <string name="vault_explorer_mode_copy">Modo: Copiar</string>
+    <string name="vault_explorer_new_folder_btn">Nueva</string>
+    <string name="vault_explorer_new_folder_placeholder">Nombre de nueva carpeta...</string>
+    <string name="vault_explorer_hint_move">Vincular lee sin duplicar • Mover desplaza archivos hacia «%1$s»</string>
+    <string name="vault_explorer_hint_copy">Vincular lee sin duplicar • Copiar duplica explícitamente en «%1$s»</string>
+    <string name="vault_explorer_cta_move_selected">Mover %1$d a %2$s</string>
+    <string name="vault_explorer_cta_copy_selected">Copiar %1$d a %2$s</string>
+    <string name="vault_explorer_cta_move_all">Mover (%1$d) a %2$s</string>
+    <string name="vault_explorer_cta_copy_all">Copiar (%1$d) a %2$s</string>
+
+    <!-- Spotify Playlist Importer -->
+    <string name="vault_spotify_tab_all">Todas</string>
+    <string name="vault_spotify_tab_ready">Listas</string>
+    <string name="vault_spotify_tab_in_vault">En Bóveda</string>
+    <string name="vault_spotify_tab_review">Revisar</string>
+    <string name="vault_spotify_tab_count">%1$s (%2$d)</string>
+    <string name="vault_spotify_close_cd">Cerrar importador</string>
+    <string name="vault_spotify_title">Importador de Spotify</string>
+    <string name="vault_spotify_subtitle">Solo audio • portada y metadatos oficiales • Bóveda primero</string>
+    <string name="vault_spotify_stop">Parar</string>
+    <string name="vault_spotify_url_placeholder">Pega un enlace público de playlist, álbum o canción de Spotify...</string>
+    <string name="vault_spotify_analyze">Analizar</string>
+    <string name="vault_spotify_csv_detected_title">Playlist CSV detectada en Descargas</string>
+    <string name="vault_spotify_csv_detected_meta">%1$s • %2$d canciones</string>
+    <string name="vault_spotify_csv_import_now">Importar ahora</string>
+    <string name="vault_spotify_csv_dismiss">Descartar</string>
+    <string name="vault_spotify_progress_fetching">Leyendo metadatos oficiales de Spotify...</string>
+    <string name="vault_spotify_progress_matching">Emparejando audio (%1$d/%2$d) respetando artista y versión...</string>
+    <string name="vault_spotify_summary_counts">%1$d pista(s) • %2$d en Bóveda • %3$d exactas • %4$d por revisar</string>
+    <string name="vault_spotify_limit_banner">¿Tu playlist tiene más de 100 canciones? Exporta el .csv en Exportify y al volver a YtDw lo detectaremos automáticamente.</string>
+    <string name="vault_spotify_open_exportify">Abrir Exportify</string>
+    <string name="vault_spotify_pick_csv">Elegir .csv</string>
+    <string name="vault_spotify_review_banner">%1$d pista(s) para revisar y preescuchar antes de descargar</string>
+    <string name="vault_spotify_add_all_suggested">Agregar todas las sugeridas (%1$d)</string>
+    <string name="vault_spotify_playlist_name_label">Nombre de playlist virtual</string>
+    <string name="vault_spotify_target_folder_label">Guardar audios descargados en carpeta:</string>
+    <string name="vault_spotify_cta_download_and_join">Descargar %1$d audio(s) y unir %2$d de Bóveda</string>
+    <string name="vault_spotify_cta_download_and_create">Descargar %1$d audio(s) y crear playlist</string>
+    <string name="vault_spotify_cta_create_from_vault">Crear playlist con %1$d pista(s) de tu Bóveda</string>
+    <string name="vault_spotify_empty_title">Importa playlists públicas de Spotify</string>
+    <string name="vault_spotify_empty_text">Pega un enlace de Spotify o compártelo directo desde la app. YtDw reutiliza lo que ya tienes en Bóveda, respeta artista y versión (slowed, cover, acústica), te deja preescuchar 15–30 s y descarga solo audio con portada oficial.</string>
+    <string name="vault_spotify_import_csv_btn">Importar archivo .csv / .txt (sin límite)</string>
+    <string name="vault_spotify_open_exportify_empty_btn">Abrir Exportify (+100 temas o privadas)</string>
+    <string name="vault_spotify_badge_in_vault">Ya en Bóveda</string>
+    <string name="vault_spotify_badge_exact">Coincidencia exacta</string>
+    <string name="vault_spotify_badge_review">Revisar versión</string>
+    <string name="vault_spotify_badge_not_found">No encontrada</string>
+    <string name="vault_spotify_select_track_cd">Seleccionar pista</string>
+    <string name="vault_spotify_preview_spotify_cd">Preescuchar Spotify</string>
+    <string name="vault_spotify_preview_30s">30s</string>
+    <string name="vault_spotify_preview_candidate_cd">Probar audio candidato</string>
+    <string name="vault_spotify_no_candidate">Sin candidato elegido</string>
+    <string name="vault_spotify_hide_versions">Ocultar versiones</string>
+    <string name="vault_spotify_other_versions">Otras versiones / covers</string>
+    <string name="vault_spotify_preview_alt_cd">Preescuchar alternativa</string>
+
+    <!-- Replace Track Version Sheet -->
+    <string name="vault_swap_title">Cambiar versión</string>
+    <string name="vault_swap_close_cd">Cerrar selector de versiones</string>
+    <string name="vault_swap_subtitle">Preescucha y elige otra versión. Se conservan todas tus playlists, Favoritas y orden.</string>
+    <string name="vault_swap_search_placeholder">Buscar versión o pegar enlace de YouTube...</string>
+    <string name="vault_swap_search_cd">Buscar versiones</string>
+    <string name="vault_swap_candidate_selected_cd">Versión seleccionada</string>
+    <string name="vault_swap_candidate_select_cd">Seleccionar versión</string>
+    <string name="vault_swap_badge_current">Actual</string>
+    <string name="vault_swap_stop_preview_cd">Detener vista previa</string>
+    <string name="vault_swap_preview_cd">Preescuchar versión</string>
+    <string name="vault_swap_keep_metadata_title">Conservar portada, título y artista</string>
+    <string name="vault_swap_keep_metadata_subtitle">Reemplaza solo el archivo de audio y mantiene intactos tus metadatos actuales</string>
+    <string name="vault_swap_confirm_cta">Reemplazar audio con esta versión</string>
+    <string name="vault_swap_select_prompt">Selecciona una versión</string>
+</resources>

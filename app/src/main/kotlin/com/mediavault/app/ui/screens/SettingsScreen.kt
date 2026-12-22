@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -85,11 +86,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mediavault.app.BuildConfig
+import com.mediavault.app.R
 import com.mediavault.app.data.AccentPalette
 import com.mediavault.app.data.BackgroundStyle
 import com.mediavault.app.data.ThemeMode
@@ -107,7 +110,11 @@ import com.mediavault.app.ui.components.StepSlider
 import com.mediavault.app.ui.components.SubScreenHeader
 import com.mediavault.app.ui.components.ToggleRow
 import com.mediavault.app.ui.components.formatBytes
+import com.mediavault.app.ui.theme.AppLanguage
 import com.mediavault.app.ui.theme.StatusSuccess
+import com.mediavault.app.ui.theme.localizedLabel
+import com.mediavault.app.ui.theme.localizedName
+import com.mediavault.app.ui.theme.localizedSubtitle
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.app.update.AppUpdateState
 import com.mediavault.core.model.AudioBitrate
@@ -189,7 +196,10 @@ fun SettingsScreen(
     onCleanGlobalDuplicates: () -> Unit = {},
     onExportDiagnostics: () -> Unit = {},
     onClearDiagnostics: () -> Unit = {},
-    onRequestStoragePermission: () -> Unit
+    onRequestStoragePermission: () -> Unit,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onAppLanguageChange: (AppLanguage) -> Unit = {},
+    isCloudSyncSupported: Boolean = true
 ) {
     if (section != SettingsSection.HUB) {
         BackHandler {
@@ -296,7 +306,8 @@ fun SettingsScreen(
                     onSetMinMappedAudioDurationSec = onSetMinMappedAudioDurationSec,
                     onSetExcludeNoisyFolders = onSetExcludeNoisyFolders,
                     onCleanGlobalDuplicates = onCleanGlobalDuplicates,
-                    onRequestStoragePermission = onRequestStoragePermission
+                    onRequestStoragePermission = onRequestStoragePermission,
+                    isCloudSyncSupported = isCloudSyncSupported
                 )
 
                 SettingsSection.UPDATES -> UpdatesSubScreen(
@@ -315,6 +326,8 @@ fun SettingsScreen(
 
                 SettingsSection.APPEARANCE -> AppearanceSubScreen(
                     themeMode = themeMode,
+                    appLanguage = appLanguage,
+                    onAppLanguageChange = onAppLanguageChange,
                     accentColorArgb = accentColorArgb,
                     backgroundStyle = backgroundStyle,
                     reduceAnimations = reduceAnimations,
@@ -361,19 +374,23 @@ private fun SettingsHub(
     onSelectSection: (SettingsSection) -> Unit
 ) {
     ScreenTitle(
-        title = "Ajustes",
-        subtitle = "Configuración general de YtDw"
+        title = stringResource(R.string.common_tab_settings),
+        subtitle = stringResource(R.string.settings_hub_subtitle)
     )
     Spacer(Modifier.height(4.dp))
 
     val updateBadge = when (appUpdateState.phase) {
-        AppUpdatePhase.UPDATE_AVAILABLE, AppUpdatePhase.READY_TO_INSTALL -> "Nueva"
+        AppUpdatePhase.UPDATE_AVAILABLE, AppUpdatePhase.READY_TO_INSTALL -> stringResource(R.string.settings_hub_update_badge_new)
         else -> null
     }
 
     val activeAddonsCount = (if (config.enableSponsorBlock) 1 else 0) +
         (if (config.enableAudioNormalization) 1 else 0)
-    val addonsBadge = if (activeAddonsCount > 0) "$activeAddonsCount activo(s)" else "Opcional"
+    val addonsBadge = if (activeAddonsCount > 0) {
+        stringResource(R.string.settings_hub_addons_active, activeAddonsCount)
+    } else {
+        stringResource(R.string.settings_hub_addons_optional)
+    }
 
     // Tarjeta destacada de Complementos directamente en el hub principal de Ajustes
     Card(
@@ -413,7 +430,7 @@ private fun SettingsHub(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Complementos",
+                        text = stringResource(R.string.settings_hub_addons_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -433,7 +450,7 @@ private fun SettingsHub(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "SponsorBlock • Normalización • Portadas HD • Letras",
+                    text = stringResource(R.string.settings_hub_addons_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -442,29 +459,41 @@ private fun SettingsHub(
     }
 
     SettingsCategoryRow(
-        title = "Estadísticas de escucha",
+        title = stringResource(R.string.settings_hub_stats_title),
         subtitle = if (totalPlaysCount > 0) {
-            "$totalPlaysCount reproducción(es) • Tu historial de por vida"
+            stringResource(R.string.settings_hub_stats_subtitle_count, totalPlaysCount)
         } else {
-            "Tu historial personal local por semana, mes, año o de por vida"
+            stringResource(R.string.settings_hub_stats_subtitle_empty)
         },
         icon = Icons.Rounded.BarChart,
         onClick = { onSelectSection(SettingsSection.STATS) }
     )
 
-    val videoQualityShort = config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máx"
+    val videoQualityShort = config.videoQuality.maxHeight?.let { "${it}p" }
+        ?: stringResource(R.string.settings_downloads_quality_max_short)
     SettingsCategoryRow(
-        title = "Descargas",
-        subtitle = "${config.audioFormat.extension.uppercase()} ${config.audioBitrate.kbps}k • $videoQualityShort MP4 • ${config.workers} sim.",
+        title = stringResource(R.string.settings_hub_downloads_title),
+        subtitle = stringResource(
+            R.string.settings_hub_downloads_subtitle,
+            config.audioFormat.extension.uppercase(),
+            config.audioBitrate.kbps,
+            videoQualityShort,
+            config.workers
+        ),
         icon = Icons.Rounded.Speed,
         onClick = { onSelectSection(SettingsSection.DOWNLOADS) }
     )
 
     SettingsCategoryRow(
-        title = "Almacenamiento",
-        subtitle = "%.1f GB libres • %s".format(
+        title = stringResource(R.string.settings_hub_storage_title),
+        subtitle = stringResource(
+            R.string.settings_hub_storage_subtitle,
             freeStorageGb,
-            if (hasStoragePermission) "Acceso activo" else "Permiso pendiente"
+            if (hasStoragePermission) {
+                stringResource(R.string.settings_hub_storage_permission_active)
+            } else {
+                stringResource(R.string.settings_hub_storage_permission_pending)
+            }
         ),
         icon = Icons.Rounded.Storage,
         accent = StatusSuccess,
@@ -472,24 +501,28 @@ private fun SettingsHub(
     )
 
     SettingsCategoryRow(
-        title = "Actualizaciones",
-        subtitle = "YtDw v${BuildConfig.VERSION_NAME} • Motor ${engineState.ytdlpVersion}",
+        title = stringResource(R.string.settings_hub_updates_title),
+        subtitle = stringResource(
+            R.string.settings_hub_updates_subtitle,
+            BuildConfig.VERSION_NAME,
+            engineState.ytdlpVersion
+        ),
         icon = Icons.Rounded.SystemUpdateAlt,
         badgeText = updateBadge,
         onClick = { onSelectSection(SettingsSection.UPDATES) }
     )
 
     SettingsCategoryRow(
-        title = "Apariencia",
-        subtitle = themeMode.label,
+        title = stringResource(R.string.settings_hub_appearance_title),
+        subtitle = themeMode.localizedLabel(),
         icon = Icons.Rounded.Palette,
         accent = MaterialTheme.colorScheme.secondary,
         onClick = { onSelectSection(SettingsSection.APPEARANCE) }
     )
 
     SettingsCategoryRow(
-        title = "Acerca de YtDw",
-        subtitle = "Versión ${BuildConfig.VERSION_NAME} • Historial de cambios",
+        title = stringResource(R.string.settings_hub_about_title),
+        subtitle = stringResource(R.string.settings_hub_about_subtitle, BuildConfig.VERSION_NAME),
         icon = Icons.Rounded.Info,
         accent = MaterialTheme.colorScheme.onSurfaceVariant,
         onClick = { onSelectSection(SettingsSection.ABOUT) }
@@ -502,21 +535,33 @@ private fun DownloadsSubScreen(
     onBack: () -> Unit,
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit
 ) {
-    SubScreenHeader(title = "Descargas", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_hub_downloads_title), onBack = onBack)
+
+    val modeLabels = mapOf(
+        MediaMode.AUDIO to stringResource(R.string.settings_downloads_mode_audio_only),
+        MediaMode.VIDEO to stringResource(R.string.common_mode_video_mp4)
+    )
+    val maxQualityLabel = stringResource(R.string.common_quality_max)
+    val workerLabels = mapOf(
+        1 to stringResource(R.string.settings_downloads_workers_1),
+        2 to stringResource(R.string.settings_downloads_workers_2),
+        3 to stringResource(R.string.settings_downloads_workers_3),
+        4 to stringResource(R.string.settings_downloads_workers_4)
+    )
 
     SectionCard(
-        title = "Calidad y formato predeterminados",
+        title = stringResource(R.string.settings_downloads_defaults_title),
         icon = Icons.Rounded.Tune
     ) {
         Text(
-            text = "Se aplican de forma global en enlaces, buscador y descargas rápidas.",
+            text = stringResource(R.string.settings_downloads_defaults_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(12.dp))
 
         Text(
-            text = "Modo predeterminado",
+            text = stringResource(R.string.settings_downloads_default_mode),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -524,13 +569,13 @@ private fun DownloadsSubScreen(
         ChipRow(
             items = MediaMode.entries,
             selected = config.mode,
-            labelOf = { if (it == MediaMode.AUDIO) "Solo Audio" else "Video MP4" },
+            labelOf = { modeLabels[it].orEmpty() },
             onSelect = { m -> onUpdateConfig { it.copy(mode = m) } }
         )
 
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Formato de audio",
+            text = stringResource(R.string.settings_downloads_audio_format),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -544,7 +589,7 @@ private fun DownloadsSubScreen(
 
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Calidad de audio",
+            text = stringResource(R.string.settings_downloads_audio_bitrate),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -558,7 +603,7 @@ private fun DownloadsSubScreen(
 
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Resolución de video MP4",
+            text = stringResource(R.string.settings_downloads_video_resolution),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -566,35 +611,30 @@ private fun DownloadsSubScreen(
         ChipRow(
             items = VideoQuality.entries,
             selected = config.videoQuality,
-            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Máxima" },
+            labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: maxQualityLabel },
             onSelect = { q -> onUpdateConfig { it.copy(videoQuality = q) } }
         )
     }
 
     SectionCard(
-        title = "Velocidad y cola",
+        title = stringResource(R.string.settings_downloads_speed_title),
         icon = Icons.Rounded.Speed
     ) {
         StepSlider(
-            title = "Descargas simultáneas",
+            title = stringResource(R.string.settings_downloads_workers_title),
             value = config.workers,
             valueRange = DownloadConfig.MIN_WORKERS..DownloadConfig.MAX_WORKERS,
             valueLabel = { w ->
-                when (w) {
-                    1 -> "1 (Estándar)"
-                    2 -> "2 (Equilibrado)"
-                    3 -> "3 (Rápido)"
-                    else -> "4 (Máximo)"
-                }
+                workerLabels[w] ?: workerLabels[4].orEmpty()
             },
             onValueChangeFinished = { w -> onUpdateConfig { it.copy(workers = w) } }
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (config.workers >= 4) {
-                "Aviso: 4 descargas a la vez aumentan el uso de RAM/temperatura y el riesgo de bloqueos temporales (HTTP 429/403) en playlists grandes. Recomendado: 2–3."
+                stringResource(R.string.settings_downloads_workers_warning_high)
             } else {
-                "Recomendado: 2–3 para máxima velocidad estable. Subir a 4 puede aumentar temperatura, RAM y límites temporales de YouTube en playlists largas."
+                stringResource(R.string.settings_downloads_workers_tip)
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (config.workers >= 4) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
@@ -602,18 +642,18 @@ private fun DownloadsSubScreen(
     }
 
     SectionCard(
-        title = "Archivos auxiliares",
+        title = stringResource(R.string.settings_downloads_aux_title),
         icon = Icons.Rounded.Download
     ) {
         ToggleRow(
-            title = "Descargar subtítulos (es/en)",
-            subtitle = "Guarda archivos .srt junto a los videos",
+            title = stringResource(R.string.settings_downloads_subtitles_title),
+            subtitle = stringResource(R.string.settings_downloads_subtitles_subtitle),
             checked = config.downloadSubtitles,
             onCheckedChange = { enabled -> onUpdateConfig { it.copy(downloadSubtitles = enabled) } }
         )
         ToggleRow(
-            title = "Generar playlist.m3u8 en audio",
-            subtitle = "Crea listas compatibles con reproductores externos",
+            title = stringResource(R.string.settings_downloads_m3u8_title),
+            subtitle = stringResource(R.string.settings_downloads_m3u8_subtitle),
             checked = config.generateM3u8ForAudio,
             onCheckedChange = { enabled -> onUpdateConfig { it.copy(generateM3u8ForAudio = enabled) } }
         )
@@ -632,45 +672,45 @@ private fun AddonsSubScreen(
     onScanMissingLyrics: () -> Unit = {},
     onBack: () -> Unit
 ) {
-    SubScreenHeader(title = "Complementos", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_hub_addons_title), onBack = onBack)
 
     Text(
-        text = "Funciones avanzadas opcionales (desactivadas por defecto para mantener YtDw liviano y rápido). Activa solo lo que necesites.",
+        text = stringResource(R.string.settings_addons_intro),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 4.dp)
     )
 
     SectionCard(
-        title = "SponsorBlock (YouTube)",
+        title = stringResource(R.string.settings_addons_sponsorblock_title),
         icon = Icons.Rounded.Extension
     ) {
         ToggleRow(
-            title = "Omitir intros, patrocinios y partes no musicales",
-            subtitle = "Recorta automáticamente segmentos de patrocinadores, intros vacías y promos al descargar desde YouTube.",
+            title = stringResource(R.string.settings_addons_sponsorblock_toggle_title),
+            subtitle = stringResource(R.string.settings_addons_sponsorblock_toggle_subtitle),
             checked = config.enableSponsorBlock,
             onCheckedChange = { enabled -> onUpdateConfig { it.copy(enableSponsorBlock = enabled) } }
         )
     }
 
     SectionCard(
-        title = "Normalización de volumen",
+        title = stringResource(R.string.settings_addons_normalization_title),
         icon = Icons.Rounded.GraphicEq
     ) {
         ToggleRow(
-            title = "Nivelar volumen de canciones al descargar",
-            subtitle = "Equilibra pistas antiguas y recientes para escuchar playlists sin saltos bruscos de volumen (toma unos instantes extra al finalizar).",
+            title = stringResource(R.string.settings_addons_normalization_toggle_title),
+            subtitle = stringResource(R.string.settings_addons_normalization_toggle_subtitle),
             checked = config.enableAudioNormalization,
             onCheckedChange = { enabled -> onUpdateConfig { it.copy(enableAudioNormalization = enabled) } }
         )
     }
 
     SectionCard(
-        title = "Escáner de portadas HD bajo demanda",
+        title = stringResource(R.string.settings_addons_covers_title),
         icon = Icons.Rounded.Image
     ) {
         Text(
-            text = "Busca carátulas cuadradas en alta resolución (600×600) únicamente para las canciones locales de tu Bóveda que no tienen portada, sin tocar tus portadas existentes.",
+            text = stringResource(R.string.settings_addons_covers_body),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -684,7 +724,7 @@ private fun AddonsSubScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Analizando $done de $total pista(s)...",
+                    text = stringResource(R.string.settings_addons_scan_progress, done, total),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -698,16 +738,22 @@ private fun AddonsSubScreen(
             enabled = !isScanningMissingCovers,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (isScanningMissingCovers) "Buscando portadas HD..." else "Buscar portadas faltantes en Bóveda")
+            Text(
+                if (isScanningMissingCovers) {
+                    stringResource(R.string.settings_addons_covers_scanning)
+                } else {
+                    stringResource(R.string.settings_addons_covers_action)
+                }
+            )
         }
     }
 
     SectionCard(
-        title = "Escáner de letras bajo demanda",
+        title = stringResource(R.string.settings_addons_lyrics_title),
         icon = Icons.Rounded.Lyrics
     ) {
         Text(
-            text = "Busca letras sincronizadas únicamente para las canciones de tu Bóveda que aún no tienen letra guardada, aplicando verificación estricta por artista y duración.",
+            text = stringResource(R.string.settings_addons_lyrics_body),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -721,7 +767,7 @@ private fun AddonsSubScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Analizando $done de $total pista(s)...",
+                    text = stringResource(R.string.settings_addons_scan_progress, done, total),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -735,7 +781,13 @@ private fun AddonsSubScreen(
             enabled = !isScanningMissingLyrics,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (isScanningMissingLyrics) "Buscando letras..." else "Buscar letras faltantes en Bóveda")
+            Text(
+                if (isScanningMissingLyrics) {
+                    stringResource(R.string.settings_addons_lyrics_scanning)
+                } else {
+                    stringResource(R.string.settings_addons_lyrics_action)
+                }
+            )
         }
     }
 }
@@ -774,20 +826,22 @@ private fun StorageSubScreen(
     onSetMinMappedAudioDurationSec: (Int) -> Unit,
     onSetExcludeNoisyFolders: (Boolean) -> Unit,
     onCleanGlobalDuplicates: () -> Unit,
-    onRequestStoragePermission: () -> Unit
+    onRequestStoragePermission: () -> Unit,
+    isCloudSyncSupported: Boolean = true
 ) {
     val durationShieldOptions = listOf(0, 15, 30, 60, 120)
     var confirmGlobalClean by remember { mutableStateOf(false) }
+    val noFilterLabel = stringResource(R.string.settings_storage_no_filter)
 
-    SubScreenHeader(title = "Almacenamiento", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_hub_storage_title), onBack = onBack)
 
     SectionCard(
-        title = "Ubicación de la bóveda",
+        title = stringResource(R.string.settings_storage_location_title),
         icon = Icons.Rounded.Storage,
         accent = StatusSuccess
     ) {
         Text(
-            text = "Carpeta raíz",
+            text = stringResource(R.string.settings_storage_root_folder),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -798,9 +852,14 @@ private fun StorageSubScreen(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Espacio libre: %.1f GB • Permiso: %s".format(
+            text = stringResource(
+                R.string.settings_storage_space_permission,
                 freeStorageGb,
-                if (hasStoragePermission) "Concedido" else "Pendiente"
+                if (hasStoragePermission) {
+                    stringResource(R.string.settings_storage_permission_granted)
+                } else {
+                    stringResource(R.string.settings_storage_permission_pending)
+                }
             ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -812,27 +871,27 @@ private fun StorageSubScreen(
                 onClick = onRequestStoragePermission,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Conceder permiso de almacenamiento")
+                Text(stringResource(R.string.settings_storage_grant_permission))
             }
         }
     }
 
     SectionCard(
-        title = "Filtro permanente de carpetas locales",
+        title = stringResource(R.string.settings_storage_noise_title),
         icon = Icons.Rounded.Shield
     ) {
         Text(
             text = if (hiddenByNoiseShieldCount > 0) {
-                "$hiddenByNoiseShieldCount audio(s) corto(s) filtrado(s) actualmente en tus carpetas vinculadas."
+                stringResource(R.string.settings_storage_noise_hidden_count, hiddenByNoiseShieldCount)
             } else {
-                "Configuración global predeterminada para ocultar notas de voz, tonos y audios basura al vincular o importar carpetas."
+                stringResource(R.string.settings_storage_noise_default_desc)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Duración mínima predeterminada de audio",
+            text = stringResource(R.string.settings_storage_min_duration_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -840,34 +899,38 @@ private fun StorageSubScreen(
         ChipRow(
             items = durationShieldOptions,
             selected = durationShieldOptions.minByOrNull { kotlin.math.abs(it - minMappedAudioDurationSec) } ?: 30,
-            labelOf = { if (it == 0) "Sin filtro" else "≥ ${it}s" },
+            labelOf = { if (it == 0) noFilterLabel else "≥ ${it}s" },
             onSelect = onSetMinMappedAudioDurationSec
         )
         Spacer(Modifier.height(8.dp))
         ToggleRow(
-            title = "Omitir carpetas ruidosas",
-            subtitle = "Ignora WhatsApp Audio, Notifications, Ringtones y Recordings",
+            title = stringResource(R.string.settings_storage_exclude_noisy_title),
+            subtitle = stringResource(R.string.settings_storage_exclude_noisy_subtitle),
             checked = excludeNoisyFolders,
             onCheckedChange = onSetExcludeNoisyFolders
         )
     }
 
     SectionCard(
-        title = "Duplicados en tu Bóveda",
+        title = stringResource(R.string.settings_storage_duplicates_title),
         icon = Icons.Rounded.CleaningServices
     ) {
         Text(
             text = if (globalDuplicateCount > 0) {
-                "$globalDuplicateCount copia(s) duplicada(s) detectada(s) (${formatBytes(globalDuplicateBytes)})"
+                stringResource(
+                    R.string.settings_storage_duplicates_found,
+                    globalDuplicateCount,
+                    formatBytes(globalDuplicateBytes)
+                )
             } else {
-                "Sin copias duplicadas detectadas"
+                stringResource(R.string.settings_storage_duplicates_none)
             },
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Detecta archivos byte-a-byte idénticos y borra únicamente las copias repetidas conservando siempre un original intacto.",
+            text = stringResource(R.string.settings_storage_duplicates_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -884,9 +947,9 @@ private fun StorageSubScreen(
             ) {
                 Text(
                     if (isCleaningDuplicates) {
-                        "Limpiando duplicados..."
+                        stringResource(R.string.settings_storage_duplicates_cleaning)
                     } else {
-                        "Limpiar $globalDuplicateCount duplicado(s) sin riesgo"
+                        stringResource(R.string.settings_storage_duplicates_clean_action, globalDuplicateCount)
                     }
                 )
             }
@@ -894,11 +957,11 @@ private fun StorageSubScreen(
     }
 
     SectionCard(
-        title = "Canciones similares (distinta calidad o formato)",
+        title = stringResource(R.string.settings_storage_semantic_title),
         icon = Icons.Rounded.Search
     ) {
         Text(
-            text = "Escáner bajo demanda que compara título limpio, artista, variante y duración (±2,5 s) para encontrar copias repetidas en distinto formato o bitrate.",
+            text = stringResource(R.string.settings_storage_semantic_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -913,8 +976,11 @@ private fun StorageSubScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                if (isScanningSemanticDuplicates) "Analizando biblioteca..."
-                else "Buscar canciones similares"
+                if (isScanningSemanticDuplicates) {
+                    stringResource(R.string.settings_storage_semantic_scanning)
+                } else {
+                    stringResource(R.string.settings_storage_semantic_scan_action)
+                }
             )
         }
         if (semanticDuplicateGroups.isNotEmpty()) {
@@ -950,7 +1016,10 @@ private fun StorageSubScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = if (idx == 0) {
-                                                "${candidate.folderName} • Recomendado"
+                                                stringResource(
+                                                    R.string.settings_storage_semantic_recommended,
+                                                    candidate.folderName
+                                                )
                                             } else {
                                                 candidate.folderName
                                             },
@@ -968,14 +1037,14 @@ private fun StorageSubScreen(
                                     IconButton(onClick = { onPreviewSemanticPath(candidate.filePath) }) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Preescuchar",
+                                            contentDescription = stringResource(R.string.settings_storage_semantic_preview_cd),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     IconButton(onClick = { onDeleteSemanticPath(candidate.filePath) }) {
                                         Icon(
                                             imageVector = Icons.Rounded.Delete,
-                                            contentDescription = "Eliminar copia similar",
+                                            contentDescription = stringResource(R.string.settings_storage_semantic_delete_cd),
                                             tint = MaterialTheme.colorScheme.error
                                         )
                                     }
@@ -989,11 +1058,11 @@ private fun StorageSubScreen(
     }
 
     SectionCard(
-        title = "Integridad de nombres y portadas",
+        title = stringResource(R.string.settings_storage_integrity_title),
         icon = Icons.Rounded.Shield
     ) {
         Text(
-            text = "Verifica que cada canción de la Bóveda muestre el nombre y la portada que corresponden a su archivo real en disco, restaurando cualquier cruce heredado de descargas paralelas sin tocar tus portadas personalizadas.",
+            text = stringResource(R.string.settings_storage_integrity_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1008,18 +1077,21 @@ private fun StorageSubScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                if (isRepairingMetadata) "Verificando integridad..."
-                else "Reparar nombres y portadas cruzadas"
+                if (isRepairingMetadata) {
+                    stringResource(R.string.settings_storage_integrity_checking)
+                } else {
+                    stringResource(R.string.settings_storage_integrity_action)
+                }
             )
         }
     }
 
     SectionCard(
-        title = "Respaldo portable (.ytdw-backup)",
+        title = stringResource(R.string.settings_storage_backup_title),
         icon = Icons.Rounded.Storage
     ) {
         Text(
-            text = "Exporta o restaura tus playlists virtuales, orden manual, favoritas, estadísticas de escucha, metadatos, letras cacheadas, carpetas vinculadas y apariencia en un solo archivo ligero.",
+            text = stringResource(R.string.settings_storage_backup_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1032,181 +1104,190 @@ private fun StorageSubScreen(
                 onClick = onExportBackup,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("Exportar respaldo")
+                Text(stringResource(R.string.settings_storage_backup_export))
             }
             OutlinedButton(
                 onClick = onImportBackup,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("Restaurar")
+                Text(stringResource(R.string.settings_storage_backup_restore))
             }
         }
     }
 
-    SectionCard(
-        title = "Nube privada (Google Drive)",
-        icon = Icons.Rounded.CloudDone
-    ) {
-        val context = LocalContext.current
-        var showDriveSetupInfo by remember(cloudSyncLastError) {
-            mutableStateOf(!cloudSyncLastError.isNullOrBlank())
-        }
-        val syncStatusText = remember(cloudSyncEnabled, lastCloudSyncMillis) {
-            when {
-                !cloudSyncEnabled && lastCloudSyncMillis <= 0L -> "Sin vincular (100 % opcional)"
-                lastCloudSyncMillis > 0L -> {
+    if (isCloudSyncSupported) {
+        SectionCard(
+            title = stringResource(R.string.settings_storage_cloud_title),
+            icon = Icons.Rounded.CloudDone
+        ) {
+            val context = LocalContext.current
+            val sha1CopiedMsg = stringResource(R.string.settings_storage_cloud_sha1_copied)
+            var showDriveSetupInfo by remember(cloudSyncLastError) {
+                mutableStateOf(!cloudSyncLastError.isNullOrBlank())
+            }
+            val lastSyncFormatted = remember(lastCloudSyncMillis) {
+                if (lastCloudSyncMillis > 0L) {
                     val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-                    "Conectado • Última sincronización: ${fmt.format(java.util.Date(lastCloudSyncMillis))}"
-                }
-                else -> "Conectado"
-            }
-        }
-        Text(
-            text = syncStatusText,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (cloudSyncEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Usa el almacenamiento privado oculto para aplicaciones de tu Google Drive (invisible en Mi unidad, sin servidores externos). Fusiona playlists, estadísticas, metadatos y letras sin borrar nada. Totalmente aislado de YouTube.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (!cloudSyncLastError.isNullOrBlank()) {
-            Spacer(Modifier.height(10.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = cloudSyncLastError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
-        if (isSyncingCloud) {
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = onSyncGoogleDrive,
-                enabled = !isSyncingCloud,
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text(
-                    when {
-                        isSyncingCloud -> "Sincronizando..."
-                        cloudSyncEnabled -> "Sincronizar ahora"
-                        else -> "Conectar y sincronizar"
-                    }
-                )
-            }
-            if (cloudSyncEnabled) {
-                OutlinedButton(
-                    onClick = onDisconnectGoogleDrive,
-                    enabled = !isSyncingCloud
-                ) {
-                    Text("Desconectar")
+                    fmt.format(java.util.Date(lastCloudSyncMillis))
+                } else {
+                    null
                 }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { showDriveSetupInfo = !showDriveSetupInfo }
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+            val syncStatusText = when {
+                !cloudSyncEnabled && lastSyncFormatted == null ->
+                    stringResource(R.string.settings_storage_cloud_status_unlinked)
+                lastSyncFormatted != null ->
+                    stringResource(R.string.settings_storage_cloud_status_synced, lastSyncFormatted)
+                else ->
+                    stringResource(R.string.settings_storage_cloud_status_connected)
+            }
             Text(
-                text = "Información técnica para compilaciones propias",
-                style = MaterialTheme.typography.labelLarge,
+                text = syncStatusText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (cloudSyncEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.settings_storage_cloud_desc),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Icon(
-                imageVector = if (showDriveSetupInfo) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (showDriveSetupInfo) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            if (!cloudSyncLastError.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Paquete Android: ${BuildConfig.APPLICATION_ID}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = cloudSyncLastError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(12.dp)
                     )
-                    if (installedSigningSha1.isNotBlank()) {
+                }
+            }
+            if (isSyncingCloud) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onSyncGoogleDrive,
+                    enabled = !isSyncingCloud,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    Text(
+                        when {
+                            isSyncingCloud -> stringResource(R.string.settings_storage_cloud_syncing)
+                            cloudSyncEnabled -> stringResource(R.string.settings_storage_cloud_sync_now)
+                            else -> stringResource(R.string.settings_storage_cloud_connect_sync)
+                        }
+                    )
+                }
+                if (cloudSyncEnabled) {
+                    OutlinedButton(
+                        onClick = onDisconnectGoogleDrive,
+                        enabled = !isSyncingCloud
+                    ) {
+                        Text(stringResource(R.string.settings_storage_cloud_disconnect))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { showDriveSetupInfo = !showDriveSetupInfo }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_storage_cloud_tech_info_toggle),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Icon(
+                    imageVector = if (showDriveSetupInfo) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (showDriveSetupInfo) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
-                            text = "SHA-1 instalado:\n$installedSigningSha1",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = stringResource(R.string.settings_storage_cloud_package_label, BuildConfig.APPLICATION_ID),
+                            style = MaterialTheme.typography.labelMedium,
                             fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (installedSigningSha1.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.settings_storage_cloud_sha1_label, installedSigningSha1),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("SHA-1 YtDw", installedSigningSha1))
+                                    Toast.makeText(context, sha1CopiedMsg, Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.size(8.dp))
+                                Text(stringResource(R.string.settings_storage_cloud_sha1_copy_action))
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.settings_storage_cloud_console_reqs),
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("SHA-1 YtDw", installedSigningSha1))
-                                Toast.makeText(context, "Huella SHA-1 copiada", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.size(8.dp))
-                            Text("Copiar SHA-1 instalado")
-                        }
                     }
-                    Text(
-                        text = "Requisitos en Google Cloud Console (costo \$0): 1) Habilitar Google Drive API, 2) Crear cliente OAuth Android con este paquete y SHA-1, 3) Agregar tu Gmail en Usuarios de prueba (o publicar la app con scope drive.appdata).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
     }
 
     SectionCard(
-        title = "Caché y residuos",
+        title = stringResource(R.string.settings_storage_cache_title),
         icon = Icons.Rounded.CleaningServices
     ) {
         Text(
-            text = "Espacio en temporales y actualizaciones: ${formatBytes(cacheSizeBytes)}",
+            text = stringResource(R.string.settings_storage_cache_size, formatBytes(cacheSizeBytes)),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Elimina archivos temporales (.tmp), instaladores antiguos y caché de portadas en memoria.",
+            text = stringResource(R.string.settings_storage_cache_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1215,16 +1296,16 @@ private fun StorageSubScreen(
             onClick = onClearCache,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Limpiar caché y temporales")
+            Text(stringResource(R.string.settings_storage_cache_clear_action))
         }
     }
 
     SectionCard(
-        title = "Mantenimiento",
+        title = stringResource(R.string.settings_storage_maintenance_title),
         icon = Icons.Rounded.Storage
     ) {
         Text(
-            text = "Une automáticamente pistas separadas que hayan quedado incompletas tras un corte de red.",
+            text = stringResource(R.string.settings_storage_maintenance_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1233,18 +1314,21 @@ private fun StorageSubScreen(
             onClick = onRepairSplitVideos,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Reparar archivos incompletos")
+            Text(stringResource(R.string.settings_storage_maintenance_action))
         }
     }
 
     if (confirmGlobalClean) {
         AlertDialog(
             onDismissRequest = { confirmGlobalClean = false },
-            title = { Text("Limpiar duplicados sin riesgo", fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.settings_storage_clean_dialog_title), fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Se eliminarán únicamente las $globalDuplicateCount copia(s) redundante(s) (${formatBytes(globalDuplicateBytes)}). " +
-                        "Cada canción conservará intacto su archivo original y tus playlists se actualizarán automáticamente."
+                    stringResource(
+                        R.string.settings_storage_clean_dialog_body,
+                        globalDuplicateCount,
+                        formatBytes(globalDuplicateBytes)
+                    )
                 )
             },
             confirmButton = {
@@ -1253,10 +1337,10 @@ private fun StorageSubScreen(
                         confirmGlobalClean = false
                         onCleanGlobalDuplicates()
                     }
-                ) { Text("Limpiar ahora") }
+                ) { Text(stringResource(R.string.settings_storage_clean_dialog_confirm)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmGlobalClean = false }) { Text("Cancelar") }
+                TextButton(onClick = { confirmGlobalClean = false }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -1279,24 +1363,24 @@ private fun UpdatesSubScreen(
     var showRepoDialog by remember { mutableStateOf(false) }
     var repoInput by remember(githubRepo) { mutableStateOf(githubRepo) }
 
-    SubScreenHeader(title = "Actualizaciones", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_hub_updates_title), onBack = onBack)
 
     SectionCard(
-        title = "Aplicación YtDw",
+        title = stringResource(R.string.settings_updates_app_title),
         icon = Icons.Rounded.SystemUpdateAlt,
         trailing = {
             TextButton(onClick = { showRepoDialog = true }) {
-                Text("Repositorio")
+                Text(stringResource(R.string.settings_updates_repo_button))
             }
         }
     ) {
         Text(
-            text = "Versión instalada: v${BuildConfig.VERSION_NAME}",
+            text = stringResource(R.string.settings_updates_installed_version, BuildConfig.VERSION_NAME),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            text = "Origen: github.com/$githubRepo",
+            text = stringResource(R.string.settings_updates_source, githubRepo),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1328,7 +1412,12 @@ private fun UpdatesSubScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "${appUpdateState.downloadProgress.toInt()}% • ${formatBytes(appUpdateState.downloadedBytes)} / ${formatBytes(appUpdateState.totalBytes)}",
+                text = stringResource(
+                    R.string.settings_updates_download_progress,
+                    appUpdateState.downloadProgress.toInt(),
+                    formatBytes(appUpdateState.downloadedBytes),
+                    formatBytes(appUpdateState.totalBytes)
+                ),
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1359,7 +1448,7 @@ private fun UpdatesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text("Descargar e instalar ${release?.tagName.orEmpty()}")
+                    Text(stringResource(R.string.settings_updates_download_install, release?.tagName.orEmpty()))
                 }
             }
             AppUpdatePhase.READY_TO_INSTALL -> {
@@ -1368,7 +1457,7 @@ private fun UpdatesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = StatusSuccess)
                 ) {
-                    Text("Instalar actualización ahora")
+                    Text(stringResource(R.string.settings_updates_install_now))
                 }
             }
             else -> {
@@ -1379,32 +1468,39 @@ private fun UpdatesSubScreen(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text("Buscar actualización")
+                    Text(stringResource(R.string.settings_updates_check_button))
                 }
             }
         }
 
         Spacer(Modifier.height(6.dp))
         ToggleRow(
-            title = "Incluir versiones preliminares",
-            subtitle = "Recibir lanzamientos beta y alpha",
+            title = stringResource(R.string.settings_updates_prerelease_title),
+            subtitle = stringResource(R.string.settings_updates_prerelease_subtitle),
             checked = includePrereleases,
             onCheckedChange = onTogglePrereleases
         )
     }
 
     SectionCard(
-        title = "Motor de descargas",
+        title = stringResource(R.string.settings_updates_engine_title),
         icon = Icons.Rounded.Download,
         accent = StatusSuccess
     ) {
         Text(
-            text = "Versión yt-dlp: ${engineState.ytdlpVersion}",
+            text = stringResource(R.string.settings_updates_ytdlp_version, engineState.ytdlpVersion),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            text = "FFmpeg: ${if (engineState.ffmpegReady) "Activo" else "Pendiente"}",
+            text = stringResource(
+                R.string.settings_updates_ffmpeg_status,
+                if (engineState.ffmpegReady) {
+                    stringResource(R.string.settings_updates_ffmpeg_active)
+                } else {
+                    stringResource(R.string.settings_updates_ffmpeg_pending)
+                }
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1430,14 +1526,14 @@ private fun UpdatesSubScreen(
                 enabled = engineState.phase != EnginePhase.UPDATING,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("Actualizar Estable")
+                Text(stringResource(R.string.settings_updates_update_stable))
             }
             OutlinedButton(
                 onClick = { onUpdateYtDlp(true) },
                 enabled = engineState.phase != EnginePhase.UPDATING,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("Canal diario")
+                Text(stringResource(R.string.settings_updates_update_nightly))
             }
         }
     }
@@ -1445,18 +1541,18 @@ private fun UpdatesSubScreen(
     if (showRepoDialog) {
         AlertDialog(
             onDismissRequest = { showRepoDialog = false },
-            title = { Text("Repositorio de actualizaciones", fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.settings_updates_repo_dialog_title), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Indica el repositorio de GitHub donde se publican los releases firmados.",
+                        text = stringResource(R.string.settings_updates_repo_dialog_body),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
                         value = repoInput,
                         onValueChange = { repoInput = it },
                         singleLine = true,
-                        placeholder = { Text("usuario/YtDw") }
+                        placeholder = { Text(stringResource(R.string.settings_updates_repo_placeholder)) }
                     )
                 }
             },
@@ -1467,11 +1563,11 @@ private fun UpdatesSubScreen(
                         showRepoDialog = false
                     }
                 ) {
-                    Text("Guardar")
+                    Text(stringResource(R.string.common_action_save))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRepoDialog = false }) { Text("Cancelar") }
+                TextButton(onClick = { showRepoDialog = false }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -1480,6 +1576,8 @@ private fun UpdatesSubScreen(
 @Composable
 private fun AppearanceSubScreen(
     themeMode: ThemeMode,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onAppLanguageChange: (AppLanguage) -> Unit = {},
     accentColorArgb: Int,
     backgroundStyle: BackgroundStyle,
     reduceAnimations: Boolean,
@@ -1492,23 +1590,43 @@ private fun AppearanceSubScreen(
     onToggleUseOriginalCoverAspect: (Boolean) -> Unit
 ) {
     var showColorWheel by remember { mutableStateOf(false) }
+    val languageLabels = AppLanguage.entries.associateWith { it.localizedLabel() }
 
-    SubScreenHeader(title = "Apariencia", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_hub_appearance_title), onBack = onBack)
+
+    // Selector de idioma de la interfaz
+    SectionCard(
+        title = stringResource(R.string.common_lang_section_title),
+        icon = Icons.Rounded.Language
+    ) {
+        Text(
+            text = stringResource(R.string.common_lang_section_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        ChipRow(
+            items = AppLanguage.entries,
+            selected = appLanguage,
+            labelOf = { languageLabels[it].orEmpty() },
+            onSelect = onAppLanguageChange
+        )
+    }
 
     // Color de acento personalizable: presets OLED curados + esfera HSV interactiva
     SectionCard(
-        title = "Color de acento",
+        title = stringResource(R.string.settings_appearance_accent_title),
         icon = Icons.Rounded.Palette,
         trailing = if (accentColorArgb != AccentPalette.DEFAULT_ACCENT_ARGB) {
             {
                 TextButton(onClick = { onAccentColorChange(AccentPalette.DEFAULT_ACCENT_ARGB) }) {
-                    Text("Restablecer")
+                    Text(stringResource(R.string.common_action_reset))
                 }
             }
         } else null
     ) {
         Text(
-            text = "Elige un color predeterminado o ajusta el tono libremente en la esfera.",
+            text = stringResource(R.string.settings_appearance_accent_subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1549,7 +1667,7 @@ private fun AppearanceSubScreen(
                         }
                     }
                     Text(
-                        text = preset.name,
+                        text = preset.localizedName(),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1562,7 +1680,13 @@ private fun AppearanceSubScreen(
             onClick = { showColorWheel = !showColorWheel },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (showColorWheel) "Ocultar esfera de color" else "Personalizar con esfera de color")
+            Text(
+                if (showColorWheel) {
+                    stringResource(R.string.settings_appearance_hide_color_wheel)
+                } else {
+                    stringResource(R.string.settings_appearance_show_color_wheel)
+                }
+            )
         }
 
         if (showColorWheel) {
@@ -1578,7 +1702,7 @@ private fun AppearanceSubScreen(
                     wheelSize = 196.dp
                 )
                 Text(
-                    text = "Desliza sobre la esfera para ajustar el acento en tiempo real",
+                    text = stringResource(R.string.settings_appearance_color_wheel_hint),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1588,7 +1712,7 @@ private fun AppearanceSubScreen(
 
     // Estilo del fondo animado (con vista previa en vivo)
     SectionCard(
-        title = "Estilo de fondo",
+        title = stringResource(R.string.settings_appearance_bg_title),
         icon = Icons.Rounded.AutoAwesome
     ) {
         val styleRows = BackgroundStyle.entries.chunked(2)
@@ -1634,13 +1758,13 @@ private fun AppearanceSubScreen(
                                 }
                                 Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                                     Text(
-                                        text = style.label,
+                                        text = style.localizedLabel(),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = style.subtitle,
+                                        text = style.localizedSubtitle(),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2
@@ -1655,27 +1779,27 @@ private fun AppearanceSubScreen(
     }
 
     SectionCard(
-        title = "Movimiento y rendimiento",
+        title = stringResource(R.string.settings_appearance_motion_title),
         icon = Icons.Rounded.AutoAwesome
     ) {
         ToggleRow(
-            title = "Reducir animaciones",
-            subtitle = "Desactiva los efectos de fondo animados para ahorrar batería",
+            title = stringResource(R.string.settings_appearance_reduce_animations_title),
+            subtitle = stringResource(R.string.settings_appearance_reduce_animations_subtitle),
             checked = reduceAnimations,
             onCheckedChange = onToggleReduceAnimations
         )
         ToggleRow(
-            title = "Portada original sin recorte",
-            subtitle = "Muestra la carátula o miniatura completa en su proporción original dentro del reproductor",
+            title = stringResource(R.string.settings_appearance_original_cover_title),
+            subtitle = stringResource(R.string.settings_appearance_original_cover_subtitle),
             checked = useOriginalCoverAspect,
             onCheckedChange = onToggleUseOriginalCoverAspect
         )
     }
 
     val descriptions = mapOf(
-        ThemeMode.OLED_DARK to "Negro puro de alto contraste que ahorra batería en pantallas OLED",
-        ThemeMode.LIGHT to "Superficies claras adaptadas a tu color de acento",
-        ThemeMode.DYNAMIC to "Colores adaptados al fondo de pantalla del sistema"
+        ThemeMode.OLED_DARK to stringResource(R.string.settings_appearance_theme_oled_desc),
+        ThemeMode.LIGHT to stringResource(R.string.settings_appearance_theme_light_desc),
+        ThemeMode.DYNAMIC to stringResource(R.string.settings_appearance_theme_dynamic_desc)
     )
 
     for (mode in ThemeMode.entries) {
@@ -1710,7 +1834,7 @@ private fun AppearanceSubScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = mode.label,
+                        text = mode.localizedLabel(),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -1724,7 +1848,7 @@ private fun AppearanceSubScreen(
                 if (selected) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Seleccionado",
+                        contentDescription = stringResource(R.string.settings_appearance_selected_cd),
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -1745,7 +1869,7 @@ private fun AboutSubScreen(
 ) {
     var confirmClearDiagnostics by remember { mutableStateOf(false) }
 
-    SubScreenHeader(title = "Acerca de YtDw", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_hub_about_title), onBack = onBack)
 
     SectionCard(
         title = "YtDw",
@@ -1766,52 +1890,52 @@ private fun AboutSubScreen(
         }
     ) {
         Text(
-            text = "Versión ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            text = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Gestor local de descargas y reproductor nativo de audio y video con interfaz Material 3, recorte de clips, búsqueda integrada, protección contra duplicados y actualizaciones firmadas desde GitHub Releases.",
+            text = stringResource(R.string.settings_about_description),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Motor: yt-dlp $engineVersion • FFmpeg integrado",
+            text = stringResource(R.string.settings_about_engine, engineVersion),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = "Licencia: GNU GPLv3 (código abierto)",
+            text = stringResource(R.string.settings_about_license),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = "Repositorio: github.com/$githubRepo",
+            text = stringResource(R.string.settings_about_repo, githubRepo),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 
     SettingsCategoryRow(
-        title = "Historial de cambios",
+        title = stringResource(R.string.settings_about_changelogs_title),
         subtitle = when (changelogCount) {
-            0 -> "Consultar novedades por versión"
-            1 -> "1 versión documentada sin conexión"
-            else -> "$changelogCount versiones documentadas sin conexión"
+            0 -> stringResource(R.string.settings_about_changelogs_empty)
+            1 -> stringResource(R.string.settings_about_changelogs_one)
+            else -> stringResource(R.string.settings_about_changelogs_many, changelogCount)
         },
         icon = Icons.Rounded.History,
         onClick = onOpenChangelogs
     )
 
     SectionCard(
-        title = "Diagnóstico técnico",
+        title = stringResource(R.string.settings_about_diagnostics_title),
         icon = Icons.Rounded.BugReport,
         accent = MaterialTheme.colorScheme.secondary
     ) {
         Text(
-            text = "Registro rotativo local (máx. 200 eventos, etiquetados por versión y sin datos personales).",
+            text = stringResource(R.string.settings_about_diagnostics_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1820,23 +1944,23 @@ private fun AboutSubScreen(
             onClick = onExportDiagnostics,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Exportar reporte de diagnóstico")
+            Text(stringResource(R.string.settings_about_diagnostics_export))
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = { confirmClearDiagnostics = true },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Limpiar registro")
+            Text(stringResource(R.string.settings_about_diagnostics_clear))
         }
     }
 
     if (confirmClearDiagnostics) {
         AlertDialog(
             onDismissRequest = { confirmClearDiagnostics = false },
-            title = { Text("Limpiar registro de diagnóstico", fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.settings_about_diagnostics_dialog_title), fontWeight = FontWeight.Bold) },
             text = {
-                Text("Se borrarán los errores técnicos guardados localmente. Tus descargas, playlists y ajustes no se verán afectados.")
+                Text(stringResource(R.string.settings_about_diagnostics_dialog_body))
             },
             confirmButton = {
                 TextButton(
@@ -1845,12 +1969,12 @@ private fun AboutSubScreen(
                         onClearDiagnostics()
                     }
                 ) {
-                    Text("Limpiar")
+                    Text(stringResource(R.string.settings_about_diagnostics_dialog_confirm))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearDiagnostics = false }) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.common_action_cancel))
                 }
             }
         )
@@ -1863,13 +1987,13 @@ private fun ChangelogsSubScreen(
     installedVersion: String,
     onBack: () -> Unit
 ) {
-    SubScreenHeader(title = "Historial de cambios", onBack = onBack)
+    SubScreenHeader(title = stringResource(R.string.settings_about_changelogs_title), onBack = onBack)
 
     if (changelogs.isEmpty()) {
         EmptyState(
             icon = Icons.Rounded.History,
-            title = "Sin registros disponibles",
-            text = "Las notas de versión se incluirán automáticamente al compilar los lanzamientos."
+            title = stringResource(R.string.settings_changelogs_empty_title),
+            text = stringResource(R.string.settings_changelogs_empty_text)
         )
         return
     }
@@ -1923,7 +2047,7 @@ private fun ChangelogsSubScreen(
                                 color = StatusSuccess.copy(alpha = 0.18f)
                             ) {
                                 Text(
-                                    text = "Instalada",
+                                    text = stringResource(R.string.settings_changelogs_installed_badge),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = StatusSuccess,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1934,7 +2058,11 @@ private fun ChangelogsSubScreen(
 
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (expanded) "Contraer" else "Expandir",
+                        contentDescription = if (expanded) {
+                            stringResource(R.string.settings_changelogs_collapse_cd)
+                        } else {
+                            stringResource(R.string.settings_changelogs_expand_cd)
+                        },
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

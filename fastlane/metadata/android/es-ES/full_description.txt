@@ -1,0 +1,11 @@
+YtDw es una bóveda y reproductor multimedia local para Android diseñada para bibliotecas de audio y video sin conexión, privacidad y reproducción ligera.
+
+Características principales:
+- Biblioteca local offline con listas de reproducción, historial de escucha, metadatos y letras sincronizadas.
+- Reproducción en segundo plano basada en AndroidX Media3 con controles multimedia completos.
+- Respaldo y restauración local portátil mediante archivos .ytdw-backup.
+- Interfaz completamente bilingüe en inglés y español (EN/ES).
+- Comprobador de actualizaciones OTA con verificación SHA-256, validación de certificado de firma y soporte para parches delta.
+- Variante FOSS pura dedicada sin dependencias de Google Play Services (GMS). La variante estándar "full" añade sincronización opcional privada con Google Drive appDataFolder, mientras que la variante "foss" omite GMS por completo para dispositivos sin servicios de Google y distribución tipo F-Droid.
+
+Sin anuncios, sin telemetría y con control total sobre tus archivos locales.

@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -110,10 +109,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.mediavault.app.R
 import com.mediavault.app.data.DetectedLocalAudioFolder
 import com.mediavault.app.data.VaultMediaItem
 import com.mediavault.app.data.VaultSortOrder
@@ -134,6 +135,7 @@ import com.mediavault.app.ui.components.formatBytes
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusError
 import com.mediavault.app.ui.theme.StatusSuccess
+import com.mediavault.app.ui.theme.localizedLabel
 import com.mediavault.core.library.DurationFilter
 import com.mediavault.core.library.FolderDuplicateReport
 import com.mediavault.core.model.ClipRange
@@ -142,6 +144,19 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private const val UNKNOWN_ARTIST_KEY = "__unknown_artist__"
+
+private fun VaultSubTab.labelResId(): Int = when (this) {
+    VaultSubTab.FOLDERS -> R.string.vault_subtab_folders
+    VaultSubTab.SONGS -> R.string.vault_subtab_songs
+    VaultSubTab.PLAYLISTS -> R.string.vault_subtab_playlists
+    VaultSubTab.VIDEOS -> R.string.vault_subtab_videos
+    VaultSubTab.CLIPS -> R.string.vault_subtab_clips
+    VaultSubTab.ARTISTS -> R.string.vault_subtab_artists
+}
+
+private fun VaultSubTab.localizedLabel(context: Context): String = context.getString(labelResId())
 
 private data class AggregatedVaultFolder(
     val name: String,
@@ -238,6 +253,7 @@ fun VaultScreen(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
+    val unknownArtistLabel = stringResource(R.string.vault_unknown_artist)
 
     var localSubTab by remember { mutableStateOf(VaultSubTab.FOLDERS) }
     val activeSubTab = selectedSubTab ?: localSubTab
@@ -430,11 +446,11 @@ fun VaultScreen(
         aggregated.sortedWith(comparator)
     }
 
-    val artistGroups = remember(showingArtistsLevel, libraryState.items, query) {
+    val artistGroups = remember(showingArtistsLevel, libraryState.items, query, unknownArtistLabel) {
         if (!showingArtistsLevel) return@remember emptyList()
         libraryState.items
             .filter { it.mode == MediaMode.AUDIO }
-            .groupBy { it.artist?.takeIf { a -> a.isNotBlank() } ?: "Artista desconocido" }
+            .groupBy { it.artist?.takeIf { a -> a.isNotBlank() } ?: UNKNOWN_ARTIST_KEY }
             .map { (artistName, tracks) ->
                 val preview = tracks.firstOrNull { !it.coverPath.isNullOrBlank() } ?: tracks.firstOrNull()
                 ArtistGroup(
@@ -444,11 +460,14 @@ fun VaultScreen(
                     previewMediaPath = preview?.path
                 )
             }
-            .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+            .filter {
+                val display = if (it.name == UNKNOWN_ARTIST_KEY) unknownArtistLabel else it.name
+                query.isBlank() || display.contains(query, ignoreCase = true)
+            }
             .sortedWith(
-                compareBy<ArtistGroup> { it.name == "Artista desconocido" }
+                compareBy<ArtistGroup> { it.name == UNKNOWN_ARTIST_KEY }
                     .thenByDescending { it.items.size }
-                    .thenBy { it.name.lowercase() }
+                    .thenBy { (if (it.name == UNKNOWN_ARTIST_KEY) unknownArtistLabel else it.name).lowercase() }
             )
     }
 
@@ -477,7 +496,7 @@ fun VaultScreen(
             val folderMediaOk = openedFolder == null || activeSubTab != VaultSubTab.FOLDERS ||
                 folderMediaFilter == null || item.mode == folderMediaFilter
             val artistOk = openedArtist == null || activeSubTab != VaultSubTab.ARTISTS ||
-                (item.artist?.takeIf { it.isNotBlank() } ?: "Artista desconocido") == openedArtist
+                (item.artist?.takeIf { it.isNotBlank() } ?: UNKNOWN_ARTIST_KEY) == openedArtist
             val queryOk = query.isBlank() ||
                 item.name.contains(query, ignoreCase = true) ||
                 item.displayTitle.contains(query, ignoreCase = true) ||
@@ -560,12 +579,12 @@ fun VaultScreen(
                     IconButton(onClick = { selectedPaths = emptySet() }) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "Cancelar selección",
+                            contentDescription = stringResource(R.string.vault_select_cancel_cd),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Text(
-                        text = "${selectedItems.size} seleccionado(s)",
+                        text = stringResource(R.string.vault_select_count, selectedItems.size),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -582,7 +601,10 @@ fun VaultScreen(
                 ) {
                     Icon(
                         Icons.Rounded.SelectAll,
-                        contentDescription = if (allVisibleSelected) "Deseleccionar todo" else "Seleccionar todo",
+                        contentDescription = stringResource(
+                            if (allVisibleSelected) R.string.vault_select_deselect_all
+                            else R.string.vault_action_select_all
+                        ),
                         tint = if (allVisibleSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -597,27 +619,27 @@ fun VaultScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BatchActionPill(
-                    label = "Playlist",
+                    label = stringResource(R.string.vault_batch_playlist),
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     accent = true,
                     enabled = selectedItems.isNotEmpty(),
                     onClick = { showBatchPlaylistSheet = true }
                 )
                 BatchActionPill(
-                    label = "Mover",
+                    label = stringResource(R.string.common_action_move),
                     icon = Icons.AutoMirrored.Rounded.DriveFileMove,
                     accent = true,
                     enabled = selectedItems.isNotEmpty(),
                     onClick = { showBatchMoveDialog = true }
                 )
                 BatchActionPill(
-                    label = "Copiar",
+                    label = stringResource(R.string.common_action_copy),
                     icon = Icons.Rounded.ContentCopy,
                     enabled = selectedItems.isNotEmpty(),
                     onClick = { showBatchCopyDialog = true }
                 )
                 BatchActionPill(
-                    label = "Reproducir",
+                    label = stringResource(R.string.vault_action_play),
                     icon = Icons.Rounded.PlayArrow,
                     enabled = selectedItems.isNotEmpty(),
                     onClick = {
@@ -627,7 +649,7 @@ fun VaultScreen(
                     }
                 )
                 BatchActionPill(
-                    label = "A la cola",
+                    label = stringResource(R.string.vault_batch_enqueue),
                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
                     enabled = selectedItems.isNotEmpty(),
                     onClick = {
@@ -656,7 +678,7 @@ fun VaultScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Eliminar",
+                            text = stringResource(R.string.common_action_delete),
                             style = MaterialTheme.typography.labelLarge,
                             color = StatusError
                         )
@@ -688,7 +710,7 @@ fun VaultScreen(
                     ) {
                         Icon(
                             Icons.Rounded.Add,
-                            contentDescription = "Agregar o importar",
+                            contentDescription = stringResource(R.string.vault_action_add_or_import_cd),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -698,7 +720,7 @@ fun VaultScreen(
                     ) {
                         Icon(
                             Icons.Rounded.Tune,
-                            contentDescription = "Ordenar Bóveda",
+                            contentDescription = stringResource(R.string.vault_action_sort_cd),
                             tint = if (durationFilter != DurationFilter.ALL || onlyDuplicatesFilter) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -713,7 +735,7 @@ fun VaultScreen(
                         ) {
                             Icon(
                                 Icons.Rounded.Shuffle,
-                                contentDescription = "Reproducir en aleatorio",
+                                contentDescription = stringResource(R.string.vault_action_shuffle_play_cd),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -725,7 +747,7 @@ fun VaultScreen(
                         ) {
                             Icon(
                                 Icons.Rounded.MoreVert,
-                                contentDescription = "Opciones de carpeta $openedFolder",
+                                contentDescription = stringResource(R.string.vault_folder_options_cd, openedFolder),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -733,13 +755,14 @@ fun VaultScreen(
                 }
             }
         } else if (openedArtist != null) {
+            val openedArtistDisplay = if (openedArtist == UNKNOWN_ARTIST_KEY) unknownArtistLabel else openedArtist!!
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SubScreenHeader(
-                    title = openedArtist!!,
+                    title = openedArtistDisplay,
                     onBack = {
                         selectedPaths = emptySet()
                         openedArtist = null
@@ -750,7 +773,7 @@ fun VaultScreen(
                     IconButton(onClick = { onShufflePlay(filteredItems) }) {
                         Icon(
                             Icons.Rounded.Shuffle,
-                            contentDescription = "Reproducir en aleatorio",
+                            contentDescription = stringResource(R.string.vault_action_shuffle_play_cd),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -764,14 +787,22 @@ fun VaultScreen(
             ) {
                 val subtitleText = buildString {
                     if (libraryState.isLoading && libraryState.items.isEmpty()) {
-                        append("Cargando biblioteca...")
+                        append(context.getString(R.string.vault_loading_library))
                     } else {
-                        append("${libraryState.items.size} archivo(s) • %.1f GB libres".format(libraryState.freeStorageGb))
-                        if (libraryState.isIndexingMetadata) append(" • Indexando...")
+                        append(
+                            context.getString(
+                                R.string.vault_subtitle_summary,
+                                libraryState.items.size,
+                                libraryState.freeStorageGb
+                            )
+                        )
+                        if (libraryState.isIndexingMetadata) {
+                            append(context.getString(R.string.vault_subtitle_indexing))
+                        }
                     }
                 }
                 ScreenTitle(
-                    title = "Bóveda",
+                    title = stringResource(R.string.common_tab_vault),
                     subtitle = subtitleText,
                     modifier = Modifier.weight(1f)
                 )
@@ -779,14 +810,14 @@ fun VaultScreen(
                     IconButton(onClick = { showAddMenuSheet = true }) {
                         Icon(
                             Icons.Rounded.Add,
-                            contentDescription = "Agregar o importar",
+                            contentDescription = stringResource(R.string.vault_action_add_or_import_cd),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(onClick = { showSortSheet = true }) {
                         Icon(
                             Icons.Rounded.Tune,
-                            contentDescription = "Ordenar Bóveda",
+                            contentDescription = stringResource(R.string.vault_action_sort_cd),
                             tint = if (durationFilter != DurationFilter.ALL) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -798,7 +829,7 @@ fun VaultScreen(
                         IconButton(onClick = { onShufflePlay(filteredItems) }) {
                             Icon(
                                 Icons.Rounded.Shuffle,
-                                contentDescription = "Reproducir en aleatorio",
+                                contentDescription = stringResource(R.string.vault_action_shuffle_play_cd),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -819,16 +850,19 @@ fun VaultScreen(
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_action_clear_search))
                     }
                 }
             },
             placeholder = {
+                val openedArtistDisplay = openedArtist?.let {
+                    if (it == UNKNOWN_ARTIST_KEY) unknownArtistLabel else it
+                }
                 Text(
                     when {
-                        openedFolder != null -> "Buscar en $openedFolder..."
-                        openedArtist != null -> "Buscar en $openedArtist..."
-                        else -> "Buscar por título, artista o carpeta..."
+                        openedFolder != null -> stringResource(R.string.vault_search_in_placeholder, openedFolder)
+                        openedArtistDisplay != null -> stringResource(R.string.vault_search_in_placeholder, openedArtistDisplay)
+                        else -> stringResource(R.string.vault_search_placeholder)
                     }
                 )
             },
@@ -847,7 +881,7 @@ fun VaultScreen(
             ChipRow(
                 items = VaultSubTab.entries,
                 selected = activeSubTab,
-                labelOf = { it.label },
+                labelOf = { it.localizedLabel(context) },
                 onSelect = { chosen ->
                     setActiveSubTab(chosen)
                     selectedPaths = emptySet()
@@ -881,9 +915,9 @@ fun VaultScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val options = listOf(
-                        Triple<MediaMode?, String, Int>(null, "Todo", folderItemsAll.size),
-                        Triple<MediaMode?, String, Int>(MediaMode.AUDIO, "Canciones", audioCount),
-                        Triple<MediaMode?, String, Int>(MediaMode.VIDEO, "Videos", videoCount)
+                        Triple<MediaMode?, String, Int>(null, stringResource(R.string.common_duration_all), folderItemsAll.size),
+                        Triple<MediaMode?, String, Int>(MediaMode.AUDIO, stringResource(R.string.vault_subtab_songs), audioCount),
+                        Triple<MediaMode?, String, Int>(MediaMode.VIDEO, stringResource(R.string.vault_subtab_videos), videoCount)
                     )
                     options.forEach { (modeOption, label, count) ->
                         val selected = folderMediaFilter == modeOption
@@ -939,14 +973,17 @@ fun VaultScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Filtro: ${durationFilter.label}",
+                                text = stringResource(
+                                    R.string.vault_filter_chip_duration,
+                                    durationFilter.localizedLabel()
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Quitar filtro de duración",
+                                contentDescription = stringResource(R.string.vault_filter_clear_duration_cd),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -969,14 +1006,14 @@ fun VaultScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Solo duplicados",
+                                text = stringResource(R.string.vault_filter_only_duplicates),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StatusError
                             )
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Quitar filtro de duplicados",
+                                contentDescription = stringResource(R.string.vault_filter_clear_duplicates_cd),
                                 tint = StatusError,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -1020,13 +1057,17 @@ fun VaultScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${activeDuplicateReport.redundantCount} copia(s) duplicada(s) (${formatBytes(activeDuplicateReport.totalReclaimableBytes)})",
+                                text = stringResource(
+                                    R.string.vault_dup_banner_title,
+                                    activeDuplicateReport.redundantCount,
+                                    formatBytes(activeDuplicateReport.totalReclaimableBytes)
+                                ),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Originales protegidos • Al limpiar se conserva siempre 1 copia intacta",
+                                text = stringResource(R.string.vault_dup_banner_subtitle),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1040,7 +1081,12 @@ fun VaultScreen(
                             onClick = { onlyDuplicatesFilter = !onlyDuplicatesFilter },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (onlyDuplicatesFilter) "Ver todos" else "Ver duplicados")
+                            Text(
+                                stringResource(
+                                    if (onlyDuplicatesFilter) R.string.vault_dup_view_all
+                                    else R.string.vault_dup_view_only
+                                )
+                            )
                         }
                         FilledTonalButton(
                             onClick = {
@@ -1054,7 +1100,7 @@ fun VaultScreen(
                         ) {
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Limpiar sin riesgo", maxLines = 1)
+                            Text(stringResource(R.string.vault_dup_clean_safe), maxLines = 1)
                         }
                     }
                 }
@@ -1077,13 +1123,18 @@ fun VaultScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Playlists virtuales (0 bytes duplicados)",
+                        text = stringResource(R.string.vault_playlists_header),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     TextButton(onClick = { showCreatePlaylistRow = !showCreatePlaylistRow }) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(if (showCreatePlaylistRow) "Cerrar" else "Nueva playlist")
+                        Text(
+                            stringResource(
+                                if (showCreatePlaylistRow) R.string.common_action_close
+                                else R.string.vault_playlists_new_btn
+                            )
+                        )
                     }
                 }
 
@@ -1099,7 +1150,7 @@ fun VaultScreen(
                             value = newPlaylistName,
                             onValueChange = { newPlaylistName = it },
                             singleLine = true,
-                            placeholder = { Text("Nombre de la playlist (ej. Gym, Viaje)") },
+                            placeholder = { Text(stringResource(R.string.vault_playlists_new_placeholder)) },
                             modifier = Modifier.weight(1f)
                         )
                         FilledTonalButton(
@@ -1113,7 +1164,7 @@ fun VaultScreen(
                             },
                             enabled = newPlaylistName.trim().isNotEmpty()
                         ) {
-                            Text("Crear")
+                            Text(stringResource(R.string.common_action_create))
                         }
                     }
                 }
@@ -1126,8 +1177,8 @@ fun VaultScreen(
                 if (filteredPlaylists.isEmpty()) {
                     EmptyState(
                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                        title = "Crea tu primera playlist",
-                        text = "Agrupa canciones en varias playlists sin copiar archivos y guarda tu orden manual exacto."
+                        title = stringResource(R.string.vault_playlists_empty_title),
+                        text = stringResource(R.string.vault_playlists_empty_text)
                     )
                 } else {
                     LazyColumn(
@@ -1152,8 +1203,8 @@ fun VaultScreen(
                 if (artistGroups.isEmpty()) {
                     EmptyState(
                         icon = Icons.Rounded.Person,
-                        title = "Sin artistas indexados",
-                        text = "Cuando tengas canciones en la Bóveda o carpetas vinculadas, aparecerán agrupadas por artista aquí."
+                        title = stringResource(R.string.vault_artists_empty_title),
+                        text = stringResource(R.string.vault_artists_empty_text)
                     )
                 } else {
                     LazyColumn(
@@ -1203,7 +1254,7 @@ fun VaultScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = group.name,
+                                            text = if (group.name == UNKNOWN_ARTIST_KEY) unknownArtistLabel else group.name,
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
@@ -1211,7 +1262,7 @@ fun VaultScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${group.items.size} canción(es)",
+                                            text = stringResource(R.string.vault_count_songs, group.items.size),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1232,8 +1283,8 @@ fun VaultScreen(
                 if (folderCards.isEmpty()) {
                     EmptyState(
                         icon = Icons.Rounded.FolderOpen,
-                        title = "Bóveda vacía",
-                        text = "Tus descargas aparecerán aquí o toca + arriba para vincular carpetas locales de tu teléfono."
+                        title = stringResource(R.string.vault_folders_empty_title),
+                        text = stringResource(R.string.vault_folders_empty_text)
                     )
                 } else {
                     LazyColumn(
@@ -1272,29 +1323,31 @@ fun VaultScreen(
                                 activeSubTab == VaultSubTab.SONGS -> Icons.Rounded.MusicNote
                                 else -> Icons.Rounded.FolderOpen
                             },
-                            title = when {
-                                onlyDuplicatesFilter -> "Sin duplicados aquí"
-                                query.isNotBlank() -> "Sin coincidencias"
-                                durationFilter != DurationFilter.ALL -> "Sin pistas en este rango"
-                                activeSubTab == VaultSubTab.CLIPS -> "Sin clips guardados"
-                                activeSubTab == VaultSubTab.VIDEOS -> "Sin videos locales"
-                                activeSubTab == VaultSubTab.SONGS -> "Sin canciones locales"
-                                else -> "Carpeta vacía"
-                            },
+                            title = stringResource(
+                                when {
+                                    onlyDuplicatesFilter -> R.string.vault_empty_no_dups_title
+                                    query.isNotBlank() -> R.string.vault_empty_no_matches_title
+                                    durationFilter != DurationFilter.ALL -> R.string.vault_empty_no_range_title
+                                    activeSubTab == VaultSubTab.CLIPS -> R.string.vault_empty_no_clips_title
+                                    activeSubTab == VaultSubTab.VIDEOS -> R.string.vault_empty_no_videos_title
+                                    activeSubTab == VaultSubTab.SONGS -> R.string.vault_empty_no_songs_title
+                                    else -> R.string.vault_empty_folder_title
+                                }
+                            ),
                             text = when {
-                                onlyDuplicatesFilter -> "No hay archivos repetidos en esta vista. Todos tus archivos son únicos."
-                                query.isNotBlank() -> "No se encontraron archivos para \"$query\"."
-                                durationFilter != DurationFilter.ALL -> "Prueba otro filtro de duración o espera a que termine la indexación."
-                                activeSubTab == VaultSubTab.CLIPS -> "Usa «Recortar clip» en el reproductor o en cualquier archivo de tu Bóveda."
-                                openedFolder != null -> "Importa canciones o videos directamente en «$openedFolder» o usa el botón + arriba."
-                                else -> "Descarga contenido o toca el botón + arriba para explorar y vincular tus carpetas locales."
+                                onlyDuplicatesFilter -> stringResource(R.string.vault_empty_no_dups_text)
+                                query.isNotBlank() -> stringResource(R.string.vault_empty_no_matches_text, query)
+                                durationFilter != DurationFilter.ALL -> stringResource(R.string.vault_empty_no_range_text)
+                                activeSubTab == VaultSubTab.CLIPS -> stringResource(R.string.vault_empty_no_clips_text)
+                                openedFolder != null -> stringResource(R.string.vault_empty_folder_with_name_text, openedFolder)
+                                else -> stringResource(R.string.vault_empty_default_text)
                             }
                         )
                         if (openedFolder != null && query.isBlank() && durationFilter == DurationFilter.ALL && !onlyDuplicatesFilter) {
                             FilledTonalButton(onClick = { openExplorerFor(openedFolder, null) }) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Importar archivos a $openedFolder")
+                                Text(stringResource(R.string.vault_empty_import_to_folder, openedFolder))
                             }
                         }
                     }
@@ -1322,8 +1375,8 @@ fun VaultScreen(
                                 val showDupTag = onlyDuplicatesFilter || (openedFolder != null && !activeDuplicateReport.isEmpty)
                                 val dupRole = when {
                                     !showDupTag -> null
-                                    item.path in activeDuplicateReport.keeperPaths -> "Original (protegido)"
-                                    item.path in activeDuplicateReport.redundantPaths -> "Copia duplicada"
+                                    item.path in activeDuplicateReport.keeperPaths -> stringResource(R.string.vault_badge_original_protected)
+                                    item.path in activeDuplicateReport.redundantPaths -> stringResource(R.string.vault_badge_duplicate_copy)
                                     else -> null
                                 }
                                 VaultItemCard(
@@ -1393,15 +1446,15 @@ fun VaultScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Añadir a tu Bóveda",
+                    text = stringResource(R.string.vault_add_menu_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
                 SheetActionRow(
-                    title = "Explorar carpetas e importar o vincular",
-                    subtitle = "Navega tu teléfono en YtDw, filtra basura y mira vista previa antes de añadir",
+                    title = stringResource(R.string.vault_add_menu_explore_title),
+                    subtitle = stringResource(R.string.vault_add_menu_explore_subtitle),
                     icon = Icons.Rounded.FolderOpen,
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = {
@@ -1410,8 +1463,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Importar playlist de Spotify",
-                    subtitle = "Solo audio con portada oficial, Bóveda primero, preescucha 30 s e iterador de versiones",
+                    title = stringResource(R.string.vault_add_menu_spotify_title),
+                    subtitle = stringResource(R.string.vault_add_menu_spotify_subtitle),
                     icon = Icons.Rounded.MusicNote,
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = {
@@ -1420,8 +1473,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Nueva carpeta",
-                    subtitle = "Crea una carpeta vacía de Audio o Video en tu Bóveda",
+                    title = stringResource(R.string.vault_add_menu_new_folder_title),
+                    subtitle = stringResource(R.string.vault_add_menu_new_folder_subtitle),
                     icon = Icons.Rounded.CreateNewFolder,
                     onClick = {
                         showAddMenuSheet = false
@@ -1429,8 +1482,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Nueva playlist virtual",
-                    subtitle = "Agrupa canciones en orden personalizado sin duplicar archivos",
+                    title = stringResource(R.string.vault_add_menu_new_playlist_title),
+                    subtitle = stringResource(R.string.vault_add_menu_new_playlist_subtitle),
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     onClick = {
                         showAddMenuSheet = false
@@ -1445,7 +1498,7 @@ fun VaultScreen(
                         modifier = Modifier.padding(vertical = 6.dp)
                     )
                     Text(
-                        text = "Acceso rápido a carpetas detectadas",
+                        text = stringResource(R.string.vault_add_menu_quick_access),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp)
@@ -1453,7 +1506,7 @@ fun VaultScreen(
                     ChipRow<Pair<String, String>?>(
                         items = unlinkedSuggestions,
                         selected = null,
-                        labelOf = { it?.first?.let { name -> "Abrir $name" }.orEmpty() },
+                        labelOf = { it?.first?.let { name -> context.getString(R.string.vault_add_menu_open_folder, name) }.orEmpty() },
                         onSelect = { chosen ->
                             if (chosen != null) {
                                 showAddMenuSheet = false
@@ -1470,7 +1523,7 @@ fun VaultScreen(
                         modifier = Modifier.padding(vertical = 6.dp)
                     )
                     Text(
-                        text = "Carpetas vinculadas (${libraryState.mappedFolders.size})",
+                        text = stringResource(R.string.vault_add_menu_linked_folders, libraryState.mappedFolders.size),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 12.dp)
@@ -1513,7 +1566,7 @@ fun VaultScreen(
                             IconButton(onClick = { onUnlinkLocalFolder(mapped.dirPath) }) {
                                 Icon(
                                     Icons.Rounded.LinkOff,
-                                    contentDescription = "Desvincular carpeta ${mapped.displayName}",
+                                    contentDescription = stringResource(R.string.vault_add_menu_unlink_cd, mapped.displayName),
                                     tint = StatusError
                                 )
                             }
@@ -1569,7 +1622,7 @@ fun VaultScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Ordenar Bóveda",
+                        text = stringResource(R.string.vault_action_sort_cd),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1582,7 +1635,7 @@ fun VaultScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Actualizar .m3u8")
+                        Text(stringResource(R.string.vault_sort_rebuild_m3u8))
                     }
                 }
 
@@ -1614,13 +1667,13 @@ fun VaultScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = option.label,
+                                text = option.localizedLabel(),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             if (selected) {
                                 Text(
-                                    text = "Activo",
+                                    text = stringResource(R.string.vault_sort_active),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -1635,7 +1688,7 @@ fun VaultScreen(
                 )
 
                 Text(
-                    text = "Filtrar vista por duración",
+                    text = stringResource(R.string.vault_sort_duration_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1644,7 +1697,7 @@ fun VaultScreen(
                 ChipRow(
                     items = DurationFilter.entries,
                     selected = durationFilter,
-                    labelOf = { it.label },
+                    labelOf = { it.localizedLabel(context) },
                     onSelect = {
                         durationFilter = it
                         selectedPaths = emptySet()
@@ -1669,14 +1722,18 @@ fun VaultScreen(
                     ) {
                         ToggleRow(
                             title = if (openedFolder != null) {
-                                "Solo duplicados en $openedFolder"
+                                stringResource(R.string.vault_sort_only_dups_folder, openedFolder)
                             } else {
-                                "Solo archivos duplicados"
+                                stringResource(R.string.vault_sort_only_dups_global)
                             },
                             subtitle = if (!activeDuplicateReport.isEmpty) {
-                                "${activeDuplicateReport.redundantCount} copia(s) repetida(s) (${formatBytes(activeDuplicateReport.totalReclaimableBytes)})"
+                                stringResource(
+                                    R.string.vault_sort_dups_subtitle_found,
+                                    activeDuplicateReport.redundantCount,
+                                    formatBytes(activeDuplicateReport.totalReclaimableBytes)
+                                )
                             } else {
-                                "No hay copias byte-a-byte duplicadas aquí"
+                                stringResource(R.string.vault_sort_dups_subtitle_none)
                             },
                             checked = onlyDuplicatesFilter,
                             onCheckedChange = { enabled ->
@@ -1698,7 +1755,12 @@ fun VaultScreen(
                             ) {
                                 Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Limpiar ${activeDuplicateReport.redundantCount} duplicado(s) sin riesgo")
+                                Text(
+                                    stringResource(
+                                        R.string.vault_sort_dups_clean_btn,
+                                        activeDuplicateReport.redundantCount
+                                    )
+                                )
                             }
                         }
                     }
@@ -1716,8 +1778,8 @@ fun VaultScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         SheetActionRow(
-                            title = "Limpiar títulos y metadatos",
-                            subtitle = "Quita ruido como (Official Video), y2mate e IDs con vista previa Antes → Después",
+                            title = stringResource(R.string.vault_sort_clean_meta_title),
+                            subtitle = stringResource(R.string.vault_sort_clean_meta_subtitle),
                             icon = Icons.Rounded.AutoFixHigh,
                             tint = MaterialTheme.colorScheme.primary,
                             onClick = {
@@ -1729,8 +1791,11 @@ fun VaultScreen(
                         )
                         if (libraryState.unidentifiedItems.isNotEmpty()) {
                             SheetActionRow(
-                                title = "Archivos sin identificar (${libraryState.unidentifiedItems.size})",
-                                subtitle = "Nombres crudos como AUD-... sin etiquetas internas; edítalos rápido",
+                                title = stringResource(
+                                    R.string.vault_unidentified_title,
+                                    libraryState.unidentifiedItems.size
+                                ),
+                                subtitle = stringResource(R.string.vault_sort_unidentified_subtitle),
                                 icon = Icons.AutoMirrored.Rounded.HelpOutline,
                                 tint = MaterialTheme.colorScheme.secondary,
                                 onClick = {
@@ -1743,7 +1808,7 @@ fun VaultScreen(
                 }
 
                 Text(
-                    text = "Los filtros permanentes anti-basura de carpetas locales se configuran en Ajustes → Almacenamiento o directamente al importar.",
+                    text = stringResource(R.string.vault_sort_permanent_filters_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1768,7 +1833,7 @@ fun VaultScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Añadir ${selectedItems.size} pista(s) a playlist",
+                    text = stringResource(R.string.vault_batch_pl_title, selectedItems.size),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -1782,7 +1847,7 @@ fun VaultScreen(
                         value = inlineNewPlName,
                         onValueChange = { inlineNewPlName = it },
                         singleLine = true,
-                        placeholder = { Text("Crear nueva playlist...") },
+                        placeholder = { Text(stringResource(R.string.vault_batch_pl_placeholder)) },
                         modifier = Modifier.weight(1f)
                     )
                     FilledTonalButton(
@@ -1797,7 +1862,7 @@ fun VaultScreen(
                         },
                         enabled = inlineNewPlName.trim().isNotEmpty()
                     ) {
-                        Text("Crear")
+                        Text(stringResource(R.string.common_action_create))
                     }
                 }
                 if (libraryState.playlists.isNotEmpty()) {
@@ -1849,8 +1914,8 @@ fun VaultScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
                 SheetActionRow(
-                    title = "Reproducir en YtDw",
-                    subtitle = "Reproductor nativo integrado",
+                    title = stringResource(R.string.vault_item_action_play_title),
+                    subtitle = stringResource(R.string.vault_item_action_play_subtitle),
                     icon = Icons.Rounded.PlayArrow,
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = {
@@ -1867,8 +1932,8 @@ fun VaultScreen(
                 if (openedPlaylist != null) {
                     val activePl = openedPlaylist
                     SheetActionRow(
-                        title = "Quitar de «${activePl.name}»",
-                        subtitle = "Solo la quita de esta lista; el archivo sigue en tu Bóveda",
+                        title = stringResource(R.string.vault_item_action_remove_from_pl_title, activePl.name),
+                        subtitle = stringResource(R.string.vault_item_action_remove_from_pl_subtitle),
                         icon = Icons.Rounded.RemoveCircleOutline,
                         tint = StatusError,
                         onClick = {
@@ -1878,8 +1943,11 @@ fun VaultScreen(
                     )
                 }
                 SheetActionRow(
-                    title = if (target.isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
-                    subtitle = "Acceso rápido sin duplicar el archivo",
+                    title = stringResource(
+                        if (target.isFavorite) R.string.vault_item_action_unfav_title
+                        else R.string.vault_item_action_fav_title
+                    ),
+                    subtitle = stringResource(R.string.vault_item_action_fav_subtitle),
                     icon = if (target.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     tint = if (target.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     onClick = {
@@ -1888,8 +1956,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Añadir a playlist",
-                    subtitle = "Incluir en playlists virtuales (0 bytes duplicados)",
+                    title = stringResource(R.string.vault_item_action_add_pl_title),
+                    subtitle = stringResource(R.string.vault_item_action_add_pl_subtitle),
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     onClick = { showInlinePlaylistPicker = !showInlinePlaylistPicker }
                 )
@@ -1917,7 +1985,7 @@ fun VaultScreen(
                                     value = inlineNewPlaylistName,
                                     onValueChange = { inlineNewPlaylistName = it },
                                     singleLine = true,
-                                    placeholder = { Text("Nueva playlist...") },
+                                    placeholder = { Text(stringResource(R.string.vault_item_action_new_pl_placeholder)) },
                                     modifier = Modifier.weight(1f)
                                 )
                                 FilledTonalButton(
@@ -1930,7 +1998,7 @@ fun VaultScreen(
                                     },
                                     enabled = inlineNewPlaylistName.trim().isNotEmpty()
                                 ) {
-                                    Text("Crear")
+                                    Text(stringResource(R.string.common_action_create))
                                 }
                             }
                             if (libraryState.playlists.isNotEmpty()) {
@@ -1950,15 +2018,15 @@ fun VaultScreen(
                     }
                 }
                 SheetActionRow(
-                    title = "Editar información",
-                    subtitle = "Corregir título limpio y artista sin alterar el archivo",
+                    title = stringResource(R.string.vault_item_action_edit_meta_title),
+                    subtitle = stringResource(R.string.vault_item_action_edit_meta_subtitle),
                     icon = Icons.Rounded.Edit,
                     onClick = { showInlineEditMeta = !showInlineEditMeta }
                 )
                 if (target.mode == MediaMode.AUDIO) {
                     SheetActionRow(
-                        title = "Cambiar versión",
-                        subtitle = "Buscar, preescuchar y reemplazar el audio sin perder tus playlists",
+                        title = stringResource(R.string.vault_swap_title),
+                        subtitle = stringResource(R.string.vault_item_action_change_version_subtitle),
                         icon = Icons.Rounded.SwapHoriz,
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = {
@@ -1986,14 +2054,14 @@ fun VaultScreen(
                                 value = editTitle,
                                 onValueChange = { editTitle = it },
                                 singleLine = true,
-                                label = { Text("Título") },
+                                label = { Text(stringResource(R.string.vault_item_meta_title_label)) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
                                 value = editArtist,
                                 onValueChange = { editArtist = it },
                                 singleLine = true,
-                                label = { Text("Artista") },
+                                label = { Text(stringResource(R.string.vault_item_meta_artist_label)) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Row(
@@ -2009,7 +2077,11 @@ fun VaultScreen(
                                 ) {
                                     Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Cambiar portada", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        stringResource(R.string.vault_item_meta_change_cover),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -2018,7 +2090,11 @@ fun VaultScreen(
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Portada original", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        stringResource(R.string.vault_item_meta_restore_cover),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                             FilledTonalButton(
@@ -2028,14 +2104,14 @@ fun VaultScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Guardar cambios")
+                                Text(stringResource(R.string.vault_item_meta_save))
                             }
                         }
                     }
                 }
                 SheetActionRow(
-                    title = "Reproducir a continuación",
-                    subtitle = "Insertar justo después de la pista actual",
+                    title = stringResource(R.string.vault_item_action_play_next_title),
+                    subtitle = stringResource(R.string.vault_item_action_play_next_subtitle),
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     onClick = {
                         selectedItemForSheet = null
@@ -2043,8 +2119,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Añadir a la cola",
-                    subtitle = "Agregar al final de la cola activa",
+                    title = stringResource(R.string.vault_item_action_enqueue_title),
+                    subtitle = stringResource(R.string.vault_item_action_enqueue_subtitle),
                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
                     onClick = {
                         selectedItemForSheet = null
@@ -2052,8 +2128,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Recortar clip",
-                    subtitle = "Extraer fragmento y guardar en Clips",
+                    title = stringResource(R.string.vault_item_action_trim_title),
+                    subtitle = stringResource(R.string.vault_item_action_trim_subtitle),
                     icon = Icons.Rounded.ContentCut,
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = {
@@ -2062,8 +2138,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Abrir con otra app",
-                    subtitle = "Usar reproductor externo del sistema",
+                    title = stringResource(R.string.vault_item_action_open_ext_title),
+                    subtitle = stringResource(R.string.vault_item_action_open_ext_subtitle),
                     icon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = {
                         selectedItemForSheet = null
@@ -2071,8 +2147,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Mover a otra carpeta",
-                    subtitle = "Desplaza el archivo físico desde ${target.folderName} sin crear duplicados",
+                    title = stringResource(R.string.vault_item_action_move_title),
+                    subtitle = stringResource(R.string.vault_item_action_move_subtitle, target.folderName),
                     icon = Icons.AutoMirrored.Rounded.DriveFileMove,
                     onClick = {
                         selectedItemForSheet = null
@@ -2080,8 +2156,8 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Copiar a otra carpeta",
-                    subtitle = "Crea una copia explícita conservando el original en ${target.folderName}",
+                    title = stringResource(R.string.vault_item_action_copy_title),
+                    subtitle = stringResource(R.string.vault_item_action_copy_subtitle, target.folderName),
                     icon = Icons.Rounded.ContentCopy,
                     onClick = {
                         selectedItemForSheet = null
@@ -2089,7 +2165,7 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Compartir",
+                    title = stringResource(R.string.common_action_share),
                     icon = Icons.Rounded.Share,
                     onClick = {
                         selectedItemForSheet = null
@@ -2097,7 +2173,7 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Detalles del archivo",
+                    title = stringResource(R.string.vault_item_action_details_title),
                     icon = Icons.Rounded.Info,
                     onClick = {
                         selectedItemForSheet = null
@@ -2105,7 +2181,7 @@ fun VaultScreen(
                     }
                 )
                 SheetActionRow(
-                    title = "Eliminar",
+                    title = stringResource(R.string.common_action_delete),
                     icon = Icons.Rounded.Delete,
                     tint = StatusError,
                     onClick = {
@@ -2141,24 +2217,27 @@ fun VaultScreen(
         }
         AlertDialog(
             onDismissRequest = { itemForDetails = null },
-            title = { Text("Detalles", fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.vault_details_title), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Archivo: ${target.name}", style = MaterialTheme.typography.bodyMedium)
-                    if (!target.artist.isNullOrBlank()) {
-                        Text("Artista: ${target.artist}", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.vault_details_file, target.name), style = MaterialTheme.typography.bodyMedium)
+                    target.artist?.takeIf { it.isNotBlank() }?.let { artist ->
+                        Text(stringResource(R.string.vault_details_artist, artist), style = MaterialTheme.typography.bodyMedium)
                     }
                     if (target.durationMs > 0L) {
-                        Text("Duración: ${formatEta(target.durationMs / 1000L)}", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            stringResource(R.string.vault_details_duration, formatEta(target.durationMs / 1000L)),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
-                    Text("Carpeta: ${target.folderName}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Tamaño: ${formatBytes(target.sizeBytes)}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Fecha: $dateLabel", style = MaterialTheme.typography.bodyMedium)
-                    Text("Ubicación: ${target.path}", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.vault_details_folder, target.folderName), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.vault_details_size, formatBytes(target.sizeBytes)), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.vault_details_date, dateLabel), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.vault_details_path, target.path), style = MaterialTheme.typography.bodyMedium)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { itemForDetails = null }) { Text("Cerrar") }
+                TextButton(onClick = { itemForDetails = null }) { Text(stringResource(R.string.common_action_close)) }
             }
         )
     }
@@ -2166,16 +2245,16 @@ fun VaultScreen(
     itemToDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { itemToDelete = null },
-            title = { Text("Eliminar archivo") },
-            text = { Text("¿Eliminar \"${target.name}\" de la Bóveda?") },
+            title = { Text(stringResource(R.string.vault_delete_title)) },
+            text = { Text(stringResource(R.string.vault_delete_msg, target.name)) },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteItem(target)
                     itemToDelete = null
-                }) { Text("Eliminar", color = StatusError) }
+                }) { Text(stringResource(R.string.common_action_delete), color = StatusError) }
             },
             dismissButton = {
-                TextButton(onClick = { itemToDelete = null }) { Text("Cancelar") }
+                TextButton(onClick = { itemToDelete = null }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2183,18 +2262,18 @@ fun VaultScreen(
     if (showBatchDeleteDialog && selectedItems.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { showBatchDeleteDialog = false },
-            title = { Text("Eliminar ${selectedItems.size} archivo(s)") },
-            text = { Text("¿Eliminar los ${selectedItems.size} archivos seleccionados de la Bóveda?") },
+            title = { Text(stringResource(R.string.vault_batch_delete_title, selectedItems.size)) },
+            text = { Text(stringResource(R.string.vault_batch_delete_msg, selectedItems.size)) },
             confirmButton = {
                 TextButton(onClick = {
                     val batch = selectedItems
                     selectedPaths = emptySet()
                     showBatchDeleteDialog = false
                     onDeleteItems(batch)
-                }) { Text("Eliminar todo", color = StatusError) }
+                }) { Text(stringResource(R.string.vault_batch_delete_confirm), color = StatusError) }
             },
             dismissButton = {
-                TextButton(onClick = { showBatchDeleteDialog = false }) { Text("Cancelar") }
+                TextButton(onClick = { showBatchDeleteDialog = false }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2210,11 +2289,11 @@ fun VaultScreen(
         }
         AlertDialog(
             onDismissRequest = { showBatchMoveDialog = false },
-            title = { Text("Mover ${batch.size} archivo(s)") },
+            title = { Text(stringResource(R.string.vault_batch_move_title, batch.size)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Desplaza los archivos físicos hacia la carpeta elegida sin duplicarlos.",
+                        text = stringResource(R.string.vault_batch_move_msg),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2241,7 +2320,7 @@ fun VaultScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showBatchMoveDialog = false }) { Text("Cancelar") }
+                TextButton(onClick = { showBatchMoveDialog = false }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2257,11 +2336,11 @@ fun VaultScreen(
         }
         AlertDialog(
             onDismissRequest = { showBatchCopyDialog = false },
-            title = { Text("Copiar ${batch.size} archivo(s)") },
+            title = { Text(stringResource(R.string.vault_batch_copy_title, batch.size)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Crea una copia explícita en la carpeta elegida conservando los archivos originales.",
+                        text = stringResource(R.string.vault_batch_copy_msg),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2288,7 +2367,7 @@ fun VaultScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showBatchCopyDialog = false }) { Text("Cancelar") }
+                TextButton(onClick = { showBatchCopyDialog = false }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2304,14 +2383,14 @@ fun VaultScreen(
         }
         AlertDialog(
             onDismissRequest = { itemToMove = null },
-            title = { Text("Mover a carpeta") },
+            title = { Text(stringResource(R.string.vault_move_title)) },
             text = {
                 if (folders.isEmpty()) {
-                    Text("Crea otra carpeta primero con el botón + superior.")
+                    Text(stringResource(R.string.vault_move_copy_empty))
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Se desplazará el archivo físico sin dejar copias repetidas.",
+                            text = stringResource(R.string.vault_move_msg),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2338,7 +2417,7 @@ fun VaultScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { itemToMove = null }) { Text("Cancelar") }
+                TextButton(onClick = { itemToMove = null }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2354,14 +2433,14 @@ fun VaultScreen(
         }
         AlertDialog(
             onDismissRequest = { itemToCopy = null },
-            title = { Text("Copiar a carpeta") },
+            title = { Text(stringResource(R.string.vault_copy_title)) },
             text = {
                 if (folders.isEmpty()) {
-                    Text("Crea otra carpeta primero con el botón + superior.")
+                    Text(stringResource(R.string.vault_move_copy_empty))
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Se creará una copia explícita conservando el archivo original.",
+                            text = stringResource(R.string.vault_copy_msg),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2388,7 +2467,7 @@ fun VaultScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { itemToCopy = null }) { Text("Cancelar") }
+                TextButton(onClick = { itemToCopy = null }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2404,7 +2483,7 @@ fun VaultScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Text(
-                    text = "Renombrar carpeta",
+                    text = stringResource(R.string.vault_rename_folder_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -2412,7 +2491,7 @@ fun VaultScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Todos los archivos, metadatos y playlists virtuales que apuntan a «${folder.name}» se actualizarán automáticamente.",
+                        text = stringResource(R.string.vault_rename_folder_msg, folder.name),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2420,7 +2499,7 @@ fun VaultScreen(
                         value = renameFolderDraft,
                         onValueChange = { renameFolderDraft = it },
                         singleLine = true,
-                        label = { Text("Nuevo nombre") },
+                        label = { Text(stringResource(R.string.vault_rename_folder_label)) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -2434,12 +2513,12 @@ fun VaultScreen(
                         onRenameFolder(oldName, trimmed)
                     }
                 ) {
-                    Text("Guardar")
+                    Text(stringResource(R.string.common_action_save))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { folderToRename = null }) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.common_action_cancel))
                 }
             }
         )
@@ -2452,7 +2531,7 @@ fun VaultScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Text(
-                    text = "Limpiador de títulos y metadatos",
+                    text = stringResource(R.string.vault_meta_clean_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -2460,7 +2539,7 @@ fun VaultScreen(
             text = {
                 if (proposals.isEmpty()) {
                     Text(
-                        text = "Tu biblioteca ya tiene títulos y metadatos limpios. No se detectaron nombres con ruido pendiente.",
+                        text = stringResource(R.string.vault_meta_clean_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2473,7 +2552,7 @@ fun VaultScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Se actualizarán ${proposals.size} pista(s) únicamente en el índice de Bóveda (no se renombran archivos ni se rompen playlists).",
+                            text = stringResource(R.string.vault_meta_clean_summary, proposals.size),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2505,8 +2584,8 @@ fun VaultScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val sub = buildList {
-                                        p.proposedArtist?.let { add("Artista: $it") }
-                                        p.proposedVariantTag?.let { add("Variante: $it") }
+                                        p.proposedArtist?.let { add(context.getString(R.string.vault_details_artist, it)) }
+                                        p.proposedVariantTag?.let { add(context.getString(R.string.vault_meta_clean_variant, it)) }
                                     }.joinToString(" • ")
                                     if (sub.isNotBlank()) {
                                         Text(
@@ -2520,7 +2599,7 @@ fun VaultScreen(
                         }
                         if (proposals.size > 40) {
                             Text(
-                                text = "… y ${proposals.size - 40} pista(s) más.",
+                                text = stringResource(R.string.vault_meta_clean_more, proposals.size - 40),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2536,13 +2615,18 @@ fun VaultScreen(
                             onApplyMetadataCleanup(proposals)
                         }
                     ) {
-                        Text("Aplicar (${proposals.size})")
+                        Text(stringResource(R.string.vault_meta_clean_apply, proposals.size))
                     }
                 }
             },
             dismissButton = {
                 TextButton(onClick = { metadataCleanupPreview = null }) {
-                    Text(if (proposals.isEmpty()) "Entendido" else "Cancelar")
+                    Text(
+                        stringResource(
+                            if (proposals.isEmpty()) R.string.vault_action_got_it
+                            else R.string.common_action_cancel
+                        )
+                    )
                 }
             }
         )
@@ -2563,13 +2647,13 @@ fun VaultScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Archivos sin identificar (${libraryState.unidentifiedItems.size})",
+                    text = stringResource(R.string.vault_unidentified_title, libraryState.unidentifiedItems.size),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Estos archivos tienen nombres crudos y no incluían metadatos internos (título o artista). Toca reproducir para identificarlos o editar para completarlos.",
+                    text = stringResource(R.string.vault_unidentified_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2611,7 +2695,7 @@ fun VaultScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Escuchar ${rawItem.name}",
+                                        contentDescription = stringResource(R.string.vault_unidentified_play_cd, rawItem.name),
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -2623,7 +2707,7 @@ fun VaultScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Editar ${rawItem.name}",
+                                        contentDescription = stringResource(R.string.vault_unidentified_edit_cd, rawItem.name),
                                         tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
@@ -2663,8 +2747,11 @@ fun VaultScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
                 SheetActionRow(
-                    title = if (folder.isPinned) "Desfijar carpeta" else "Fijar arriba",
-                    subtitle = "Mantiene esta carpeta al principio de tu Bóveda",
+                    title = stringResource(
+                        if (folder.isPinned) R.string.vault_folder_opt_unpin
+                        else R.string.vault_folder_opt_pin
+                    ),
+                    subtitle = stringResource(R.string.vault_folder_opt_pin_subtitle),
                     icon = Icons.Rounded.PushPin,
                     onClick = {
                         folderForOptionsSheet = null
@@ -2673,8 +2760,8 @@ fun VaultScreen(
                 )
                 if (!folder.isMappedExternal) {
                     SheetActionRow(
-                        title = "Importar archivos aquí",
-                        subtitle = "Abre el explorador local apuntando a «${folder.name}»",
+                        title = stringResource(R.string.vault_folder_opt_import_title),
+                        subtitle = stringResource(R.string.vault_folder_opt_import_subtitle, folder.name),
                         icon = Icons.Rounded.Add,
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = {
@@ -2684,11 +2771,15 @@ fun VaultScreen(
                     )
                 }
                 SheetActionRow(
-                    title = "Filtrar duplicados de esta carpeta",
+                    title = stringResource(R.string.vault_folder_opt_filter_dups_title),
                     subtitle = if (!folderDupReport.isEmpty) {
-                        "${folderDupReport.redundantCount} copia(s) duplicada(s) (${formatBytes(folderDupReport.totalReclaimableBytes)})"
+                        stringResource(
+                            R.string.vault_folder_opt_filter_dups_found,
+                            folderDupReport.redundantCount,
+                            formatBytes(folderDupReport.totalReclaimableBytes)
+                        )
                     } else {
-                        "Sin archivos duplicados detectados"
+                        stringResource(R.string.vault_folder_opt_filter_dups_none)
                     },
                     icon = Icons.Rounded.FilterNone,
                     onClick = {
@@ -2700,8 +2791,11 @@ fun VaultScreen(
                 )
                 if (!folderDupReport.isEmpty) {
                     SheetActionRow(
-                        title = "Limpiar duplicados sin riesgo",
-                        subtitle = "Borra solo las ${folderDupReport.redundantCount} copia(s) repetida(s) y protege los originales",
+                        title = stringResource(R.string.vault_dup_clean_safe),
+                        subtitle = stringResource(
+                            R.string.vault_folder_opt_clean_dups_subtitle,
+                            folderDupReport.redundantCount
+                        ),
                         icon = Icons.Rounded.CleaningServices,
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = {
@@ -2712,8 +2806,8 @@ fun VaultScreen(
                 }
                 if (folder.isMappedExternal && mappedEntity != null) {
                     SheetActionRow(
-                        title = "Desvincular carpeta",
-                        subtitle = "Quita esta carpeta de YtDw; tus archivos del teléfono siguen intactos",
+                        title = stringResource(R.string.vault_folder_opt_unlink_title),
+                        subtitle = stringResource(R.string.vault_folder_opt_unlink_subtitle),
                         icon = Icons.Rounded.LinkOff,
                         tint = StatusError,
                         onClick = {
@@ -2724,8 +2818,8 @@ fun VaultScreen(
                     )
                 } else if (!folder.isMappedExternal && !folder.name.equals("General", ignoreCase = true)) {
                     SheetActionRow(
-                        title = "Renombrar carpeta",
-                        subtitle = "Cambia el nombre sin perder archivos ni playlists virtuales",
+                        title = stringResource(R.string.vault_rename_folder_title),
+                        subtitle = stringResource(R.string.vault_folder_opt_rename_subtitle),
                         icon = Icons.Rounded.DriveFileRenameOutline,
                         onClick = {
                             folderForOptionsSheet = null
@@ -2734,11 +2828,11 @@ fun VaultScreen(
                         }
                     )
                     SheetActionRow(
-                        title = "Eliminar carpeta",
+                        title = stringResource(R.string.vault_folder_opt_delete_title),
                         subtitle = if (folder.itemCount > 0) {
-                            "Podrás mover sus ${folder.itemCount} archivo(s) a General o eliminar todo"
+                            stringResource(R.string.vault_folder_opt_delete_subtitle_nonempty, folder.itemCount)
                         } else {
-                            "Elimina esta carpeta vacía de tu Bóveda"
+                            stringResource(R.string.vault_folder_opt_delete_subtitle_empty)
                         },
                         icon = Icons.Rounded.Delete,
                         tint = StatusError,
@@ -2756,14 +2850,19 @@ fun VaultScreen(
     folderToDelete?.let { targetFolder ->
         AlertDialog(
             onDismissRequest = { folderToDelete = null },
-            title = { Text("Eliminar carpeta «${targetFolder.name}»", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    stringResource(R.string.vault_delete_folder_title, targetFolder.name),
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (targetFolder.itemCount == 0) {
-                        Text("¿Eliminar esta carpeta vacía de tu Bóveda?")
+                        Text(stringResource(R.string.vault_delete_folder_empty_msg))
                     } else {
                         Text(
-                            text = "Esta carpeta contiene ${targetFolder.itemCount} archivo(s). Elige qué hacer con su contenido:",
+                            text = stringResource(R.string.vault_delete_folder_nonempty_msg, targetFolder.itemCount),
                             style = MaterialTheme.typography.bodyMedium
                         )
                         FilledTonalButton(
@@ -2775,7 +2874,7 @@ fun VaultScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Mover contenido a General y eliminar")
+                            Text(stringResource(R.string.vault_delete_folder_move_to_general))
                         }
                         Surface(
                             modifier = Modifier
@@ -2791,7 +2890,7 @@ fun VaultScreen(
                             border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = "Eliminar carpeta y sus ${targetFolder.itemCount} archivo(s)",
+                                text = stringResource(R.string.vault_delete_folder_and_files, targetFolder.itemCount),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StatusError,
@@ -2810,11 +2909,11 @@ fun VaultScreen(
                             onlyDuplicatesFilter = false
                             onDeleteFolder(name, false)
                         }
-                    ) { Text("Eliminar", color = StatusError) }
+                    ) { Text(stringResource(R.string.common_action_delete), color = StatusError) }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { folderToDelete = null }) { Text("Cancelar") }
+                TextButton(onClick = { folderToDelete = null }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2824,11 +2923,19 @@ fun VaultScreen(
         val report = libraryState.duplicateReportByFolder[scopeFolder] ?: FolderDuplicateReport()
         AlertDialog(
             onDismissRequest = { confirmDuplicateCleanScope = null },
-            title = { Text("Limpiar duplicados en $scopeFolder", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    stringResource(R.string.vault_clean_dups_folder_title, scopeFolder),
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Text(
-                    "Se eliminarán únicamente las ${report.redundantCount} copia(s) redundante(s) (${formatBytes(report.totalReclaimableBytes)}). " +
-                        "Cada canción conservará intacto 1 archivo original y tus playlists se actualizarán automáticamente si apuntaban a una copia."
+                    stringResource(
+                        R.string.vault_clean_dups_folder_msg,
+                        report.redundantCount,
+                        formatBytes(report.totalReclaimableBytes)
+                    )
                 )
             },
             confirmButton = {
@@ -2838,10 +2945,12 @@ fun VaultScreen(
                         onlyDuplicatesFilter = false
                         onCleanDuplicatesInFolder(scopeFolder)
                     }
-                ) { Text("Limpiar sin riesgo") }
+                ) { Text(stringResource(R.string.vault_dup_clean_safe)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDuplicateCleanScope = null }) { Text("Cancelar") }
+                TextButton(onClick = { confirmDuplicateCleanScope = null }) {
+                    Text(stringResource(R.string.common_action_cancel))
+                }
             }
         )
     }
@@ -2851,11 +2960,19 @@ fun VaultScreen(
         val report = libraryState.globalDuplicateReport
         AlertDialog(
             onDismissRequest = { confirmGlobalDuplicateClean = false },
-            title = { Text("Limpiar duplicados en la Bóveda", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    stringResource(R.string.vault_clean_dups_global_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Text(
-                    "Se eliminarán únicamente las ${report.redundantCount} copia(s) duplicada(s) (${formatBytes(report.totalReclaimableBytes)}). " +
-                        "Se protege siempre 1 archivo original por cada pista y las playlists se reasignan automáticamente."
+                    stringResource(
+                        R.string.vault_clean_dups_global_msg,
+                        report.redundantCount,
+                        formatBytes(report.totalReclaimableBytes)
+                    )
                 )
             },
             confirmButton = {
@@ -2865,10 +2982,12 @@ fun VaultScreen(
                         onlyDuplicatesFilter = false
                         onCleanGlobalDuplicates()
                     }
-                ) { Text("Limpiar sin riesgo") }
+                ) { Text(stringResource(R.string.vault_dup_clean_safe)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmGlobalDuplicateClean = false }) { Text("Cancelar") }
+                TextButton(onClick = { confirmGlobalDuplicateClean = false }) {
+                    Text(stringResource(R.string.common_action_cancel))
+                }
             }
         )
     }
@@ -2876,20 +2995,25 @@ fun VaultScreen(
     if (showCreateFolder) {
         AlertDialog(
             onDismissRequest = { showCreateFolder = false },
-            title = { Text("Nueva carpeta") },
+            title = { Text(stringResource(R.string.vault_add_menu_new_folder_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     ChipRow(
                         items = MediaMode.entries,
                         selected = newFolderMode,
-                        labelOf = { if (it == MediaMode.AUDIO) "Audio" else "Video" },
+                        labelOf = {
+                            context.getString(
+                                if (it == MediaMode.AUDIO) R.string.common_mode_audio
+                                else R.string.common_mode_video
+                            )
+                        },
                         onSelect = { newFolderMode = it }
                     )
                     OutlinedTextField(
                         value = newFolderName,
                         onValueChange = { newFolderName = it },
                         singleLine = true,
-                        placeholder = { Text("Nombre de la carpeta") }
+                        placeholder = { Text(stringResource(R.string.vault_create_folder_placeholder)) }
                     )
                 }
             },
@@ -2900,10 +3024,10 @@ fun VaultScreen(
                     }
                     newFolderName = ""
                     showCreateFolder = false
-                }) { Text("Crear") }
+                }) { Text(stringResource(R.string.common_action_create)) }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateFolder = false }) { Text("Cancelar") }
+                TextButton(onClick = { showCreateFolder = false }) { Text(stringResource(R.string.common_action_cancel)) }
             }
         )
     }
@@ -2962,11 +3086,14 @@ private fun VaultFolderCard(
     val isVideoDominant = folder.videoCount > 0 && folder.audioCount == 0 ||
         (folder.itemCount == 0 && folder.previewMode == MediaMode.VIDEO)
     val isMixed = folder.audioCount > 0 && folder.videoCount > 0
-    val mediaTypeLabel = when {
-        isMixed -> "Audio y Video"
-        isVideoDominant -> "Video"
-        else -> "Audio"
-    }
+    val context = LocalContext.current
+    val mediaTypeLabel = stringResource(
+        when {
+            isMixed -> R.string.vault_folder_type_mixed
+            isVideoDominant -> R.string.common_mode_video
+            else -> R.string.common_mode_audio
+        }
+    )
     val mediaTypeTint = if (isVideoDominant) {
         MaterialTheme.colorScheme.secondary
     } else {
@@ -3059,7 +3186,7 @@ private fun VaultFolderCard(
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "Fijada",
+                                text = stringResource(R.string.vault_badge_pinned),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -3072,7 +3199,7 @@ private fun VaultFolderCard(
                             color = StatusSuccess.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "Vinculada",
+                                text = stringResource(R.string.vault_badge_linked),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = StatusSuccess,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -3085,7 +3212,7 @@ private fun VaultFolderCard(
                             color = StatusError.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "${folder.duplicateCopyCount} dup.",
+                                text = stringResource(R.string.vault_badge_dup_short, folder.duplicateCopyCount),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StatusError,
@@ -3098,13 +3225,13 @@ private fun VaultFolderCard(
                 val detailText = buildString {
                     when {
                         folder.audioCount > 0 && folder.videoCount > 0 ->
-                            append("${folder.audioCount} audio(s) · ${folder.videoCount} video(s)")
+                            append(context.getString(R.string.vault_folder_count_mixed, folder.audioCount, folder.videoCount))
                         folder.videoCount > 0 ->
-                            append("${folder.videoCount} video(s)")
+                            append(context.getString(R.string.vault_count_videos, folder.videoCount))
                         folder.audioCount > 0 ->
-                            append("${folder.audioCount} canción(es)")
+                            append(context.getString(R.string.vault_count_songs, folder.audioCount))
                         else ->
-                            append("Sin archivos")
+                            append(context.getString(R.string.vault_folder_count_empty))
                     }
                     append(" • ")
                     append(formatBytes(folder.totalBytes))
@@ -3124,7 +3251,10 @@ private fun VaultFolderCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
-                    contentDescription = if (folder.isPinned) "Desfijar carpeta ${folder.name}" else "Fijar carpeta ${folder.name}",
+                    contentDescription = stringResource(
+                        if (folder.isPinned) R.string.vault_folder_unpin_cd else R.string.vault_folder_pin_cd,
+                        folder.name
+                    ),
                     tint = if (folder.isPinned) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -3140,7 +3270,7 @@ private fun VaultFolderCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Opciones de carpeta ${folder.name}",
+                    contentDescription = stringResource(R.string.vault_folder_options_cd, folder.name),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -3219,7 +3349,10 @@ private fun VaultItemCard(
                     if (isNowPlaying) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = if (isPlayerPlaying) "Reproduciendo ahora" else "En pausa",
+                            contentDescription = stringResource(
+                                if (isPlayerPlaying) R.string.vault_status_playing_cd
+                                else R.string.vault_status_paused
+                            ),
                             tint = if (isPlayerPlaying) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -3244,7 +3377,10 @@ private fun VaultItemCard(
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                     ) {
                         Text(
-                            text = if (isPlayerPlaying) "Sonando ahora" else "En pausa",
+                            text = stringResource(
+                                if (isPlayerPlaying) R.string.vault_status_playing_now
+                                else R.string.vault_status_paused
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
@@ -3278,7 +3414,7 @@ private fun VaultItemCard(
                         color = badgeColor.copy(alpha = 0.16f)
                     ) {
                         Text(
-                            text = if (isVideo) "Video" else "Audio",
+                            text = stringResource(if (isVideo) R.string.common_mode_video else R.string.common_mode_audio),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = badgeColor,
@@ -3321,7 +3457,10 @@ private fun VaultItemCard(
             if (isSelectionMode) {
                 Icon(
                     imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    contentDescription = if (isSelected) "Seleccionado" else "No seleccionado",
+                    contentDescription = stringResource(
+                        if (isSelected) R.string.vault_select_selected_cd
+                        else R.string.vault_select_unselected_cd
+                    ),
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp)
                 )
@@ -3333,7 +3472,7 @@ private fun VaultItemCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Favorite,
-                            contentDescription = "Quitar de Favoritas",
+                            contentDescription = stringResource(R.string.vault_item_action_unfav_title),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(19.dp)
                         )
@@ -3342,7 +3481,7 @@ private fun VaultItemCard(
                 IconButton(onClick = onMoreActions) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Más opciones",
+                        contentDescription = stringResource(R.string.vault_item_more_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -3361,9 +3500,9 @@ private fun openMediaExternally(context: Context, item: VaultMediaItem) {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Abrir con"))
+        context.startActivity(Intent.createChooser(intent, context.getString(R.string.vault_open_with_chooser)))
     }.onFailure {
-        Toast.makeText(context, "No se pudo abrir este archivo externamente", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.vault_open_external_error), Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -3378,8 +3517,8 @@ private fun shareMediaExternally(context: Context, item: VaultMediaItem) {
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Compartir archivo"))
+        context.startActivity(Intent.createChooser(intent, context.getString(R.string.vault_share_chooser)))
     }.onFailure {
-        Toast.makeText(context, "No se pudo compartir este archivo", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.vault_share_error), Toast.LENGTH_SHORT).show()
     }
 }

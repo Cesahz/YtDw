@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings Hub -->
+    <string name="settings_hub_subtitle">General YtDw configuration</string>
+    <string name="settings_hub_update_badge_new">New</string>
+    <string name="settings_hub_addons_active">%1$d active</string>
+    <string name="settings_hub_addons_optional">Optional</string>
+    <string name="settings_hub_addons_title">Add-ons</string>
+    <string name="settings_hub_addons_subtitle">SponsorBlock • Normalization • HD Covers • Lyrics</string>
+    <string name="settings_hub_stats_title">Listening stats</string>
+    <string name="settings_hub_stats_subtitle_count">%1$d play(s) • Your lifetime history</string>
+    <string name="settings_hub_stats_subtitle_empty">Your local personal history by week, month, year, or all time</string>
+    <string name="settings_hub_downloads_title">Downloads</string>
+    <string name="settings_hub_downloads_subtitle">%1$s %2$dk • %3$s MP4 • %4$d sim.</string>
+    <string name="settings_hub_storage_title">Storage</string>
+    <string name="settings_hub_storage_subtitle">%1$.1f GB free • %2$s</string>
+    <string name="settings_hub_storage_permission_active">Access active</string>
+    <string name="settings_hub_storage_permission_pending">Permission pending</string>
+    <string name="settings_hub_updates_title">Updates</string>
+    <string name="settings_hub_updates_subtitle">YtDw v%1$s • Engine %2$s</string>
+    <string name="settings_hub_appearance_title">Appearance</string>
+    <string name="settings_hub_about_title">About YtDw</string>
+    <string name="settings_hub_about_subtitle">Version %1$s • Changelog</string>
+
+    <!-- Downloads -->
+    <string name="settings_downloads_defaults_title">Default quality and format</string>
+    <string name="settings_downloads_defaults_subtitle">Applied globally across links, search, and quick downloads.</string>
+    <string name="settings_downloads_default_mode">Default mode</string>
+    <string name="settings_downloads_mode_audio_only">Audio only</string>
+    <string name="settings_downloads_audio_format">Audio format</string>
+    <string name="settings_downloads_audio_bitrate">Audio quality</string>
+    <string name="settings_downloads_video_resolution">MP4 video resolution</string>
+    <string name="settings_downloads_quality_max_short">Max</string>
+    <string name="settings_downloads_speed_title">Speed and queue</string>
+    <string name="settings_downloads_workers_title">Simultaneous downloads</string>
+    <string name="settings_downloads_workers_1">1 (Standard)</string>
+    <string name="settings_downloads_workers_2">2 (Balanced)</string>
+    <string name="settings_downloads_workers_3">3 (Fast)</string>
+    <string name="settings_downloads_workers_4">4 (Maximum)</string>
+    <string name="settings_downloads_workers_warning_high">Warning: 4 concurrent downloads increase RAM usage, heat, and the risk of temporary blocks (HTTP 429/403) on large playlists. Recommended: 2–3.</string>
+    <string name="settings_downloads_workers_tip">Recommended: 2–3 for maximum stable speed. Increasing to 4 may raise temperature, RAM usage, and temporary YouTube rate limits on long playlists.</string>
+    <string name="settings_downloads_aux_title">Auxiliary files</string>
+    <string name="settings_downloads_subtitles_title">Download subtitles (es/en)</string>
+    <string name="settings_downloads_subtitles_subtitle">Saves .srt files next to videos</string>
+    <string name="settings_downloads_m3u8_title">Generate playlist.m3u8 for audio</string>
+    <string name="settings_downloads_m3u8_subtitle">Creates playlists compatible with external players</string>
+
+    <!-- Add-ons -->
+    <string name="settings_addons_intro">Optional advanced features (disabled by default to keep YtDw light and fast). Enable only what you need.</string>
+    <string name="settings_addons_sponsorblock_title">SponsorBlock (YouTube)</string>
+    <string name="settings_addons_sponsorblock_toggle_title">Skip intros, sponsorships, and non-music parts</string>
+    <string name="settings_addons_sponsorblock_toggle_subtitle">Automatically trims sponsor segments, empty intros, and promos when downloading from YouTube.</string>
+    <string name="settings_addons_normalization_title">Volume normalization</string>
+    <string name="settings_addons_normalization_toggle_title">Level song volume when downloading</string>
+    <string name="settings_addons_normalization_toggle_subtitle">Balances older and newer tracks so playlists play without sudden volume jumps (takes a few extra moments at the end).</string>
+    <string name="settings_addons_covers_title">On-demand HD cover scanner</string>
+    <string name="settings_addons_covers_body">Searches for high-resolution square covers (600×600) only for local songs in your Vault that lack artwork, without touching existing covers.</string>
+    <string name="settings_addons_scan_progress">Scanning %1$d of %2$d track(s)...</string>
+    <string name="settings_addons_covers_scanning">Searching for HD covers...</string>
+    <string name="settings_addons_covers_action">Find missing covers in Vault</string>
+    <string name="settings_addons_lyrics_title">On-demand lyrics scanner</string>
+    <string name="settings_addons_lyrics_body">Searches for synced lyrics only for songs in your Vault that do not yet have saved lyrics, applying strict verification by artist and duration.</string>
+    <string name="settings_addons_lyrics_scanning">Searching for lyrics...</string>
+    <string name="settings_addons_lyrics_action">Find missing lyrics in Vault</string>
+
+    <!-- Storage -->
+    <string name="settings_storage_location_title">Vault location</string>
+    <string name="settings_storage_root_folder">Root folder</string>
+    <string name="settings_storage_space_permission">Free space: %1$.1f GB • Permission: %2$s</string>
+    <string name="settings_storage_permission_granted">Granted</string>
+    <string name="settings_storage_permission_pending">Pending</string>
+    <string name="settings_storage_grant_permission">Grant storage permission</string>
+    <string name="settings_storage_noise_title">Permanent local folder filter</string>
+    <string name="settings_storage_noise_hidden_count">%1$d short audio file(s) currently filtered in your linked folders.</string>
+    <string name="settings_storage_noise_default_desc">Default global setting to hide voice notes, ringtones, and junk audio when linking or importing folders.</string>
+    <string name="settings_storage_min_duration_title">Default minimum audio duration</string>
+    <string name="settings_storage_no_filter">No filter</string>
+    <string name="settings_storage_exclude_noisy_title">Skip noisy folders</string>
+    <string name="settings_storage_exclude_noisy_subtitle">Ignores WhatsApp Audio, Notifications, Ringtones, and Recordings</string>
+    <string name="settings_storage_duplicates_title">Duplicates in your Vault</string>
+    <string name="settings_storage_duplicates_found">%1$d duplicate copy(ies) detected (%2$s)</string>
+    <string name="settings_storage_duplicates_none">No duplicate copies detected</string>
+    <string name="settings_storage_duplicates_desc">Detects byte-identical files and deletes only redundant copies while always keeping one original intact.</string>
+    <string name="settings_storage_duplicates_cleaning">Cleaning duplicates...</string>
+    <string name="settings_storage_duplicates_clean_action">Safely clean %1$d duplicate(s)</string>
+    <string name="settings_storage_semantic_title">Similar songs (different quality or format)</string>
+    <string name="settings_storage_semantic_desc">On-demand scanner that compares clean title, artist, variant, and duration (±2.5 s) to find duplicate copies in a different format or bitrate.</string>
+    <string name="settings_storage_semantic_scanning">Scanning library...</string>
+    <string name="settings_storage_semantic_scan_action">Find similar songs</string>
+    <string name="settings_storage_semantic_recommended">%1$s • Recommended</string>
+    <string name="settings_storage_semantic_preview_cd">Preview</string>
+    <string name="settings_storage_semantic_delete_cd">Delete similar copy</string>
+    <string name="settings_storage_integrity_title">Title and cover integrity</string>
+    <string name="settings_storage_integrity_desc">Verifies that every song in the Vault displays the title and cover matching its real file on disk, restoring any mismatch from parallel downloads without touching custom covers.</string>
+    <string name="settings_storage_integrity_checking">Verifying integrity...</string>
+    <string name="settings_storage_integrity_action">Repair mismatched titles and covers</string>
+    <string name="settings_storage_backup_title">Portable backup (.ytdw-backup)</string>
+    <string name="settings_storage_backup_desc">Export or restore your virtual playlists, manual order, favorites, listening stats, metadata, cached lyrics, linked folders, and appearance in a single lightweight file.</string>
+    <string name="settings_storage_backup_export">Export backup</string>
+    <string name="settings_storage_backup_restore">Restore</string>
+    <string name="settings_storage_cloud_title">Private cloud (Google Drive)</string>
+    <string name="settings_storage_cloud_status_unlinked" formatted="false">Not linked (100% optional)</string>
+    <string name="settings_storage_cloud_status_synced">Connected • Last sync: %1$s</string>
+    <string name="settings_storage_cloud_status_connected">Connected</string>
+    <string name="settings_storage_cloud_desc">Uses the hidden private app storage in your Google Drive (invisible in My Drive, no external servers). Merges playlists, stats, metadata, and lyrics without deleting anything. Completely isolated from YouTube.</string>
+    <string name="settings_storage_cloud_syncing">Syncing...</string>
+    <string name="settings_storage_cloud_sync_now">Sync now</string>
+    <string name="settings_storage_cloud_connect_sync">Connect and sync</string>
+    <string name="settings_storage_cloud_disconnect">Disconnect</string>
+    <string name="settings_storage_cloud_tech_info_toggle">Technical info for custom builds</string>
+    <string name="settings_storage_cloud_package_label">Android package: %1$s</string>
+    <string name="settings_storage_cloud_sha1_label">Installed SHA-1:\n%1$s</string>
+    <string name="settings_storage_cloud_sha1_copied">SHA-1 fingerprint copied</string>
+    <string name="settings_storage_cloud_sha1_copy_action">Copy installed SHA-1</string>
+    <string name="settings_storage_cloud_console_reqs">Google Cloud Console requirements ($0 cost): 1) Enable Google Drive API, 2) Create an Android OAuth client with this package and SHA-1, 3) Add your Gmail under Test users (or publish the app with scope drive.appdata).</string>
+    <string name="settings_storage_cache_title">Cache and leftovers</string>
+    <string name="settings_storage_cache_size">Temporary and update files: %1$s</string>
+    <string name="settings_storage_cache_desc">Deletes temporary files (.tmp), old installers, and in-memory cover cache.</string>
+    <string name="settings_storage_cache_clear_action">Clear cache and temp files</string>
+    <string name="settings_storage_maintenance_title">Maintenance</string>
+    <string name="settings_storage_maintenance_desc">Automatically merges split tracks left incomplete after a network drop.</string>
+    <string name="settings_storage_maintenance_action">Repair incomplete files</string>
+    <string name="settings_storage_clean_dialog_title">Safely clean duplicates</string>
+    <string name="settings_storage_clean_dialog_body">Only the %1$d redundant copy(ies) (%2$s) will be deleted. Every song will keep its original file intact and your playlists will update automatically.</string>
+    <string name="settings_storage_clean_dialog_confirm">Clean now</string>
+
+    <!-- Updates -->
+    <string name="settings_updates_app_title">YtDw app</string>
+    <string name="settings_updates_repo_button">Repository</string>
+    <string name="settings_updates_installed_version">Installed version: v%1$s</string>
+    <string name="settings_updates_source">Source: github.com/%1$s</string>
+    <string name="settings_updates_download_progress">%1$d%% • %2$s / %3$s</string>
+    <string name="settings_updates_download_install">Download and install %1$s</string>
+    <string name="settings_updates_install_now">Install update now</string>
+    <string name="settings_updates_check_button">Check for updates</string>
+    <string name="settings_updates_prerelease_title">Include prereleases</string>
+    <string name="settings_updates_prerelease_subtitle">Receive beta and alpha releases</string>
+    <string name="settings_updates_engine_title">Download engine</string>
+    <string name="settings_updates_ytdlp_version">yt-dlp version: %1$s</string>
+    <string name="settings_updates_ffmpeg_status">FFmpeg: %1$s</string>
+    <string name="settings_updates_ffmpeg_active">Active</string>
+    <string name="settings_updates_ffmpeg_pending">Pending</string>
+    <string name="settings_updates_update_stable">Update Stable</string>
+    <string name="settings_updates_update_nightly">Nightly channel</string>
+    <string name="settings_updates_repo_dialog_title">Update repository</string>
+    <string name="settings_updates_repo_dialog_body">Enter the GitHub repository where signed releases are published.</string>
+    <string name="settings_updates_repo_placeholder">user/YtDw</string>
+
+    <!-- Appearance -->
+    <string name="settings_appearance_accent_title">Accent color</string>
+    <string name="settings_appearance_accent_subtitle">Choose a preset color or freely adjust the hue on the wheel.</string>
+    <string name="settings_appearance_hide_color_wheel">Hide color wheel</string>
+    <string name="settings_appearance_show_color_wheel">Customize with color wheel</string>
+    <string name="settings_appearance_color_wheel_hint">Drag on the wheel to adjust the accent in real time</string>
+    <string name="settings_appearance_bg_title">Background style</string>
+    <string name="settings_appearance_motion_title">Motion and performance</string>
+    <string name="settings_appearance_reduce_animations_title">Reduce animations</string>
+    <string name="settings_appearance_reduce_animations_subtitle">Disables animated background effects to save battery</string>
+    <string name="settings_appearance_original_cover_title">Uncropped original cover</string>
+    <string name="settings_appearance_original_cover_subtitle">Shows the full cover art or thumbnail in its original aspect ratio inside the player</string>
+    <string name="settings_appearance_theme_oled_desc">High-contrast pure black that saves battery on OLED screens</string>
+    <string name="settings_appearance_theme_light_desc">Light surfaces adapted to your accent color</string>
+    <string name="settings_appearance_theme_dynamic_desc">Colors adapted to the system wallpaper</string>
+    <string name="settings_appearance_selected_cd">Selected</string>
+
+    <!-- About -->
+    <string name="settings_about_version">Version %1$s (%2$d)</string>
+    <string name="settings_about_description">Local download manager and native audio/video player with a Material 3 interface, clip trimming, built-in search, duplicate protection, and signed updates from GitHub Releases.</string>
+    <string name="settings_about_engine">Engine: yt-dlp %1$s • Built-in FFmpeg</string>
+    <string name="settings_about_license">License: GNU GPLv3 (open source)</string>
+    <string name="settings_about_repo">Repository: github.com/%1$s</string>
+    <string name="settings_about_changelogs_title">Changelog</string>
+    <string name="settings_about_changelogs_empty">View release notes by version</string>
+    <string name="settings_about_changelogs_one">1 version documented offline</string>
+    <string name="settings_about_changelogs_many">%1$d versions documented offline</string>
+    <string name="settings_about_diagnostics_title">Technical diagnostics</string>
+    <string name="settings_about_diagnostics_desc">Local rotating log (max. 200 events, tagged by version and free of personal data).</string>
+    <string name="settings_about_diagnostics_export">Export diagnostic report</string>
+    <string name="settings_about_diagnostics_clear">Clear log</string>
+    <string name="settings_about_diagnostics_dialog_title">Clear diagnostic log</string>
+    <string name="settings_about_diagnostics_dialog_body">Locally stored technical errors will be deleted. Your downloads, playlists, and settings will not be affected.</string>
+    <string name="settings_about_diagnostics_dialog_confirm">Clear</string>
+
+    <!-- Changelogs -->
+    <string name="settings_changelogs_empty_title">No entries available</string>
+    <string name="settings_changelogs_empty_text">Release notes will be bundled automatically when building releases.</string>
+    <string name="settings_changelogs_installed_badge">Installed</string>
+    <string name="settings_changelogs_collapse_cd">Collapse</string>
+    <string name="settings_changelogs_expand_cd">Expand</string>
+
+    <!-- Listening Stats -->
+    <string name="settings_stats_note" formatted="false">Only tracks music played for 30 s or longer (or ≥ 70% on 25–60 s tracks), including loop repeats. Videos, short clips, and unsaved external files are not counted.</string>
+    <string name="settings_stats_empty_title">No plays recorded in this period</string>
+    <string name="settings_stats_empty_text">Play your songs for at least 30 seconds to build your lifetime personal history directly on your device.</string>
+    <string name="settings_stats_kpi_time">Time listened</string>
+    <string name="settings_stats_kpi_plays">Plays</string>
+    <string name="settings_stats_kpi_tracks">Unique songs</string>
+    <string name="settings_stats_kpi_artists">Unique artists</string>
+    <string name="settings_stats_top_tracks_title">Most played songs</string>
+    <string name="settings_stats_unknown_artist">Unknown artist</string>
+    <string name="settings_stats_top_artists_title">Top artists</string>
+    <string name="settings_stats_plays_short">%1$d plays</string>
+    <string name="settings_stats_yearly_title">Yearly breakdown</string>
+    <string name="settings_stats_plays_long">%1$d plays</string>
+</resources>

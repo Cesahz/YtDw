@@ -15,6 +15,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.mediavault.app.MainActivity
 import com.mediavault.app.MediaVaultApp
+import com.mediavault.app.R
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.components.formatTransferBytes
 import com.mediavault.core.queue.DownloadStatus
@@ -60,7 +61,7 @@ class DownloadForegroundService : Service() {
             trackedSessionIds.clear()
             collectorJob?.cancel()
             collectorJob = null
-            promoteForegroundMinimal("Cancelando descargas...")
+            promoteForegroundMinimal(app.localizedContext().getString(R.string.hq_svc_cancelling))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(lastStartId)
             return START_NOT_STICKY
@@ -70,7 +71,7 @@ class DownloadForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        promoteForegroundMinimal("Conectando con el servidor...")
+        promoteForegroundMinimal(app.localizedContext().getString(R.string.hq_svc_connecting))
 
         collectorJob = serviceScope.launch {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -109,16 +110,21 @@ class DownloadForegroundService : Service() {
                 } else {
                     ""
                 }
+                val loc = app.localizedContext()
                 val title = playlistTag + current.title.ifBlank {
-                    if (active.size > 1) "Descargando (${active.size} pendientes)" else "Preparando descarga..."
+                    if (active.size > 1) {
+                        loc.getString(R.string.hq_svc_downloading_multiple, active.size)
+                    } else {
+                        loc.getString(R.string.hq_svc_preparing)
+                    }
                 }
 
                 val indeterminate = current.isIndeterminateProgress
                 val pct = if (indeterminate) -1 else current.progressPercent.toInt().coerceIn(0, 100)
-                val subtitle = buildProgressSubtitle(current, indeterminate)
+                val subtitle = buildProgressSubtitle(loc, current, indeterminate)
                 val subText = buildList {
-                    if (!indeterminate) add("$pct%")
-                    if (active.size > 1) add("+${active.size - 1} en cola")
+                    if (!indeterminate) add(loc.getString(R.string.hq_svc_subtext_percent, pct))
+                    if (active.size > 1) add(loc.getString(R.string.hq_svc_subtext_queued, active.size - 1))
                 }.joinToString(" • ").ifBlank { null }
 
                 nm.notify(
@@ -168,13 +174,17 @@ class DownloadForegroundService : Service() {
         }
     }
 
-    private fun buildProgressSubtitle(task: DownloadTask, indeterminate: Boolean): String {
+    private fun buildProgressSubtitle(
+        loc: Context,
+        task: DownloadTask,
+        indeterminate: Boolean
+    ): String {
         if (indeterminate) {
             return task.stageLabel.ifBlank {
                 when (task.status) {
-                    DownloadStatus.POST_PROCESSING -> "Procesando archivo..."
-                    DownloadStatus.QUEUED -> "En cola..."
-                    else -> "Conectando con el servidor..."
+                    DownloadStatus.POST_PROCESSING -> loc.getString(R.string.hq_svc_processing)
+                    DownloadStatus.QUEUED -> loc.getString(R.string.hq_svc_queued)
+                    else -> loc.getString(R.string.hq_svc_connecting)
                 }
             }
         }
@@ -189,7 +199,7 @@ class DownloadForegroundService : Service() {
             sizePart.takeIf { it.isNotBlank() },
             speedPart,
             etaPart
-        ).joinToString(" • ").ifBlank { "Descargando..." }
+        ).joinToString(" • ").ifBlank { loc.getString(R.string.hq_svc_downloading) }
     }
 
     private fun postSessionResultIfNeeded(nm: NotificationManager, allTasks: List<DownloadTask>) {
@@ -210,16 +220,17 @@ class DownloadForegroundService : Service() {
             .setAutoCancel(true)
             .setContentIntent(openIntent)
 
+        val loc = (application as MediaVaultApp).localizedContext()
         if (failed.isNotEmpty()) {
             val firstErr = failed.first()
             val title = if (failed.size == 1) {
-                "Error en la descarga"
+                loc.getString(R.string.hq_svc_err_title_single)
             } else {
-                "${failed.size} descargas con error"
+                loc.getString(R.string.hq_svc_err_title_multiple, failed.size)
             }
             val detail = buildString {
                 if (firstErr.title.isNotBlank()) append("${firstErr.title}: ")
-                append(firstErr.errorMessage ?: "Revisa los detalles en la Cola")
+                append(firstErr.errorMessage ?: loc.getString(R.string.hq_svc_err_detail_fallback))
             }
             builder
                 .setSmallIcon(android.R.drawable.stat_notify_error)
@@ -228,14 +239,14 @@ class DownloadForegroundService : Service() {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
         } else {
             val title = if (completed.size == 1) {
-                "Descarga completada"
+                loc.getString(R.string.hq_svc_done_title_single)
             } else {
-                "${completed.size} descargas completadas"
+                loc.getString(R.string.hq_svc_done_title_multiple, completed.size)
             }
             val detail = if (completed.size == 1) {
-                completed.first().title.ifBlank { "Guardado en tu Bóveda" }
+                completed.first().title.ifBlank { loc.getString(R.string.hq_svc_done_detail_single) }
             } else {
-                "Archivos guardados en tu Bóveda"
+                loc.getString(R.string.hq_svc_done_detail_multiple)
             }
             builder
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -255,20 +266,21 @@ class DownloadForegroundService : Service() {
 
     private fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val loc = (application as MediaVaultApp).localizedContext()
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val progressChannel = NotificationChannel(
                 CHANNEL_ID,
-                "Descargas activas",
+                loc.getString(R.string.hq_svc_channel_progress_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Progreso en vivo de descargas de audio y video"
+                description = loc.getString(R.string.hq_svc_channel_progress_desc)
             }
             val resultChannel = NotificationChannel(
                 RESULT_CHANNEL_ID,
-                "Avisos de descargas",
+                loc.getString(R.string.hq_svc_channel_result_name),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Confirmaciones de finalización y alertas de error"
+                description = loc.getString(R.string.hq_svc_channel_result_desc)
             }
             nm.createNotificationChannel(progressChannel)
             nm.createNotificationChannel(resultChannel)
@@ -295,6 +307,7 @@ class DownloadForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val loc = (application as MediaVaultApp).localizedContext()
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
@@ -305,7 +318,11 @@ class DownloadForegroundService : Service() {
             .setSilent(true)
             .setContentIntent(openIntent)
             .setProgress(100, percent.coerceAtLeast(0), percent < 0)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancelar todo", cancelIntent)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                loc.getString(R.string.hq_svc_action_cancel_all),
+                cancelIntent
+            )
             .build()
     }
 

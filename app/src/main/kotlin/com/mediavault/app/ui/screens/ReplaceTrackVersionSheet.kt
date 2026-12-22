@@ -53,15 +53,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mediavault.app.R
 import com.mediavault.app.ui.TrackVersionSwapUiState
 import com.mediavault.app.ui.components.LocalMediaThumbnail
 import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.formatEta
 import com.mediavault.app.ui.theme.StatusError
+import com.mediavault.app.ui.theme.localizedLabel
 import com.mediavault.core.importer.VersionIteratorMode
 import com.mediavault.core.library.TrackVersionSwapPolicy
 import com.mediavault.core.model.MediaMode
@@ -113,7 +116,7 @@ fun ReplaceTrackVersionSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Cambiar versión",
+                        text = stringResource(R.string.vault_swap_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -140,14 +143,14 @@ fun ReplaceTrackVersionSheet(
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cerrar selector de versiones",
+                        contentDescription = stringResource(R.string.vault_swap_close_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
             Text(
-                text = "Preescucha y elige otra versión. Se conservan todas tus playlists, Favoritas y orden.",
+                text = stringResource(R.string.vault_swap_subtitle),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -161,13 +164,13 @@ fun ReplaceTrackVersionSheet(
                     value = queryDraft,
                     onValueChange = { queryDraft = it },
                     singleLine = true,
-                    placeholder = { Text("Buscar versión o pegar enlace de YouTube...") },
+                    placeholder = { Text(stringResource(R.string.vault_swap_search_placeholder)) },
                     trailingIcon = if (queryDraft.isNotEmpty()) {
                         {
                             IconButton(onClick = { queryDraft = "" }) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Limpiar búsqueda",
+                                    contentDescription = stringResource(R.string.common_action_clear_search),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -197,7 +200,7 @@ fun ReplaceTrackVersionSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
-                        contentDescription = "Buscar versiones",
+                        contentDescription = stringResource(R.string.vault_swap_search_cd),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -216,14 +219,14 @@ fun ReplaceTrackVersionSheet(
                             onClick = { onSearch(queryDraft.trim(), mode, true) },
                             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp)
                         ) {
-                            Text(mode.label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            Text(mode.localizedLabel(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                         }
                     } else {
                         OutlinedButton(
                             onClick = { onSearch(queryDraft.trim(), mode, true) },
                             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp)
                         ) {
-                            Text(mode.label, style = MaterialTheme.typography.labelSmall)
+                            Text(mode.localizedLabel(), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -293,7 +296,9 @@ fun ReplaceTrackVersionSheet(
                             ) {
                                 Icon(
                                     imageVector = if (isChosen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                    contentDescription = if (isChosen) "Versión seleccionada" else "Seleccionar versión",
+                                    contentDescription = stringResource(
+                                        if (isChosen) R.string.vault_swap_candidate_selected_cd else R.string.vault_swap_candidate_select_cd
+                                    ),
                                     tint = if (isChosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -324,7 +329,7 @@ fun ReplaceTrackVersionSheet(
                                                 color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
                                             ) {
                                                 Text(
-                                                    text = "Actual",
+                                                    text = stringResource(R.string.vault_swap_badge_current),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.secondary,
@@ -364,7 +369,9 @@ fun ReplaceTrackVersionSheet(
                                     } else {
                                         Icon(
                                             imageVector = if (isPlayingPreview) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (isPlayingPreview) "Detener vista previa" else "Preescuchar versión",
+                                            contentDescription = stringResource(
+                                                if (isPlayingPreview) R.string.vault_swap_stop_preview_cd else R.string.vault_swap_preview_cd
+                                            ),
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -388,12 +395,12 @@ fun ReplaceTrackVersionSheet(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
-                        text = "Conservar portada, título y artista",
+                        text = stringResource(R.string.vault_swap_keep_metadata_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Reemplaza solo el archivo de audio y mantiene intactos tus metadatos actuales",
+                        text = stringResource(R.string.vault_swap_keep_metadata_subtitle),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -413,11 +420,13 @@ fun ReplaceTrackVersionSheet(
                 Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (state.selectedCandidate != null) {
-                        "Reemplazar audio con esta versión"
-                    } else {
-                        "Selecciona una versión"
-                    },
+                    text = stringResource(
+                        if (state.selectedCandidate != null) {
+                            R.string.vault_swap_confirm_cta
+                        } else {
+                            R.string.vault_swap_select_prompt
+                        }
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

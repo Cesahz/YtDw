@@ -18,7 +18,8 @@ Este documento define la arquitectura, el flujo de ramas, los contratos de rendi
 ```text
 YtDw/
 ├── core/                       # Lógica pura Kotlin/JVM (URLs, yt-dlp/FFmpeg, cola, ClipRange, DeltaApkPatcher)
-├── app/                        # Aplicación Android (Compose M3, Media3, Room, DataStore, servicios)
+├── app/                        # Aplicación Android (Compose M3, Media3, Room, DataStore, flavors full/foss)
+├── fastlane/                   # Metadatos bilingües de tienda (en-US / es-ES) para distribución FOSS
 ├── scripts/                    # Utilidades de build y generación de parches delta (.ydelta)
 ├── docs/releases/              # Notas de versión sincronizadas automáticamente dentro de la app
 └── .github/workflows/          # Integración continua (ci.yml) y publicación firmada + delta (release.yml)
@@ -74,7 +75,8 @@ Para preservar la fluidez y la autonomía del dispositivo, toda contribución de
 
 - **Commits**: utilizar [Conventional Commits](https://www.conventionalcommits.org/) en minúsculas y sin emojis (`feat(scope): ...`, `fix(scope): ...`, `perf(scope): ...`, `refactor(scope): ...`, `test(scope): ...`, `docs(scope): ...`, `ci(scope): ...`, `chore(scope): ...`).
 - **Documentación y notas de versión**: redacción impersonal, precisa y profesional, sin emojis ni promesas sobre funciones aún no publicadas.
-- **Interfaz**: español universal con ortografía completa, estética de alto contraste Negro puro (`#000000`, favorable en pantallas OLED) con acento personalizable (Carmesí `#FF3B4E` por defecto).
+- **Interfaz y localización**: soporte bilingüe (`English` por defecto en `app/src/main/res/values/` y `Español` en `app/src/main/res/values-es/`), estética de alto contraste Negro puro (`#000000`, favorable en pantallas OLED) con acento personalizable (Carmesí `#FF3B4E` por defecto). Toda cadena nueva o editada debe mantener paridad exacta de claves y marcadores posicionales (`%1$s`, `%2$d`, etc.) entre ambos idiomas; `RepoGovernanceTest` valida automáticamente esta regla.
+- **Variantes (`full` y `foss`)**: el módulo `:app` define los product flavors `full` (incluye sincronización opcional con Google Drive `appDataFolder`) y `foss` (sin Google Play Services). Cualquier integración dependiente de GMS debe permanecer aislada en `app/src/full/` con su implementación neutra correspondiente en `app/src/foss/`.
 
 ---
 

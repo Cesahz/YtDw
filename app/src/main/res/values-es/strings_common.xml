@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Intent filter labels -->
+    <string name="common_intent_download_with_ytdw">Descargar con YtDw</string>
+    <string name="common_intent_import_playlist">Importar playlist en YtDw</string>
+    <string name="common_intent_play_with_ytdw">Reproducir con YtDw</string>
+
+    <!-- Navigation tabs -->
+    <string name="common_tab_home">Inicio</string>
+    <string name="common_tab_queue">Cola</string>
+    <string name="common_tab_vault">Bóveda</string>
+    <string name="common_tab_settings">Ajustes</string>
+
+    <!-- Common actions -->
+    <string name="common_action_cancel">Cancelar</string>
+    <string name="common_action_save">Guardar</string>
+    <string name="common_action_close">Cerrar</string>
+    <string name="common_action_delete">Eliminar</string>
+    <string name="common_action_retry">Reintentar</string>
+    <string name="common_action_create">Crear</string>
+    <string name="common_action_use">Usar</string>
+    <string name="common_action_new">Nuevo</string>
+    <string name="common_action_reset">Restablecer</string>
+    <string name="common_action_copy">Copiar</string>
+    <string name="common_action_move">Mover</string>
+    <string name="common_action_share">Compartir</string>
+    <string name="common_action_back">Volver</string>
+    <string name="common_action_search">Buscar</string>
+    <string name="common_action_clear_search">Limpiar búsqueda</string>
+    <string name="common_action_done">Listo</string>
+    <string name="common_action_accept">Aceptar</string>
+    <string name="common_action_no">No</string>
+    <string name="common_action_yes">Sí</string>
+
+    <!-- Modes and quality -->
+    <string name="common_mode_audio_only">Solo audio</string>
+    <string name="common_mode_video_mp4">Video MP4</string>
+    <string name="common_mode_audio">Audio</string>
+    <string name="common_mode_video">Video</string>
+    <string name="common_mode_auto">Automático</string>
+    <string name="common_quality_max">Máxima</string>
+
+    <!-- Language selection -->
+    <string name="common_lang_section_title">Idioma</string>
+    <string name="common_lang_section_subtitle">Elige el idioma de la interfaz o sigue el idioma de tu dispositivo.</string>
+    <string name="common_lang_system">Automático del sistema</string>
+    <string name="common_lang_es">Español</string>
+    <string name="common_lang_en">English</string>
+
+    <!-- Theme modes -->
+    <string name="common_theme_oled_dark">Negro puro</string>
+    <string name="common_theme_light">Claro</string>
+    <string name="common_theme_dynamic">Dinámico</string>
+
+    <!-- Background styles -->
+    <string name="common_bg_ribbons_label">Cintas</string>
+    <string name="common_bg_ribbons_subtitle">Velo diagonal de seda luminosa y partículas</string>
+    <string name="common_bg_bubbles_label">Burbujas</string>
+    <string name="common_bg_bubbles_subtitle">Esferas translúcidas con halo flotando</string>
+    <string name="common_bg_aurora_label">Aurora</string>
+    <string name="common_bg_aurora_subtitle">Ondas difusas de nebulosa en capas suaves</string>
+    <string name="common_bg_constellation_label">Constelación</string>
+    <string name="common_bg_constellation_subtitle">Destellos estelares con enlaces geométricos</string>
+
+    <!-- Accent presets -->
+    <string name="common_accent_crimson">Carmesí</string>
+    <string name="common_accent_purple">Púrpura</string>
+    <string name="common_accent_sapphire">Zafiro</string>
+    <string name="common_accent_emerald">Esmeralda</string>
+    <string name="common_accent_amber">Ámbar</string>
+    <string name="common_accent_fuchsia">Fucsia</string>
+    <string name="common_accent_cyan">Cian</string>
+
+    <!-- Vault sort orders -->
+    <string name="common_sort_recent">Más recientes</string>
+    <string name="common_sort_oldest">Más antiguos</string>
+    <string name="common_sort_name_az">Nombre A–Z</string>
+    <string name="common_sort_duration_asc">Duración (corta → larga)</string>
+    <string name="common_sort_duration_desc">Duración (larga → corta)</string>
+    <string name="common_sort_size_desc">Mayor tamaño</string>
+
+    <!-- Equalizer presets -->
+    <string name="common_eq_normal_label">Normal</string>
+    <string name="common_eq_normal_subtitle">Respuesta plana sin procesamiento</string>
+    <string name="common_eq_bass_boost_label">Graves profundos</string>
+    <string name="common_eq_bass_boost_subtitle">Subgraves cálidos con pegada controlada</string>
+    <string name="common_eq_vocals_label">Voces claras</string>
+    <string name="common_eq_vocals_subtitle">Presencia vocal y diálogos nítidos</string>
+    <string name="common_eq_acoustic_label">Acústico</string>
+    <string name="common_eq_acoustic_subtitle">Calidez natural y agudos suaves</string>
+    <string name="common_eq_electronic_label">Electrónica</string>
+    <string name="common_eq_electronic_subtitle">Curva en V con graves y brillo marcados</string>
+    <string name="common_eq_dynamic_label">Dinámico</string>
+    <string name="common_eq_dynamic_subtitle">Realce equilibrado de presencia y detalle</string>
+
+    <!-- Duration filters -->
+    <string name="common_duration_all">Todo</string>
+    <string name="common_duration_under_5m">&lt; 5 min</string>
+    <string name="common_duration_between_5_20m">5–20 min</string>
+    <string name="common_duration_over_20m">&gt; 20 min</string>
+
+    <!-- Stats time windows -->
+    <string name="common_stats_window_week">7 días</string>
+    <string name="common_stats_window_month">30 días</string>
+    <string name="common_stats_window_year">Este año</string>
+    <string name="common_stats_window_all_time">De por vida</string>
+
+    <!-- Version iterator modes -->
+    <string name="common_version_official">Original / Oficial</string>
+    <string name="common_version_cover">Covers</string>
+    <string name="common_version_other_artist">Otros artistas</string>
+    <string name="common_version_slowed">Slowed / Reverb</string>
+    <string name="common_version_acoustic">Acústica</string>
+    <string name="common_version_live">En vivo</string>
+    <string name="common_version_remix">Remix</string>
+</resources>

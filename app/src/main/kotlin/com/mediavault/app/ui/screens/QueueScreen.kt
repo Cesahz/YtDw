@@ -57,9 +57,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mediavault.app.R
 import com.mediavault.app.ui.components.EmptyState
 import com.mediavault.app.ui.components.RemoteThumbnail
 import com.mediavault.app.ui.components.ScreenTitle
@@ -95,16 +97,15 @@ fun QueueScreen(
             it.status == DownloadStatus.CANCELLED
     }
 
-    val subtitleText = remember(activeCount, completedCount, failedCount, tasks.size) {
-        if (tasks.isEmpty()) {
-            "Descargas activas en segundo plano"
-        } else {
-            buildList {
-                if (activeCount > 0) add("$activeCount activa(s)")
-                if (completedCount > 0) add("$completedCount lista(s)")
-                if (failedCount > 0) add("$failedCount error(es)")
-            }.joinToString(" • ").ifBlank { "Descargas activas en segundo plano" }
-        }
+    val idleSubtitle = stringResource(R.string.hq_queue_subtitle_idle)
+    val subtitleText = if (tasks.isEmpty()) {
+        idleSubtitle
+    } else {
+        buildList {
+            if (activeCount > 0) add(stringResource(R.string.hq_queue_count_active, activeCount))
+            if (completedCount > 0) add(stringResource(R.string.hq_queue_count_completed, completedCount))
+            if (failedCount > 0) add(stringResource(R.string.hq_queue_count_failed, failedCount))
+        }.joinToString(" • ").ifBlank { idleSubtitle }
     }
 
     Column(
@@ -118,7 +119,7 @@ fun QueueScreen(
             verticalAlignment = Alignment.Top
         ) {
             ScreenTitle(
-                title = "Cola de descargas",
+                title = stringResource(R.string.hq_queue_title),
                 subtitle = subtitleText,
                 modifier = Modifier.weight(1f)
             )
@@ -126,7 +127,7 @@ fun QueueScreen(
                 TextButton(onClick = onClearFinished) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Limpiar")
+                    Text(stringResource(R.string.hq_action_clear))
                 }
             }
         }
@@ -139,7 +140,7 @@ fun QueueScreen(
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Reintentar todas las fallidas ($failedCount)")
+                Text(stringResource(R.string.hq_queue_retry_all, failedCount))
             }
         }
 
@@ -148,8 +149,8 @@ fun QueueScreen(
         if (tasks.isEmpty()) {
             EmptyState(
                 icon = Icons.Rounded.HourglassEmpty,
-                title = "Sin descargas en cola",
-                text = "Pega un enlace o playlist desde Inicio, o comparte directo desde cualquier plataforma compatible."
+                title = stringResource(R.string.hq_queue_empty_title),
+                text = stringResource(R.string.hq_queue_empty_text)
             )
         } else {
             LazyColumn(
@@ -189,16 +190,20 @@ private fun QueueTaskCard(
 
     val isIndeterminate = task.isIndeterminateProgress
     val statusText = when (task.status) {
-        DownloadStatus.QUEUED -> if (task.attemptCount > 1) "Reintentando" else "En cola"
-        DownloadStatus.DOWNLOADING -> if (isIndeterminate) {
-            task.stageLabel.ifBlank { "Conectando..." }
+        DownloadStatus.QUEUED -> if (task.attemptCount > 1) {
+            stringResource(R.string.hq_queue_status_retrying)
         } else {
-            "Descargando"
+            stringResource(R.string.hq_queue_status_queued)
         }
-        DownloadStatus.POST_PROCESSING -> task.stageLabel.ifBlank { "Procesando archivo..." }
-        DownloadStatus.COMPLETED -> "Completado"
-        DownloadStatus.FAILED -> "Error"
-        DownloadStatus.CANCELLED -> "Cancelado"
+        DownloadStatus.DOWNLOADING -> if (isIndeterminate) {
+            task.stageLabel.ifBlank { stringResource(R.string.hq_queue_status_connecting) }
+        } else {
+            stringResource(R.string.hq_queue_status_downloading)
+        }
+        DownloadStatus.POST_PROCESSING -> task.stageLabel.ifBlank { stringResource(R.string.hq_queue_status_processing) }
+        DownloadStatus.COMPLETED -> stringResource(R.string.hq_queue_status_completed)
+        DownloadStatus.FAILED -> stringResource(R.string.hq_queue_status_failed)
+        DownloadStatus.CANCELLED -> stringResource(R.string.hq_queue_status_cancelled)
     }
 
     val animatedProgress by animateFloatAsState(
@@ -215,13 +220,14 @@ private fun QueueTaskCard(
         )
     }
 
-    val displayTitle = remember(task.title, task.playlistIndex, task.playlistTotal) {
+    val fetchingTitle = stringResource(R.string.hq_queue_fetching_title)
+    val displayTitle = remember(task.title, task.playlistIndex, task.playlistTotal, fetchingTitle) {
         val prefix = if (task.playlistIndex != null && task.playlistTotal != null) {
             "[${task.playlistIndex}/${task.playlistTotal}] "
         } else {
             ""
         }
-        val cleanTitle = task.title.trim().ifBlank { "Obteniendo título..." }
+        val cleanTitle = task.title.trim().ifBlank { fetchingTitle }
         prefix + cleanTitle
     }
 
@@ -261,20 +267,33 @@ private fun QueueTaskCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(2.dp))
-                    val meta = buildString {
-                        append(
-                            if (task.config.mode == MediaMode.AUDIO) {
-                                "${task.config.audioFormat.extension.uppercase()} • ${task.config.audioBitrate.kbps} kbps"
-                            } else {
-                                "${task.config.videoQuality.maxHeight?.let { "${it}p" } ?: "Máxima"} MP4"
-                            }
+                    val maxQualityLabel = stringResource(R.string.common_quality_max)
+                    val clipSuffix = stringResource(R.string.hq_queue_meta_clip)
+                    val attemptSuffix = if (task.attemptCount > 1) {
+                        stringResource(R.string.hq_queue_meta_attempt, task.attemptCount)
+                    } else {
+                        ""
+                    }
+                    val formatPart = if (task.config.mode == MediaMode.AUDIO) {
+                        stringResource(
+                            R.string.hq_queue_meta_audio,
+                            task.config.audioFormat.extension.uppercase(),
+                            task.config.audioBitrate.kbps
                         )
+                    } else {
+                        stringResource(
+                            R.string.hq_queue_meta_video,
+                            task.config.videoQuality.maxHeight?.let { "${it}p" } ?: maxQualityLabel
+                        )
+                    }
+                    val meta = buildString {
+                        append(formatPart)
                         if (task.config.clipRange != null) {
-                            append(" • Clip")
+                            append(clipSuffix)
                         } else {
                             task.config.customFolder?.let { append(" • $it") }
                         }
-                        if (task.attemptCount > 1) append(" • Intento ${task.attemptCount}")
+                        if (attemptSuffix.isNotEmpty()) append(attemptSuffix)
                     }
                     Text(
                         text = meta,
@@ -288,19 +307,27 @@ private fun QueueTaskCard(
                 when (task.status) {
                     DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.POST_PROCESSING -> {
                         IconButton(onClick = onCancel) {
-                            Icon(Icons.Rounded.Cancel, contentDescription = "Cancelar", tint = StatusError)
+                            Icon(
+                                Icons.Rounded.Cancel,
+                                contentDescription = stringResource(R.string.common_action_cancel),
+                                tint = StatusError
+                            )
                         }
                     }
                     DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
                         IconButton(onClick = onRetry) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Reintentar", tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.common_action_retry),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                     DownloadStatus.COMPLETED -> {
                         IconButton(onClick = onOpenCompleted) {
                             Icon(
                                 Icons.Rounded.PlayArrow,
-                                contentDescription = "Reproducir descarga",
+                                contentDescription = stringResource(R.string.hq_queue_play_download_cd),
                                 tint = StatusSuccess
                             )
                         }
@@ -332,23 +359,34 @@ private fun QueueTaskCard(
 
                 if (task.status == DownloadStatus.COMPLETED) {
                     Text(
-                        text = if (sizeLabel.isNotBlank()) "$sizeLabel • Toca para reproducir" else "Toca para reproducir",
+                        text = if (sizeLabel.isNotBlank()) {
+                            stringResource(R.string.hq_queue_tap_to_play_with_size, sizeLabel)
+                        } else {
+                            stringResource(R.string.hq_queue_tap_to_play)
+                        },
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.POST_PROCESSING) {
                     if (isIndeterminate) {
                         Text(
-                            text = if (task.status == DownloadStatus.POST_PROCESSING) "Procesando archivo..." else "Preparando...",
+                            text = if (task.status == DownloadStatus.POST_PROCESSING) {
+                                stringResource(R.string.hq_queue_status_processing)
+                            } else {
+                                stringResource(R.string.hq_queue_status_preparing)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        val etaText = task.etaSeconds?.let {
+                            stringResource(R.string.hq_queue_eta_remaining, formatEta(it))
+                        }
                         val metrics = buildList {
                             add("${task.progressPercent.toInt()}%")
                             if (sizeLabel.isNotBlank()) add(sizeLabel)
                             task.speedLabel.takeIf { it.isNotBlank() && it != "--" }?.let { add(it) }
-                            task.etaSeconds?.let { add("Restante: ${formatEta(it)}") }
+                            etaText?.let { add(it) }
                         }.joinToString(" • ")
                         Text(
                             text = metrics,
@@ -360,7 +398,13 @@ private fun QueueTaskCard(
                     }
                 } else if (!task.fullErrorLog.isNullOrBlank() || task.errorHistory.isNotEmpty()) {
                     TextButton(onClick = { showErrorDetails = !showErrorDetails }) {
-                        Text(if (showErrorDetails) "Ocultar detalles" else "Ver detalles")
+                        Text(
+                            if (showErrorDetails) {
+                                stringResource(R.string.hq_queue_hide_details)
+                            } else {
+                                stringResource(R.string.hq_queue_show_details)
+                            }
+                        )
                         Icon(
                             imageVector = if (showErrorDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = null,
@@ -419,9 +463,10 @@ private fun QueueTaskCard(
             }
 
             AnimatedVisibility(visible = showErrorDetails) {
+                val historyHeading = stringResource(R.string.hq_queue_attempt_history)
                 val detailBody = buildString {
                     if (task.errorHistory.size > 1) {
-                        appendLine("Historial de intentos:")
+                        appendLine(historyHeading)
                         task.errorHistory.forEach { appendLine("• $it") }
                         appendLine()
                     }
@@ -464,13 +509,22 @@ private fun QueueTaskCard(
                                 TextButton(
                                     onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("Error YtDw", detailBody))
-                                        Toast.makeText(context, "Registro copiado", Toast.LENGTH_SHORT).show()
+                                        cm.setPrimaryClip(
+                                            ClipData.newPlainText(
+                                                context.getString(R.string.hq_queue_copy_log_label),
+                                                detailBody
+                                            )
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.hq_queue_copy_log_toast),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Copiar registro")
+                                    Text(stringResource(R.string.hq_queue_copy_log_button))
                                 }
                             }
                         }

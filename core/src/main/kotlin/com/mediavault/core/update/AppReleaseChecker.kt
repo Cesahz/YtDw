@@ -108,17 +108,21 @@ object GitHubReleaseParser {
         return Regex("""^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$""").matches(trimmed)
     }
 
-    fun parseSingleRelease(json: String): AppReleaseInfo? {
+    fun parseSingleRelease(json: String, preferFoss: Boolean = false): AppReleaseInfo? {
         val obj = JsonMiniParser(json).parseValue() as? Map<*, *> ?: return null
-        return mapToRelease(obj)
+        return mapToRelease(obj, preferFoss = preferFoss)
     }
 
-    fun parseReleaseList(json: String, includePrereleases: Boolean): AppReleaseInfo? {
+    fun parseReleaseList(
+        json: String,
+        includePrereleases: Boolean,
+        preferFoss: Boolean = false
+    ): AppReleaseInfo? {
         val list = JsonMiniParser(json).parseValue() as? List<*> ?: return null
         val candidates = list.mapNotNull { item ->
             val obj = item as? Map<*, *> ?: return@mapNotNull null
             if (obj["draft"] == true) return@mapNotNull null
-            val release = mapToRelease(obj) ?: return@mapNotNull null
+            val release = mapToRelease(obj, preferFoss = preferFoss) ?: return@mapNotNull null
             if (!includePrereleases && release.isPrerelease) return@mapNotNull null
             release
         }
@@ -133,7 +137,8 @@ object GitHubReleaseParser {
     fun parseAtomFeed(
         xml: String,
         repoSlug: String,
-        includePrereleases: Boolean
+        includePrereleases: Boolean,
+        preferFoss: Boolean = false
     ): AppReleaseInfo? {
         val cleanSlug = repoSlug.trim()
         if (!isValidRepoSlug(cleanSlug)) return null
@@ -159,7 +164,7 @@ object GitHubReleaseParser {
                 .trim()
                 .take(400)
 
-            val apkName = "YtDw-$tag-arm64-v8a.apk"
+            val apkName = if (preferFoss) "YtDw-$tag-foss-arm64-v8a.apk" else "YtDw-$tag-arm64-v8a.apk"
             AppReleaseInfo(
                 tagName = tag,
                 version = version,
@@ -184,7 +189,7 @@ object GitHubReleaseParser {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
 
-    private fun mapToRelease(obj: Map<*, *>): AppReleaseInfo? {
+    private fun mapToRelease(obj: Map<*, *>, preferFoss: Boolean = false): AppReleaseInfo? {
         val tag = (obj["tag_name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val version = SemanticVersion.parse(tag) ?: return null
         val title = (obj["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: tag
@@ -193,9 +198,18 @@ object GitHubReleaseParser {
         val isPrerelease = (obj["prerelease"] as? Boolean) ?: (version.preRelease != null)
 
         val assets = (obj["assets"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-        val apkAssets = assets.filter { asset ->
+        val allApkAssets = assets.filter { asset ->
             val name = (asset["name"] as? String).orEmpty()
             name.endsWith(".apk", ignoreCase = true)
+        }
+        val apkAssets = if (preferFoss) {
+            allApkAssets.filter { asset ->
+                ((asset["name"] as? String).orEmpty()).contains("-foss", ignoreCase = true)
+            }
+        } else {
+            allApkAssets.filter { asset ->
+                !((asset["name"] as? String).orEmpty()).contains("-foss", ignoreCase = true)
+            }
         }
         val chosenApk = apkAssets.firstOrNull {
             ((it["name"] as? String).orEmpty()).contains("arm64", ignoreCase = true)
@@ -211,7 +225,11 @@ object GitHubReleaseParser {
         }
         val checksumsUrl = (checksumsAsset?.get("browser_download_url") as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
-        val deltaRegex = Regex("""^YtDw-delta-from-([vV]?[0-9A-Za-z._-]+)-to-[vV]?[0-9A-Za-z._-]+\.ydelta$""")
+        val deltaRegex = if (preferFoss) {
+            Regex("""^YtDw-foss-delta-from-([vV]?[0-9A-Za-z._-]+)-to-[vV]?[0-9A-Za-z._-]+\.ydelta$""")
+        } else {
+            Regex("""^YtDw-delta-from-([vV]?[0-9A-Za-z._-]+)-to-[vV]?[0-9A-Za-z._-]+\.ydelta$""")
+        }
         val deltas = assets.mapNotNull { asset ->
             val name = (asset["name"] as? String)?.trim().orEmpty()
             val match = deltaRegex.matchEntire(name) ?: return@mapNotNull null

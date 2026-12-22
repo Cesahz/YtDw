@@ -111,10 +111,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mediavault.app.R
 import com.mediavault.core.queue.DownloadTask
 import kotlin.math.roundToInt
 
@@ -166,8 +168,8 @@ fun MediaModeSegmentedSwitch(
     selectedMode: MediaMode,
     onSelectMode: (MediaMode) -> Unit,
     modifier: Modifier = Modifier,
-    audioLabel: String = "Solo Audio",
-    videoLabel: String = "Video MP4"
+    audioLabel: String = stringResource(R.string.common_mode_audio_only),
+    videoLabel: String = stringResource(R.string.common_mode_video_mp4)
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -287,7 +289,7 @@ fun SubScreenHeader(
             IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Volver",
+                    contentDescription = stringResource(R.string.common_action_back),
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -758,10 +760,16 @@ fun ActiveTransferBar(
                 totalBytes = activeTask.totalBytes,
                 isEstimatedTotal = activeTask.isEstimatedTotal
             )
-            val etaLabel = activeTask.etaSeconds?.let { " • Restante: ${formatEta(it)}" }.orEmpty()
-            val countLabel = if (activeCount > 1) "Descargando ($activeCount)" else "Descargando"
+            val etaLabel = activeTask.etaSeconds?.let {
+                " • " + stringResource(R.string.player_transfer_eta, formatEta(it))
+            }.orEmpty()
+            val countLabel = if (activeCount > 1) {
+                stringResource(R.string.player_transfer_downloading_count, activeCount)
+            } else {
+                stringResource(R.string.player_transfer_downloading)
+            }
             val compactBadge = if (isIndeterminate) {
-                activeTask.stageLabel.ifBlank { "Preparando..." }
+                activeTask.stageLabel.ifBlank { stringResource(R.string.player_transfer_preparing) }
             } else {
                 "${activeTask.progressPercent.toInt()}%"
             }
@@ -833,7 +841,7 @@ fun ActiveTransferBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = "Expandir descargas",
+                                contentDescription = stringResource(R.string.player_transfer_cd_expand),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -859,7 +867,7 @@ fun ActiveTransferBar(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = playlistPrefix + activeTask.title.ifBlank { "Obteniendo título..." },
+                                    text = playlistPrefix + activeTask.title.ifBlank { stringResource(R.string.player_transfer_fetching_title) },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -867,7 +875,7 @@ fun ActiveTransferBar(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val detailLine = if (isIndeterminate) {
-                                    activeTask.stageLabel.ifBlank { "Preparando descarga..." }
+                                    activeTask.stageLabel.ifBlank { stringResource(R.string.player_transfer_preparing_download) }
                                 } else {
                                     buildList {
                                         add("${activeTask.progressPercent.toInt()}%")
@@ -889,7 +897,7 @@ fun ActiveTransferBar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ExpandLess,
-                                    contentDescription = "Contraer descargas",
+                                    contentDescription = stringResource(R.string.player_transfer_cd_collapse),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -925,7 +933,11 @@ fun ActiveTransferBar(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (activeCount > 1) "+${activeCount - 1} tarea(s) más en cola" else "Descarga activa",
+                                text = if (activeCount > 1) {
+                                    stringResource(R.string.player_transfer_more_queued, activeCount - 1)
+                                } else {
+                                    stringResource(R.string.player_transfer_active_download)
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -935,7 +947,7 @@ fun ActiveTransferBar(
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                             ) {
                                 Text(
-                                    text = "Ver cola",
+                                    text = stringResource(R.string.player_transfer_view_queue),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -1282,7 +1294,7 @@ fun RemoteThumbnail(
         if (current != null) {
             Image(
                 bitmap = current,
-                contentDescription = "Portada",
+                contentDescription = stringResource(R.string.player_cd_cover),
                 contentScale = if (preserveOriginalAspect) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
             )
@@ -1369,7 +1381,7 @@ fun LocalMediaThumbnail(
         if (current != null) {
             Image(
                 bitmap = current,
-                contentDescription = "Portada local",
+                contentDescription = stringResource(R.string.player_cd_local_cover),
                 contentScale = if (preserveOriginalAspect) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
             )

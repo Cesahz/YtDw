@@ -1,0 +1,6 @@
+v1.0.0-rc.1 (Candidata de lanzamiento 1):
+- Nueva variante FOSS pura sin dependencias de Google Play Services.
+- Selección OTA y de parches delta consciente de la variante para que FOSS nunca descargue APKs con GMS.
+- Verificación en CI que comprueba cero referencias GMS en el DEX de la compilación FOSS.
+- Interfaz bilingüe completa en inglés y español (EN/ES).
+- Metadatos de Fastlane agregados para en-US y es-ES.

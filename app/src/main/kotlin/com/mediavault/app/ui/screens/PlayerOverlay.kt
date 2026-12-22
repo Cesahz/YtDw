@@ -151,6 +151,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -188,6 +189,8 @@ import com.mediavault.app.ui.components.rememberAmbientFrameDelayMs
 import com.mediavault.app.ui.components.rememberIsAppForegroundOrWindowVisible
 import com.mediavault.app.ui.components.rememberIsPowerSaveMode
 import com.mediavault.app.ui.theme.StatusError
+import com.mediavault.app.ui.theme.localizedLabel
+import com.mediavault.app.ui.theme.localizedSubtitle
 import com.mediavault.core.model.AudioBitrate
 import com.mediavault.core.model.AudioFormat
 import com.mediavault.core.model.ClipRange
@@ -317,9 +320,11 @@ fun MiniPlayerBar(
                             )
                             Text(
                                 text = if (playerState.isResolvingStream) {
-                                    "Cargando stream..."
+                                    stringResource(R.string.player_loading_stream)
                                 } else {
-                                    track.subtitle.ifBlank { if (track.isLocal) "Bóveda local" else "YouTube" }
+                                    track.subtitle.ifBlank {
+                                        if (track.isLocal) stringResource(R.string.player_local_vault) else stringResource(R.string.player_source_youtube)
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -340,7 +345,11 @@ fun MiniPlayerBar(
                             IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
                                 Icon(
                                     imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
+                                    contentDescription = if (playerState.isPlaying) {
+                                        stringResource(R.string.player_cd_pause)
+                                    } else {
+                                        stringResource(R.string.player_cd_play)
+                                    },
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -350,7 +359,7 @@ fun MiniPlayerBar(
                             IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = "Siguiente",
+                                    contentDescription = stringResource(R.string.player_cd_next),
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -359,7 +368,7 @@ fun MiniPlayerBar(
                         IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Cerrar reproductor",
+                                contentDescription = stringResource(R.string.player_cd_close),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -623,13 +632,13 @@ fun PlayerOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Cola de reproducción (${ordered.size})",
+                        text = stringResource(R.string.player_queue_title_count, ordered.size),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Arrastra para ordenar",
+                        text = stringResource(R.string.player_queue_drag_hint),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -677,7 +686,7 @@ fun PlayerOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Calidad de reproducción",
+                    text = stringResource(R.string.player_quality_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -711,18 +720,18 @@ fun PlayerOverlay(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${height}p" + when (height) {
-                                    1080 -> " • Full HD"
-                                    720 -> " • HD (recomendada)"
-                                    480 -> " • Estándar"
-                                    else -> " • Ahorro de datos"
+                                text = when (height) {
+                                    1080 -> stringResource(R.string.player_quality_label_full_hd, height)
+                                    720 -> stringResource(R.string.player_quality_label_hd, height)
+                                    480 -> stringResource(R.string.player_quality_label_sd, height)
+                                    else -> stringResource(R.string.player_quality_label_saver, height)
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             if (selected) {
                                 Text(
-                                    text = "Activa",
+                                    text = stringResource(R.string.player_status_active_f),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -1156,7 +1165,7 @@ private fun YouTubeStyleVideoStage(
                                 IconButton(onClick = onCollapse) {
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Minimizar",
+                                        contentDescription = stringResource(R.string.player_cd_minimize),
                                         tint = Color.White,
                                         modifier = Modifier.size(28.dp)
                                     )
@@ -1184,7 +1193,7 @@ private fun YouTubeStyleVideoStage(
                                     IconButton(onClick = { onToggleFullscreen(false) }) {
                                         Icon(
                                             imageVector = Icons.Rounded.FullscreenExit,
-                                            contentDescription = "Salir de pantalla completa",
+                                            contentDescription = stringResource(R.string.player_cd_fullscreen_exit),
                                             tint = Color.White
                                         )
                                     }
@@ -1193,7 +1202,7 @@ private fun YouTubeStyleVideoStage(
                                         IconButton(onClick = onOpenOfflineOptions) {
                                             Icon(
                                                 imageVector = Icons.Rounded.MoreVert,
-                                                contentDescription = "Más opciones de pista",
+                                                contentDescription = stringResource(R.string.player_cd_more_options),
                                                 tint = Color.White
                                             )
                                         }
@@ -1201,7 +1210,7 @@ private fun YouTubeStyleVideoStage(
                                     IconButton(onClick = onClose) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Cerrar reproductor",
+                                            contentDescription = stringResource(R.string.player_cd_close),
                                             tint = Color.White
                                         )
                                     }
@@ -1227,7 +1236,7 @@ private fun YouTubeStyleVideoStage(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Replay10,
-                                        contentDescription = "Retroceder 10 segundos",
+                                        contentDescription = stringResource(R.string.player_cd_replay_10),
                                         tint = Color.White,
                                         modifier = Modifier.size(if (isFullscreen) 38.dp else 32.dp)
                                     )
@@ -1250,7 +1259,11 @@ private fun YouTubeStyleVideoStage(
                                         } else {
                                             Icon(
                                                 imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
+                                                contentDescription = if (playerState.isPlaying) {
+                                                    stringResource(R.string.player_cd_pause)
+                                                } else {
+                                                    stringResource(R.string.player_cd_play)
+                                                },
                                                 tint = Color.White,
                                                 modifier = Modifier.size(36.dp)
                                             )
@@ -1264,7 +1277,7 @@ private fun YouTubeStyleVideoStage(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Forward10,
-                                        contentDescription = "Adelantar 10 segundos",
+                                        contentDescription = stringResource(R.string.player_cd_forward_10),
                                         tint = Color.White,
                                         modifier = Modifier.size(if (isFullscreen) 38.dp else 32.dp)
                                     )
@@ -1307,7 +1320,7 @@ private fun YouTubeStyleVideoStage(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Fullscreen,
-                                        contentDescription = "Pantalla completa",
+                                        contentDescription = stringResource(R.string.player_cd_fullscreen),
                                         tint = Color.White
                                     )
                                 }
@@ -1381,9 +1394,11 @@ private fun YouTubeStyleVideoStage(
                     )
                     Text(
                         text = if (playerState.isResolvingStream) {
-                            "Conectando con el stream..."
+                            stringResource(R.string.player_connecting_stream)
                         } else {
-                            track.subtitle.ifBlank { if (track.isLocal) "Bóveda local" else "YouTube" }
+                            track.subtitle.ifBlank {
+                                if (track.isLocal) stringResource(R.string.player_local_vault) else stringResource(R.string.player_source_youtube)
+                            }
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1414,7 +1429,7 @@ private fun YouTubeStyleVideoStage(
                                 TextButton(onClick = onRetryStream) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Reintentar")
+                                    Text(stringResource(R.string.common_action_retry))
                                 }
                             }
                         }
@@ -1430,25 +1445,25 @@ private fun YouTubeStyleVideoStage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             SubtlePlayerActionPill(
-                                label = "Solo audio",
+                                label = stringResource(R.string.common_mode_audio_only),
                                 icon = Icons.Rounded.Headphones,
                                 onClick = onSwitchToAudioOnly
                             )
                             if (playerState.availableVideoQualities.isNotEmpty()) {
                                 SubtlePlayerActionPill(
-                                    label = "Calidad ${playerState.selectedVideoHeight}p",
+                                    label = stringResource(R.string.player_pill_quality, playerState.selectedVideoHeight),
                                     icon = Icons.Rounded.HighQuality,
                                     onClick = onOpenQualitySheet
                                 )
                             }
                             SubtlePlayerActionPill(
-                                label = "Descargar",
+                                label = stringResource(R.string.player_pill_download),
                                 icon = Icons.Rounded.Download,
                                 iconTint = MaterialTheme.colorScheme.primary,
                                 onClick = onOpenDownloadSheet
                             )
                             SubtlePlayerActionPill(
-                                label = "Recortar clip",
+                                label = stringResource(R.string.player_pill_trim_clip),
                                 icon = Icons.Rounded.ContentCut,
                                 onClick = onOpenClipTrimmer
                             )
@@ -1466,7 +1481,7 @@ private fun YouTubeStyleVideoStage(
                                 onClick = onOpenSleepTimerSheet
                             )
                             SubtlePlayerActionPill(
-                                label = "Velocidad ${formatSpeedLabel(playerState.playbackSpeed)}",
+                                label = stringResource(R.string.player_pill_speed, formatSpeedLabel(playerState.playbackSpeed)),
                                 icon = Icons.Rounded.Speed,
                                 iconTint = if (playerState.playbackSpeed != 1.0f) {
                                     MaterialTheme.colorScheme.primary
@@ -1485,7 +1500,7 @@ private fun YouTubeStyleVideoStage(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "A continuación",
+                        text = stringResource(R.string.player_up_next),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1522,7 +1537,11 @@ private fun YouTubeStyleVideoStage(
                     ) {
                         if (orderedQueue.size > 1) {
                             SubtlePlayerActionPill(
-                                label = if (playerState.queueState.shuffleEnabled) "Aleatorio: Sí" else "Aleatorio",
+                                label = if (playerState.queueState.shuffleEnabled) {
+                                    stringResource(R.string.player_pill_shuffle_on)
+                                } else {
+                                    stringResource(R.string.player_pill_shuffle_off)
+                                },
                                 icon = Icons.Rounded.Shuffle,
                                 iconTint = if (playerState.queueState.shuffleEnabled) {
                                     MaterialTheme.colorScheme.primary
@@ -1533,9 +1552,9 @@ private fun YouTubeStyleVideoStage(
                             )
                         }
                         val repeatLabel = when (playerState.queueState.repeatMode) {
-                            RepeatMode.OFF -> "Repetir: No"
-                            RepeatMode.ALL -> "Repetir: Todo"
-                            RepeatMode.ONE -> "Repetir: Uno"
+                            RepeatMode.OFF -> stringResource(R.string.player_pill_repeat_off)
+                            RepeatMode.ALL -> stringResource(R.string.player_pill_repeat_all)
+                            RepeatMode.ONE -> stringResource(R.string.player_pill_repeat_one)
                         }
                         SubtlePlayerActionPill(
                             label = repeatLabel,
@@ -1552,7 +1571,7 @@ private fun YouTubeStyleVideoStage(
                             onClick = onCycleRepeat
                         )
                         SubtlePlayerActionPill(
-                            label = "Recortar clip",
+                            label = stringResource(R.string.player_pill_trim_clip),
                             icon = Icons.Rounded.ContentCut,
                             onClick = onOpenClipTrimmer
                         )
@@ -1570,7 +1589,7 @@ private fun YouTubeStyleVideoStage(
                             onClick = onOpenSleepTimerSheet
                         )
                         SubtlePlayerActionPill(
-                            label = "Velocidad ${formatSpeedLabel(playerState.playbackSpeed)}",
+                            label = stringResource(R.string.player_pill_speed, formatSpeedLabel(playerState.playbackSpeed)),
                             icon = Icons.Rounded.Speed,
                             iconTint = if (playerState.playbackSpeed != 1.0f) {
                                 MaterialTheme.colorScheme.primary
@@ -1580,7 +1599,7 @@ private fun YouTubeStyleVideoStage(
                             onClick = onOpenSpeedSheet
                         )
                         SubtlePlayerActionPill(
-                            label = "Opciones",
+                            label = stringResource(R.string.player_pill_options),
                             icon = Icons.Rounded.MoreVert,
                             onClick = onOpenOfflineOptions
                         )
@@ -1594,14 +1613,14 @@ private fun YouTubeStyleVideoStage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Cola de reproducción (${orderedQueue.size})",
+                            text = stringResource(R.string.player_queue_title_count, orderedQueue.size),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         if (orderedQueue.size > 1) {
                             Text(
-                                text = "Arrastra para ordenar",
+                                text = stringResource(R.string.player_queue_drag_hint),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1759,7 +1778,7 @@ private fun AudioMusicPlayerStage(
                     IconButton(onClick = onCollapse) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Minimizar",
+                            contentDescription = stringResource(R.string.player_cd_minimize),
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(30.dp)
                         )
@@ -1767,7 +1786,11 @@ private fun AudioMusicPlayerStage(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (track.isLocal) "REPRODUCIENDO DESDE BÓVEDA" else "SOLO AUDIO EN LÍNEA",
+                            text = if (track.isLocal) {
+                                stringResource(R.string.player_stage_playing_vault)
+                            } else {
+                                stringResource(R.string.player_stage_online_audio)
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium
@@ -1786,7 +1809,11 @@ private fun AudioMusicPlayerStage(
                         IconButton(onClick = { showLyricsView = !showLyricsView }) {
                             Icon(
                                 imageVector = Icons.Rounded.Lyrics,
-                                contentDescription = if (showLyricsView) "Ver portada" else "Ver letras",
+                                contentDescription = if (showLyricsView) {
+                                    stringResource(R.string.player_cd_show_cover)
+                                } else {
+                                    stringResource(R.string.player_cd_show_lyrics)
+                                },
                                 tint = if (showLyricsView) {
                                     coverAccent ?: MaterialTheme.colorScheme.primary
                                 } else {
@@ -1811,13 +1838,13 @@ private fun AudioMusicPlayerStage(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Bedtime,
-                                        contentDescription = "Temporizador de apagado",
+                                        contentDescription = stringResource(R.string.player_cd_sleep_timer),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = when (playerState.sleepTimer.mode) {
-                                            SleepTimerMode.END_OF_TRACK -> "Fin"
+                                            SleepTimerMode.END_OF_TRACK -> stringResource(R.string.player_sleep_chip_end)
                                             SleepTimerMode.COUNTDOWN -> formatEta(
                                                 rememberLiveSleepSeconds(playerState.sleepTimer, sleepTimerRemainingSecondsFlow)
                                             )
@@ -1833,7 +1860,7 @@ private fun AudioMusicPlayerStage(
                             IconButton(onClick = onOpenSleepTimerSheet) {
                                 Icon(
                                     imageVector = Icons.Rounded.Bedtime,
-                                    contentDescription = "Temporizador de apagado",
+                                    contentDescription = stringResource(R.string.player_cd_sleep_timer),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(22.dp)
                                 )
@@ -1843,7 +1870,7 @@ private fun AudioMusicPlayerStage(
                             IconButton(onClick = onOpenOfflineOptions) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Más opciones de pista",
+                                    contentDescription = stringResource(R.string.player_cd_more_options),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -1851,7 +1878,7 @@ private fun AudioMusicPlayerStage(
                         IconButton(onClick = onClose) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Cerrar reproductor",
+                                contentDescription = stringResource(R.string.player_cd_close),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -1994,7 +2021,7 @@ private fun AudioMusicPlayerStage(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         title = {
                             Text(
-                                text = "Editar o pegar letra",
+                                text = stringResource(R.string.player_lyrics_edit_title),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -2002,7 +2029,7 @@ private fun AudioMusicPlayerStage(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Compatible con texto plano o formato sincronizado .lrc ([mm:ss.xx] línea). Se guarda en caché sin conexión.",
+                                    text = stringResource(R.string.player_lyrics_edit_help),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2012,7 +2039,7 @@ private fun AudioMusicPlayerStage(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(220.dp),
-                                    placeholder = { Text("[00:12.00] Escribe o pega la letra aquí...") }
+                                    placeholder = { Text(stringResource(R.string.player_lyrics_edit_placeholder)) }
                                 )
                             }
                         },
@@ -2023,12 +2050,12 @@ private fun AudioMusicPlayerStage(
                                     onSaveManualLyrics(editLyricsDraft)
                                 }
                             ) {
-                                Text("Guardar")
+                                Text(stringResource(R.string.common_action_save))
                             }
                         },
                         dismissButton = {
                             TextButton(onClick = { showEditLyricsDialog = false }) {
-                                Text("Cancelar")
+                                Text(stringResource(R.string.common_action_cancel))
                             }
                         }
                     )
@@ -2052,7 +2079,7 @@ private fun AudioMusicPlayerStage(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (playerState.isResolvingStream) "Conectando audio..." else track.subtitle,
+                            text = if (playerState.isResolvingStream) stringResource(R.string.player_connecting_audio) else track.subtitle,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Start,
@@ -2075,7 +2102,11 @@ private fun AudioMusicPlayerStage(
                             ) {
                                 Icon(
                                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = if (isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
+                                    contentDescription = if (isFavorite) {
+                                        stringResource(R.string.player_cd_favorite_remove)
+                                    } else {
+                                        stringResource(R.string.player_cd_favorite_add)
+                                    },
                                     tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(24.dp)
                                 )
@@ -2105,7 +2136,7 @@ private fun AudioMusicPlayerStage(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = "Ecualizador y velocidad",
+                                    contentDescription = stringResource(R.string.player_cd_eq_speed),
                                     tint = if (audioToolsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -2134,7 +2165,7 @@ private fun AudioMusicPlayerStage(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                        contentDescription = "Cola de reproducción",
+                                        contentDescription = stringResource(R.string.player_cd_queue),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -2160,18 +2191,18 @@ private fun AudioMusicPlayerStage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         SubtlePlayerActionPill(
-                            label = "Ver video",
+                            label = stringResource(R.string.player_pill_watch_video),
                             icon = Icons.Rounded.VideoFile,
                             onClick = onSwitchToVideo
                         )
                         SubtlePlayerActionPill(
-                            label = "Descargar",
+                            label = stringResource(R.string.player_pill_download),
                             icon = Icons.Rounded.Download,
                             iconTint = MaterialTheme.colorScheme.primary,
                             onClick = onOpenDownloadSheet
                         )
                         SubtlePlayerActionPill(
-                            label = "Recortar clip",
+                            label = stringResource(R.string.player_pill_trim_clip),
                             icon = Icons.Rounded.ContentCut,
                             onClick = onOpenClipTrimmer
                         )
@@ -2195,7 +2226,7 @@ private fun AudioMusicPlayerStage(
                                 color = StatusError,
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = onRetryStream) { Text("Reintentar") }
+                            TextButton(onClick = onRetryStream) { Text(stringResource(R.string.common_action_retry)) }
                         }
                     }
                 }
@@ -2221,7 +2252,7 @@ private fun AudioMusicPlayerStage(
                         IconButton(onClick = onToggleShuffle, enabled = hasPlaylistControls) {
                             Icon(
                                 imageVector = Icons.Rounded.Shuffle,
-                                contentDescription = "Modo aleatorio",
+                                contentDescription = stringResource(R.string.player_cd_shuffle),
                                 tint = if (playerState.queueState.shuffleEnabled && hasPlaylistControls) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -2232,7 +2263,7 @@ private fun AudioMusicPlayerStage(
                         IconButton(onClick = onPrevious) {
                             Icon(
                                 imageVector = Icons.Rounded.SkipPrevious,
-                                contentDescription = "Anterior",
+                                contentDescription = stringResource(R.string.player_cd_previous),
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(38.dp)
                             )
@@ -2241,7 +2272,7 @@ private fun AudioMusicPlayerStage(
                         IconButton(onClick = { onSeekBy(-10_000L) }) {
                             Icon(
                                 imageVector = Icons.Rounded.Replay10,
-                                contentDescription = "Retroceder 10 segundos",
+                                contentDescription = stringResource(R.string.player_cd_replay_10),
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(34.dp)
                             )
@@ -2267,7 +2298,11 @@ private fun AudioMusicPlayerStage(
                             } else {
                                 Icon(
                                     imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (playerState.isPlaying) "Pausar" else "Reproducir",
+                                    contentDescription = if (playerState.isPlaying) {
+                                        stringResource(R.string.player_cd_pause)
+                                    } else {
+                                        stringResource(R.string.player_cd_play)
+                                    },
                                     tint = MaterialTheme.colorScheme.background,
                                     modifier = Modifier.size(38.dp)
                                 )
@@ -2279,7 +2314,7 @@ private fun AudioMusicPlayerStage(
                         IconButton(onClick = onNext, enabled = playerState.queueState.hasNext) {
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "Siguiente",
+                                contentDescription = stringResource(R.string.player_cd_next),
                                 tint = if (playerState.queueState.hasNext) {
                                     MaterialTheme.colorScheme.onSurface
                                 } else {
@@ -2292,7 +2327,7 @@ private fun AudioMusicPlayerStage(
                             val repeatMode = playerState.queueState.repeatMode
                             Icon(
                                 imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                contentDescription = "Repetición",
+                                contentDescription = stringResource(R.string.player_cd_repeat),
                                 tint = if (repeatMode != RepeatMode.OFF) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -2304,7 +2339,7 @@ private fun AudioMusicPlayerStage(
                         IconButton(onClick = { onSeekBy(10_000L) }) {
                             Icon(
                                 imageVector = Icons.Rounded.Forward10,
-                                contentDescription = "Adelantar 10 segundos",
+                                contentDescription = stringResource(R.string.player_cd_forward_10),
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(34.dp)
                             )
@@ -2313,7 +2348,7 @@ private fun AudioMusicPlayerStage(
                             IconButton(onClick = { onPlayRelatedVideo(playerState.relatedVideos.first()) }) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = "Siguiente relacionado",
+                                    contentDescription = stringResource(R.string.player_cd_next_related),
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(34.dp)
                                 )
@@ -2363,7 +2398,11 @@ private fun DoubleTapSeekOverlay(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = if (isBack) "-${accumulatedSeconds} s" else "+${accumulatedSeconds} s",
+                        text = if (isBack) {
+                            stringResource(R.string.player_seek_back_seconds, accumulatedSeconds)
+                        } else {
+                            stringResource(R.string.player_seek_forward_seconds, accumulatedSeconds)
+                        },
                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -2500,7 +2539,7 @@ private fun PlayerDownloadOptionsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Guardar en Bóveda",
+                text = stringResource(R.string.player_download_sheet_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -2521,7 +2560,7 @@ private fun PlayerDownloadOptionsSheet(
 
             if (localConfig.mode == MediaMode.AUDIO) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Formato", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.player_download_format), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     ChipRow(
                         items = AudioFormat.entries,
                         selected = localConfig.audioFormat,
@@ -2530,7 +2569,7 @@ private fun PlayerDownloadOptionsSheet(
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Calidad de audio", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.player_download_audio_quality), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     ChipRow(
                         items = AudioBitrate.entries,
                         selected = localConfig.audioBitrate,
@@ -2540,11 +2579,12 @@ private fun PlayerDownloadOptionsSheet(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Resolución", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(stringResource(R.string.player_download_resolution), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    val maxQualityLabel = stringResource(R.string.common_quality_max)
                     ChipRow(
                         items = VideoQuality.entries,
                         selected = localConfig.videoQuality,
-                        labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: "Máxima" },
+                        labelOf = { q -> q.maxHeight?.let { "${it}p" } ?: maxQualityLabel },
                         onSelect = { localConfig = localConfig.copy(videoQuality = it) }
                     )
                 }
@@ -2561,11 +2601,17 @@ private fun PlayerDownloadOptionsSheet(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
-                        Text("Carpeta", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(stringResource(R.string.player_download_folder), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     }
                     TextButton(onClick = { showCreateFolderDialog = !showCreateFolderDialog }) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(if (showCreateFolderDialog) "Cerrar" else "Nueva")
+                        Text(
+                            if (showCreateFolderDialog) {
+                                stringResource(R.string.common_action_close)
+                            } else {
+                                stringResource(R.string.player_action_new_feminine)
+                            }
+                        )
                     }
                 }
                 AnimatedVisibility(visible = showCreateFolderDialog) {
@@ -2580,7 +2626,7 @@ private fun PlayerDownloadOptionsSheet(
                             value = newFolderName,
                             onValueChange = { newFolderName = it },
                             singleLine = true,
-                            placeholder = { Text("Nombre de la nueva carpeta") },
+                            placeholder = { Text(stringResource(R.string.player_download_new_folder_hint)) },
                             modifier = Modifier.weight(1f)
                         )
                         FilledTonalButton(
@@ -2596,7 +2642,7 @@ private fun PlayerDownloadOptionsSheet(
                             },
                             enabled = newFolderName.trim().isNotEmpty()
                         ) {
-                            Text("Crear")
+                            Text(stringResource(R.string.common_action_create))
                         }
                     }
                 }
@@ -2604,10 +2650,11 @@ private fun PlayerDownloadOptionsSheet(
                 val folderOptions = remember(foldersForMode, extraForMode) {
                     (listOf<String?>(null) + (foldersForMode.map { it.name } + extraForMode).distinct())
                 }
+                val autoLabel = stringResource(R.string.common_mode_auto)
                 ChipRow(
                     items = folderOptions,
                     selected = localConfig.customFolder,
-                    labelOf = { it ?: "Automático" },
+                    labelOf = { it ?: autoLabel },
                     onSelect = { localConfig = localConfig.copy(customFolder = it) }
                 )
             }
@@ -2619,7 +2666,7 @@ private fun PlayerDownloadOptionsSheet(
             ) {
                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Descargar ahora")
+                Text(stringResource(R.string.player_download_now))
             }
 
             OutlinedButton(
@@ -2628,7 +2675,7 @@ private fun PlayerDownloadOptionsSheet(
             ) {
                 Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Recortar solo un clip")
+                Text(stringResource(R.string.player_download_clip_only))
             }
         }
     }
@@ -2932,7 +2979,7 @@ private fun ReorderableQueueRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DragHandle,
-                    contentDescription = "Arrastrar para reordenar",
+                    contentDescription = stringResource(R.string.player_cd_drag_reorder),
                     tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -2958,7 +3005,7 @@ private fun ReorderableQueueRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isCurrent) "Reproduciendo ahora • ${track.subtitle}" else track.subtitle,
+                    text = if (isCurrent) stringResource(R.string.player_queue_now_playing, track.subtitle) else track.subtitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -2972,7 +3019,7 @@ private fun ReorderableQueueRow(
                         IconButton(onClick = onMoveUp, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = "Subir en la cola",
+                                contentDescription = stringResource(R.string.player_cd_move_up),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2982,7 +3029,7 @@ private fun ReorderableQueueRow(
                         IconButton(onClick = onMoveDown, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Bajar en la cola",
+                                contentDescription = stringResource(R.string.player_cd_move_down),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -3011,9 +3058,12 @@ private fun sleepTimerCompactLabel(
     state: SleepTimerState,
     sleepTimerRemainingSecondsFlow: StateFlow<Long>? = null
 ): String = when (state.mode) {
-    SleepTimerMode.OFF -> "Temporizador"
-    SleepTimerMode.END_OF_TRACK -> "Fin de pista"
-    SleepTimerMode.COUNTDOWN -> "Apagado ${formatEta(rememberLiveSleepSeconds(state, sleepTimerRemainingSecondsFlow))}"
+    SleepTimerMode.OFF -> stringResource(R.string.player_sleep_compact_off)
+    SleepTimerMode.END_OF_TRACK -> stringResource(R.string.player_sleep_compact_end)
+    SleepTimerMode.COUNTDOWN -> stringResource(
+        R.string.player_sleep_compact_countdown,
+        formatEta(rememberLiveSleepSeconds(state, sleepTimerRemainingSecondsFlow))
+    )
 }
 
 @Composable
@@ -3227,16 +3277,16 @@ private fun SleepTimerBottomSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Temporizador de apagado",
+                        text = stringResource(R.string.player_sleep_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = when (sleepTimer.mode) {
-                            SleepTimerMode.OFF -> "Pausa automática con desvanecimiento suave de audio"
-                            SleepTimerMode.END_OF_TRACK -> "Activo • Se pausará al finalizar esta pista"
-                            SleepTimerMode.COUNTDOWN -> "Activo • Se pausará en ${formatEta(liveSeconds)}"
+                            SleepTimerMode.OFF -> stringResource(R.string.player_sleep_status_off)
+                            SleepTimerMode.END_OF_TRACK -> stringResource(R.string.player_sleep_status_end)
+                            SleepTimerMode.COUNTDOWN -> stringResource(R.string.player_sleep_status_countdown, formatEta(liveSeconds))
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = if (sleepTimer.isActive) {
@@ -3260,7 +3310,7 @@ private fun SleepTimerBottomSheet(
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("+5 min")
+                            Text(stringResource(R.string.player_sleep_extend_5))
                         }
                     }
                     FilledTonalButton(
@@ -3273,7 +3323,7 @@ private fun SleepTimerBottomSheet(
                     ) {
                         Icon(Icons.Rounded.TimerOff, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Desactivar")
+                        Text(stringResource(R.string.player_sleep_disable))
                     }
                 }
             }
@@ -3313,14 +3363,14 @@ private fun SleepTimerBottomSheet(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Al finalizar esta pista",
+                            text = stringResource(R.string.player_sleep_end_of_track),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     if (endSelected) {
                         Text(
-                            text = "Activo",
+                            text = stringResource(R.string.player_status_active_m),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -3348,7 +3398,7 @@ private fun SleepTimerBottomSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "$mins min",
+                                    text = stringResource(R.string.player_sleep_minutes, mins),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -3368,7 +3418,7 @@ private fun SleepTimerBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Personalizado",
+                    text = stringResource(R.string.player_sleep_custom),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -3380,10 +3430,10 @@ private fun SleepTimerBottomSheet(
                         onClick = { customMinutes = (customMinutes - 5).coerceAtLeast(1) },
                         modifier = Modifier.size(34.dp)
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Restar 5 minutos")
+                        Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.player_sleep_cd_minus_5))
                     }
                     Text(
-                        text = "$customMinutes min",
+                        text = stringResource(R.string.player_sleep_minutes, customMinutes),
                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -3392,13 +3442,13 @@ private fun SleepTimerBottomSheet(
                         onClick = { customMinutes = (customMinutes + 5).coerceAtMost(240) },
                         modifier = Modifier.size(34.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Sumar 5 minutos")
+                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.player_sleep_cd_plus_5))
                     }
                     Button(
                         onClick = { onSelectMinutes(customMinutes) },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
-                        Text("Activar")
+                        Text(stringResource(R.string.player_sleep_enable))
                     }
                 }
             }
@@ -3453,7 +3503,7 @@ private fun AudioToolsBottomSheet(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Audio y ecualizador",
+                        text = stringResource(R.string.player_audio_tools_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -3464,7 +3514,7 @@ private fun AudioToolsBottomSheet(
             item(key = "audio_speed_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Velocidad de reproducción",
+                        text = stringResource(R.string.player_playback_speed_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -3481,15 +3531,19 @@ private fun AudioToolsBottomSheet(
             item(key = "audio_crossfade_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Transición suave entre pistas",
+                        text = stringResource(R.string.player_crossfade_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    val crossfadeOffLabel = stringResource(R.string.player_crossfade_off)
+                    val crossfadeLabels = CROSSFADE_OPTIONS.associateWith { sec ->
+                        if (sec == 0) crossfadeOffLabel else stringResource(R.string.player_crossfade_seconds, sec)
+                    }
                     ChipRow(
                         items = CROSSFADE_OPTIONS,
                         selected = CROSSFADE_OPTIONS.minByOrNull { kotlin.math.abs(it - crossfadeSeconds) } ?: 0,
-                        labelOf = { if (it == 0) "Desactivado" else "${it} s" },
+                        labelOf = { crossfadeLabels[it] ?: crossfadeOffLabel },
                         onSelect = onSelectCrossfadeSeconds
                     )
                 }
@@ -3504,7 +3558,7 @@ private fun AudioToolsBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Ecualizador integrado",
+                        text = stringResource(R.string.player_eq_builtin_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -3514,7 +3568,7 @@ private fun AudioToolsBottomSheet(
                     ) {
                         Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("EQ del sistema")
+                        Text(stringResource(R.string.player_eq_system))
                     }
                 }
             }
@@ -3545,20 +3599,20 @@ private fun AudioToolsBottomSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = preset.label,
+                                text = preset.localizedLabel(),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = preset.subtitle,
+                                text = preset.localizedSubtitle(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         if (selected) {
                             Text(
-                                text = "Activo",
+                                text = stringResource(R.string.player_status_active_m),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -3590,7 +3644,7 @@ private fun VideoSpeedBottomSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Velocidad de reproducción",
+                text = stringResource(R.string.player_playback_speed_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -3621,13 +3675,13 @@ private fun VideoSpeedBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (speed == 1.0f) "1x • Normal" else formatSpeedLabel(speed),
+                            text = if (speed == 1.0f) stringResource(R.string.player_speed_normal) else formatSpeedLabel(speed),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         if (selected) {
                             Text(
-                                text = "Activa",
+                                text = stringResource(R.string.player_status_active_f),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -3705,9 +3759,9 @@ private fun OfflineTrackOptionsSheet(
             )
             Text(
                 text = when {
-                    track.isEphemeral -> "Reproducción externa (sin guardar en Bóveda)"
-                    !track.folderName.isNullOrBlank() -> "Carpeta actual: ${track.folderName}"
-                    else -> "Bóveda local"
+                    track.isEphemeral -> stringResource(R.string.player_offline_external_subtitle)
+                    !track.folderName.isNullOrBlank() -> stringResource(R.string.player_offline_current_folder, track.folderName!!)
+                    else -> stringResource(R.string.player_local_vault)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -3720,16 +3774,20 @@ private fun OfflineTrackOptionsSheet(
 
             if (track.isEphemeral) {
                 SheetActionRow(
-                    title = "Guardar en Bóveda",
-                    subtitle = "Copia este archivo a tu Bóveda (carpeta General) para conservarlo",
+                    title = stringResource(R.string.player_download_sheet_title),
+                    subtitle = stringResource(R.string.player_offline_save_vault_subtitle),
                     icon = Icons.Rounded.Download,
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = onSaveEphemeralToVault
                 )
             } else {
                 SheetActionRow(
-                    title = if (isFavorite) "Quitar de Favoritas" else "Añadir a Favoritas",
-                    subtitle = "Sin duplicar el archivo en disco",
+                    title = if (isFavorite) {
+                        stringResource(R.string.player_cd_favorite_remove)
+                    } else {
+                        stringResource(R.string.player_cd_favorite_add)
+                    },
+                    subtitle = stringResource(R.string.player_offline_favorite_subtitle),
                     icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     onClick = {
@@ -3739,8 +3797,8 @@ private fun OfflineTrackOptionsSheet(
                 )
 
                 SheetActionRow(
-                    title = "Añadir a playlist",
-                    subtitle = "Incluir en varias playlists sin copiar el archivo",
+                    title = stringResource(R.string.player_offline_add_playlist),
+                    subtitle = stringResource(R.string.player_offline_add_playlist_subtitle),
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     onClick = { showPlaylistPicker = !showPlaylistPicker }
                 )
@@ -3764,13 +3822,19 @@ private fun OfflineTrackOptionsSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Elegir playlist virtual",
+                                    text = stringResource(R.string.player_offline_pick_playlist),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 TextButton(onClick = { showCreatePlaylist = !showCreatePlaylist }) {
                                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(if (showCreatePlaylist) "Cerrar" else "Nueva")
+                                    Text(
+                                        if (showCreatePlaylist) {
+                                            stringResource(R.string.common_action_close)
+                                        } else {
+                                            stringResource(R.string.player_action_new_feminine)
+                                        }
+                                    )
                                 }
                             }
                             AnimatedVisibility(visible = showCreatePlaylist) {
@@ -3783,7 +3847,7 @@ private fun OfflineTrackOptionsSheet(
                                         value = newPlaylistName,
                                         onValueChange = { newPlaylistName = it },
                                         singleLine = true,
-                                        placeholder = { Text("Nombre de la playlist") },
+                                        placeholder = { Text(stringResource(R.string.player_offline_playlist_name_hint)) },
                                         modifier = Modifier.weight(1f)
                                     )
                                     FilledTonalButton(
@@ -3797,13 +3861,13 @@ private fun OfflineTrackOptionsSheet(
                                         },
                                         enabled = newPlaylistName.trim().isNotEmpty()
                                     ) {
-                                        Text("Crear")
+                                        Text(stringResource(R.string.common_action_create))
                                     }
                                 }
                             }
                             if (playlists.isEmpty()) {
                                 Text(
-                                    text = "Crea tu primera playlist virtual arriba.",
+                                    text = stringResource(R.string.player_offline_empty_playlists),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -3821,8 +3885,8 @@ private fun OfflineTrackOptionsSheet(
 
                 if (!track.isVideo) {
                     SheetActionRow(
-                        title = "Cambiar versión",
-                        subtitle = "Buscar, preescuchar y reemplazar el audio sin perder tus playlists",
+                        title = stringResource(R.string.player_offline_change_version),
+                        subtitle = stringResource(R.string.player_offline_change_version_subtitle),
                         icon = Icons.Rounded.SwapHoriz,
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = onChangeVersion
@@ -3830,16 +3894,16 @@ private fun OfflineTrackOptionsSheet(
                 }
 
                 SheetActionRow(
-                    title = "Recortar clip",
-                    subtitle = "Abrir editor visual sin tapar la vista previa",
+                    title = stringResource(R.string.player_pill_trim_clip),
+                    subtitle = stringResource(R.string.player_offline_trim_subtitle),
                     icon = Icons.Rounded.ContentCut,
                     onClick = onOpenClipTrimmer
                 )
             }
 
             SheetActionRow(
-                title = "Compartir archivo",
-                subtitle = "Enviar pista a otras aplicaciones",
+                title = stringResource(R.string.player_offline_share),
+                subtitle = stringResource(R.string.player_offline_share_subtitle),
                 icon = Icons.Rounded.Share,
                 onClick = {
                     onDismiss()
@@ -3849,8 +3913,10 @@ private fun OfflineTrackOptionsSheet(
 
             if (!track.isEphemeral) {
                 SheetActionRow(
-                    title = "Mover a otra carpeta",
-                    subtitle = track.folderName?.takeIf { it.isNotBlank() }?.let { "Actual: $it" } ?: "Elegir carpeta destino",
+                    title = stringResource(R.string.player_offline_move),
+                    subtitle = track.folderName?.takeIf { it.isNotBlank() }?.let {
+                        stringResource(R.string.player_offline_move_current, it)
+                    } ?: stringResource(R.string.player_offline_move_pick_subtitle),
                     icon = Icons.AutoMirrored.Rounded.DriveFileMove,
                     onClick = { showMovePicker = !showMovePicker }
                 )
@@ -3874,13 +3940,19 @@ private fun OfflineTrackOptionsSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Selecciona carpeta destino",
+                                    text = stringResource(R.string.player_offline_move_select),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 TextButton(onClick = { showCreateFolder = !showCreateFolder }) {
                                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(if (showCreateFolder) "Cerrar" else "Nueva")
+                                    Text(
+                                        if (showCreateFolder) {
+                                            stringResource(R.string.common_action_close)
+                                        } else {
+                                            stringResource(R.string.player_action_new_feminine)
+                                        }
+                                    )
                                 }
                             }
                             AnimatedVisibility(visible = showCreateFolder) {
@@ -3893,7 +3965,7 @@ private fun OfflineTrackOptionsSheet(
                                         value = newFolderName,
                                         onValueChange = { newFolderName = it },
                                         singleLine = true,
-                                        placeholder = { Text("Nombre de la nueva carpeta") },
+                                        placeholder = { Text(stringResource(R.string.player_download_new_folder_hint)) },
                                         modifier = Modifier.weight(1f)
                                     )
                                     FilledTonalButton(
@@ -3909,7 +3981,7 @@ private fun OfflineTrackOptionsSheet(
                                         },
                                         enabled = newFolderName.trim().isNotEmpty()
                                     ) {
-                                        Text("Mover")
+                                        Text(stringResource(R.string.common_action_move))
                                     }
                                 }
                             }
@@ -3920,7 +3992,7 @@ private fun OfflineTrackOptionsSheet(
                             }
                             if (allFolders.isEmpty()) {
                                 Text(
-                                    text = "Crea una nueva carpeta para mover este archivo.",
+                                    text = stringResource(R.string.player_offline_move_empty),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -3938,8 +4010,12 @@ private fun OfflineTrackOptionsSheet(
             }
 
             SheetActionRow(
-                title = "Detalles del archivo",
-                subtitle = if (track.isEphemeral) "Duración y origen externo" else "Tamaño, duración y ubicación en Bóveda",
+                title = stringResource(R.string.player_offline_details),
+                subtitle = if (track.isEphemeral) {
+                    stringResource(R.string.player_offline_details_external_subtitle)
+                } else {
+                    stringResource(R.string.player_offline_details_local_subtitle)
+                },
                 icon = Icons.Rounded.Info,
                 onClick = { showDetails = !showDetails }
             )
@@ -3957,34 +4033,48 @@ private fun OfflineTrackOptionsSheet(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val rootLabel = stringResource(R.string.player_offline_folder_root)
+                        val unavailableLabel = stringResource(R.string.player_offline_unavailable)
                         Text(
-                            text = "Archivo: ${if (track.isEphemeral) track.title else file.name.ifBlank { track.title }}",
+                            text = stringResource(
+                                R.string.player_offline_detail_file,
+                                if (track.isEphemeral) track.title else file.name.ifBlank { track.title }
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (track.isEphemeral) {
-                                "Origen: Archivo externo (sin guardar en Bóveda)"
+                                stringResource(R.string.player_offline_detail_origin_external)
                             } else {
-                                "Carpeta: ${track.folderName?.ifBlank { "Raíz" } ?: "Raíz"}"
+                                stringResource(
+                                    R.string.player_offline_detail_folder,
+                                    track.folderName?.ifBlank { rootLabel } ?: rootLabel
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         if (!track.isEphemeral) {
                             Text(
-                                text = "Tamaño: ${if (file.isFile) formatBytes(file.length()) else "No disponible"}",
+                                text = stringResource(
+                                    R.string.player_offline_detail_size,
+                                    if (file.isFile) formatBytes(file.length()) else unavailableLabel
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         Text(
-                            text = "Duración: ${if (durationMs > 0L) formatEta(durationMs / 1000L) else "No disponible"}",
+                            text = stringResource(
+                                R.string.player_offline_detail_duration,
+                                if (durationMs > 0L) formatEta(durationMs / 1000L) else unavailableLabel
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Ubicación: ${track.sourceUri}",
+                            text = stringResource(R.string.player_offline_detail_location, track.sourceUri),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -4017,9 +4107,9 @@ private fun shareLocalPlayerTrack(context: Context, track: PlayableTrack) {
             clipData = ClipData.newRawUri(null, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Compartir archivo"))
+        context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.player_share_file)))
     }.onFailure {
-        Toast.makeText(context, "No se pudo compartir este archivo", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.player_share_failed), Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -4090,9 +4180,12 @@ private fun ImmersiveLyricsStage(
             ) {
                 Text(
                     text = when {
-                        showCandidatePicker -> "Elegir versión de letra"
-                        showTimingPanel -> "Ajustar sincronización en vivo"
-                        else -> "${loaded?.sourceLabel ?: "Letras"} • Toca para ver portada"
+                        showCandidatePicker -> stringResource(R.string.player_lyrics_header_pick)
+                        showTimingPanel -> stringResource(R.string.player_lyrics_header_sync)
+                        else -> stringResource(
+                            R.string.player_lyrics_header_default,
+                            loaded?.sourceLabel ?: stringResource(R.string.player_lyrics_label)
+                        )
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -4112,7 +4205,7 @@ private fun ImmersiveLyricsStage(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Sincronizar tiempo de letra",
+                                contentDescription = stringResource(R.string.player_lyrics_cd_sync),
                                 tint = if (showTimingPanel || liveOffsetMs != 0L) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -4131,7 +4224,7 @@ private fun ImmersiveLyricsStage(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
-                            contentDescription = "Elegir otra letra",
+                            contentDescription = stringResource(R.string.player_lyrics_cd_pick_other),
                             tint = if (showCandidatePicker) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -4147,7 +4240,7 @@ private fun ImmersiveLyricsStage(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Buscar letra",
+                            contentDescription = stringResource(R.string.player_lyrics_cd_search),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -4155,7 +4248,7 @@ private fun ImmersiveLyricsStage(
                     IconButton(onClick = onEditLyrics, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Editar letra",
+                            contentDescription = stringResource(R.string.player_lyrics_cd_edit),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -4176,7 +4269,7 @@ private fun ImmersiveLyricsStage(
                                 ) {
                                     CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp)
                                     Text(
-                                        text = "Buscando versiones disponibles...",
+                                        text = stringResource(R.string.player_lyrics_searching_versions),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -4190,17 +4283,17 @@ private fun ImmersiveLyricsStage(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        text = "No se encontraron candidatos para esta pista",
+                                        text = stringResource(R.string.player_lyrics_no_candidates),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         OutlinedButton(onClick = { showCandidatePicker = false }) {
-                                            Text("Volver")
+                                            Text(stringResource(R.string.common_action_back))
                                         }
                                         FilledTonalButton(onClick = onEditLyrics) {
-                                            Text("Pegar letra")
+                                            Text(stringResource(R.string.player_lyrics_paste))
                                         }
                                     }
                                 }
@@ -4218,10 +4311,12 @@ private fun ImmersiveLyricsStage(
                                     } else {
                                         null
                                     }
+                                    val syncedLabel = stringResource(R.string.player_lyrics_type_synced)
+                                    val plainLabel = stringResource(R.string.player_lyrics_type_plain)
                                     val subtitle = listOfNotNull(
                                         cand.artistName.takeIf { it.isNotBlank() },
                                         durLabel,
-                                        if (cand.isSynced) "Sincronizada" else "Texto"
+                                        if (cand.isSynced) syncedLabel else plainLabel
                                     ).joinToString(" • ")
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
@@ -4270,7 +4365,7 @@ private fun ImmersiveLyricsStage(
                         ) {
                             CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp)
                             Text(
-                                text = "Buscando letras...",
+                                text = stringResource(R.string.player_lyrics_searching),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -4329,10 +4424,11 @@ private fun ImmersiveLyricsStage(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     val secVal = liveOffsetMs / 1000.0
+                                    val formattedSec = String.format(java.util.Locale.getDefault(), "%.1f", secVal)
                                     val directionHint = when {
-                                        liveOffsetMs < 0L -> String.format(java.util.Locale.getDefault(), "%.1f s • Letra antes", secVal)
-                                        liveOffsetMs > 0L -> String.format(java.util.Locale.getDefault(), "+%.1f s • Letra después", secVal)
-                                        else -> "0,0 s • Desliza para ajustar en vivo"
+                                        liveOffsetMs < 0L -> stringResource(R.string.player_lyrics_offset_earlier, formattedSec)
+                                        liveOffsetMs > 0L -> stringResource(R.string.player_lyrics_offset_later, formattedSec)
+                                        else -> stringResource(R.string.player_lyrics_offset_zero)
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -4377,7 +4473,12 @@ private fun ImmersiveLyricsStage(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        listOf(-500L to "-0,5s", -100L to "-0,1s", 100L to "+0,1s", 500L to "+0,5s").forEach { (delta, lbl) ->
+                                        listOf(
+                                            -500L to stringResource(R.string.player_lyrics_step_minus_05),
+                                            -100L to stringResource(R.string.player_lyrics_step_minus_01),
+                                            100L to stringResource(R.string.player_lyrics_step_plus_01),
+                                            500L to stringResource(R.string.player_lyrics_step_plus_05)
+                                        ).forEach { (delta, lbl) ->
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -4411,7 +4512,7 @@ private fun ImmersiveLyricsStage(
                                             enabled = liveOffsetMs != 0L,
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
-                                            Text("Guardar", style = MaterialTheme.typography.labelMedium)
+                                            Text(stringResource(R.string.common_action_save), style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -4442,7 +4543,7 @@ private fun ImmersiveLyricsStage(
                             modifier = Modifier.padding(16.dp)
                         ) {
                             Text(
-                                text = lyricsState.errorMessage ?: "Sin letra disponible",
+                                text = lyricsState.errorMessage ?: stringResource(R.string.player_lyrics_unavailable),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -4452,10 +4553,10 @@ private fun ImmersiveLyricsStage(
                                     showCandidatePicker = true
                                     onSearchCandidates()
                                 }) {
-                                    Text("Elegir versión")
+                                    Text(stringResource(R.string.player_lyrics_pick_version))
                                 }
                                 FilledTonalButton(onClick = onEditLyrics) {
-                                    Text("Pegar letra")
+                                    Text(stringResource(R.string.player_lyrics_paste))
                                 }
                             }
                         }

@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared player controls & content descriptions -->
+    <string name="player_cd_minimize">Minimize</string>
+    <string name="player_cd_close">Close player</string>
+    <string name="player_cd_play">Play</string>
+    <string name="player_cd_pause">Pause</string>
+    <string name="player_cd_next">Next</string>
+    <string name="player_cd_previous">Previous</string>
+    <string name="player_cd_next_related">Next related</string>
+    <string name="player_cd_replay_10">Rewind 10 seconds</string>
+    <string name="player_cd_forward_10">Forward 10 seconds</string>
+    <string name="player_cd_fullscreen">Fullscreen</string>
+    <string name="player_cd_fullscreen_exit">Exit fullscreen</string>
+    <string name="player_cd_more_options">More track options</string>
+    <string name="player_cd_shuffle">Shuffle mode</string>
+    <string name="player_cd_repeat">Repeat</string>
+    <string name="player_cd_queue">Playback queue</string>
+    <string name="player_cd_eq_speed">Equalizer and speed</string>
+    <string name="player_cd_sleep_timer">Sleep timer</string>
+    <string name="player_cd_favorite_add">Add to Favorites</string>
+    <string name="player_cd_favorite_remove">Remove from Favorites</string>
+    <string name="player_cd_show_cover">Show cover</string>
+    <string name="player_cd_show_lyrics">Show lyrics</string>
+    <string name="player_cd_drag_reorder">Drag to reorder</string>
+    <string name="player_cd_move_up">Move up in queue</string>
+    <string name="player_cd_move_down">Move down in queue</string>
+    <string name="player_cd_cover">Cover</string>
+    <string name="player_cd_local_cover">Local cover</string>
+
+    <!-- Common player labels -->
+    <string name="player_action_new_feminine">New</string>
+    <string name="player_status_active_f">Active</string>
+    <string name="player_status_active_m">Active</string>
+    <string name="player_local_vault">Local vault</string>
+    <string name="player_source_youtube">YouTube</string>
+    <string name="player_loading_stream">Loading stream...</string>
+    <string name="player_connecting_stream">Connecting to stream...</string>
+    <string name="player_connecting_audio">Connecting audio...</string>
+    <string name="player_stage_playing_vault">PLAYING FROM VAULT</string>
+    <string name="player_stage_online_audio">ONLINE AUDIO ONLY</string>
+
+    <!-- Player queue -->
+    <string name="player_queue_title_count">Playback queue (%1$d)</string>
+    <string name="player_queue_drag_hint">Drag to reorder</string>
+    <string name="player_queue_now_playing">Now playing • %1$s</string>
+
+    <!-- Streaming quality sheet -->
+    <string name="player_quality_title">Playback quality</string>
+    <string name="player_quality_label_full_hd">%1$dp • Full HD</string>
+    <string name="player_quality_label_hd">%1$dp • HD (recommended)</string>
+    <string name="player_quality_label_sd">%1$dp • Standard</string>
+    <string name="player_quality_label_saver">%1$dp • Data saver</string>
+
+    <!-- Action pills -->
+    <string name="player_pill_quality">Quality %1$dp</string>
+    <string name="player_pill_download">Download</string>
+    <string name="player_pill_trim_clip">Trim clip</string>
+    <string name="player_pill_watch_video">Watch video</string>
+    <string name="player_pill_speed">Speed %1$s</string>
+    <string name="player_pill_options">Options</string>
+    <string name="player_pill_shuffle_on">Shuffle: On</string>
+    <string name="player_pill_shuffle_off">Shuffle</string>
+    <string name="player_pill_repeat_off">Repeat: Off</string>
+    <string name="player_pill_repeat_all">Repeat: All</string>
+    <string name="player_pill_repeat_one">Repeat: One</string>
+    <string name="player_up_next">Up next</string>
+    <string name="player_seek_back_seconds">-%1$d s</string>
+    <string name="player_seek_forward_seconds">+%1$d s</string>
+
+    <!-- Download options sheet -->
+    <string name="player_download_sheet_title">Save to Vault</string>
+    <string name="player_download_format">Format</string>
+    <string name="player_download_audio_quality">Audio quality</string>
+    <string name="player_download_resolution">Resolution</string>
+    <string name="player_download_folder">Folder</string>
+    <string name="player_download_new_folder_hint">New folder name</string>
+    <string name="player_download_now">Download now</string>
+    <string name="player_download_clip_only">Trim clip only</string>
+
+    <!-- Sleep timer -->
+    <string name="player_sleep_title">Sleep timer</string>
+    <string name="player_sleep_compact_off">Timer</string>
+    <string name="player_sleep_compact_end">End of track</string>
+    <string name="player_sleep_compact_countdown">Off %1$s</string>
+    <string name="player_sleep_chip_end">End</string>
+    <string name="player_sleep_status_off">Automatic pause with smooth audio fade-out</string>
+    <string name="player_sleep_status_end">Active • Will pause at end of this track</string>
+    <string name="player_sleep_status_countdown">Active • Will pause in %1$s</string>
+    <string name="player_sleep_extend_5">+5 min</string>
+    <string name="player_sleep_disable">Turn off</string>
+    <string name="player_sleep_end_of_track">At end of this track</string>
+    <string name="player_sleep_minutes">%1$d min</string>
+    <string name="player_sleep_custom">Custom</string>
+    <string name="player_sleep_cd_minus_5">Subtract 5 minutes</string>
+    <string name="player_sleep_cd_plus_5">Add 5 minutes</string>
+    <string name="player_sleep_enable">Turn on</string>
+
+    <!-- Audio tools & speed sheets -->
+    <string name="player_audio_tools_title">Audio and equalizer</string>
+    <string name="player_playback_speed_title">Playback speed</string>
+    <string name="player_crossfade_title">Smooth transition between tracks</string>
+    <string name="player_crossfade_off">Off</string>
+    <string name="player_crossfade_seconds">%1$d s</string>
+    <string name="player_eq_builtin_title">Built-in equalizer</string>
+    <string name="player_eq_system">System EQ</string>
+    <string name="player_speed_normal">1x • Normal</string>
+
+    <!-- Offline track options sheet -->
+    <string name="player_offline_external_subtitle">External playback (not saved in Vault)</string>
+    <string name="player_offline_current_folder">Current folder: %1$s</string>
+    <string name="player_offline_save_vault_subtitle">Copy this file to your Vault (General folder) to keep it</string>
+    <string name="player_offline_favorite_subtitle">Without duplicating the file on disk</string>
+    <string name="player_offline_add_playlist">Add to playlist</string>
+    <string name="player_offline_add_playlist_subtitle">Include in multiple playlists without copying the file</string>
+    <string name="player_offline_pick_playlist">Choose virtual playlist</string>
+    <string name="player_offline_playlist_name_hint">Playlist name</string>
+    <string name="player_offline_empty_playlists">Create your first virtual playlist above.</string>
+    <string name="player_offline_change_version">Change version</string>
+    <string name="player_offline_change_version_subtitle">Search, preview and replace audio without losing your playlists</string>
+    <string name="player_offline_trim_subtitle">Open visual editor without covering the preview</string>
+    <string name="player_offline_share">Share file</string>
+    <string name="player_offline_share_subtitle">Send track to other apps</string>
+    <string name="player_offline_move">Move to another folder</string>
+    <string name="player_offline_move_current">Current: %1$s</string>
+    <string name="player_offline_move_pick_subtitle">Choose destination folder</string>
+    <string name="player_offline_move_select">Select destination folder</string>
+    <string name="player_offline_move_empty">Create a new folder to move this file.</string>
+    <string name="player_offline_details">File details</string>
+    <string name="player_offline_details_external_subtitle">Duration and external source</string>
+    <string name="player_offline_details_local_subtitle">Size, duration and Vault location</string>
+    <string name="player_offline_detail_file">File: %1$s</string>
+    <string name="player_offline_detail_origin_external">Source: External file (not saved in Vault)</string>
+    <string name="player_offline_detail_folder">Folder: %1$s</string>
+    <string name="player_offline_folder_root">Root</string>
+    <string name="player_offline_detail_size">Size: %1$s</string>
+    <string name="player_offline_detail_duration">Duration: %1$s</string>
+    <string name="player_offline_detail_location">Location: %1$s</string>
+    <string name="player_offline_unavailable">Not available</string>
+    <string name="player_share_file">Share file</string>
+    <string name="player_share_failed">Could not share this file</string>
+
+    <!-- Lyrics -->
+    <string name="player_lyrics_edit_title">Edit or paste lyrics</string>
+    <string name="player_lyrics_edit_help">Supports plain text or synced .lrc format ([mm:ss.xx] line). Cached for offline playback.</string>
+    <string name="player_lyrics_edit_placeholder">[00:12.00] Write or paste lyrics here...</string>
+    <string name="player_lyrics_label">Lyrics</string>
+    <string name="player_lyrics_header_pick">Choose lyrics version</string>
+    <string name="player_lyrics_header_sync">Adjust live sync</string>
+    <string name="player_lyrics_header_default">%1$s • Tap to show cover</string>
+    <string name="player_lyrics_cd_sync">Sync lyrics timing</string>
+    <string name="player_lyrics_cd_pick_other">Choose other lyrics</string>
+    <string name="player_lyrics_cd_search">Search lyrics</string>
+    <string name="player_lyrics_cd_edit">Edit lyrics</string>
+    <string name="player_lyrics_searching_versions">Searching available versions...</string>
+    <string name="player_lyrics_no_candidates">No candidates found for this track</string>
+    <string name="player_lyrics_paste">Paste lyrics</string>
+    <string name="player_lyrics_type_synced">Synced</string>
+    <string name="player_lyrics_type_plain">Text</string>
+    <string name="player_lyrics_searching">Searching lyrics...</string>
+    <string name="player_lyrics_offset_earlier">%1$s s • Lyrics earlier</string>
+    <string name="player_lyrics_offset_later">+%1$s s • Lyrics later</string>
+    <string name="player_lyrics_offset_zero">0.0 s • Drag to adjust live</string>
+    <string name="player_lyrics_step_minus_05">-0.5s</string>
+    <string name="player_lyrics_step_minus_01">-0.1s</string>
+    <string name="player_lyrics_step_plus_01">+0.1s</string>
+    <string name="player_lyrics_step_plus_05">+0.5s</string>
+    <string name="player_lyrics_unavailable">No lyrics available</string>
+    <string name="player_lyrics_pick_version">Choose version</string>
+
+    <!-- Clip Studio (ClipTrimmerBottomSheet) -->
+    <string name="player_clip_cd_close">Close clip editor</string>
+    <string name="player_clip_title">Trim clip</string>
+    <string name="player_clip_cd_pause_preview">Pause preview</string>
+    <string name="player_clip_cd_play_preview">Play preview</string>
+    <string name="player_clip_loop_badge">Loop %1$s–%2$s</string>
+    <string name="player_clip_looping_hint">Looping clip preview (%1$s – %2$s)</string>
+    <string name="player_clip_scrub_hint">Tap the timeline or drag handles to hear the exact spot</string>
+    <string name="player_clip_at_time">At %1$s</string>
+    <string name="player_clip_duration">Duration %1$s</string>
+    <string name="player_clip_start_here">Start here</string>
+    <string name="player_clip_end_here">End here</string>
+    <string name="player_clip_start">Start</string>
+    <string name="player_clip_end">End</string>
+    <string name="player_clip_loop_stop">Stop clip preview</string>
+    <string name="player_clip_loop_start">Preview clip loop</string>
+    <string name="player_clip_name_label">Clip name (optional)</string>
+    <string name="player_clip_name_placeholder">Will be saved in Clips</string>
+    <string name="player_clip_exact_title">Exact cut</string>
+    <string name="player_clip_exact_subtitle_long">Re-encodes to the exact second (may take longer for clips &gt; 5 min)</string>
+    <string name="player_clip_exact_subtitle_short">Second-accurate cut (default uses fast cut without re-encoding)</string>
+    <string name="player_clip_keep_original_title">Keep original file</string>
+    <string name="player_clip_keep_original_subtitle">If disabled, the original is deleted only after verifying the clip</string>
+    <string name="player_clip_cta_vault">Create clip in Vault</string>
+    <string name="player_clip_cta_download">Download clip</string>
+
+    <!-- Active transfer bar (VaultComponents) -->
+    <string name="player_transfer_eta">Remaining: %1$s</string>
+    <string name="player_transfer_downloading_count">Downloading (%1$d)</string>
+    <string name="player_transfer_downloading">Downloading</string>
+    <string name="player_transfer_preparing">Preparing...</string>
+    <string name="player_transfer_preparing_download">Preparing download...</string>
+    <string name="player_transfer_fetching_title">Fetching title...</string>
+    <string name="player_transfer_cd_expand">Expand downloads</string>
+    <string name="player_transfer_cd_collapse">Collapse downloads</string>
+    <string name="player_transfer_more_queued">+%1$d more task(s) in queue</string>
+    <string name="player_transfer_active_download">Active download</string>
+    <string name="player_transfer_view_queue">View queue</string>
+</resources>

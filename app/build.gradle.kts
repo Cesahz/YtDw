@@ -27,7 +27,22 @@ android {
     namespace = "com.mediavault.app"
     compileSdk = 36
 
-    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.4"
+    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0-rc.1"
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("full") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("Boolean", "IS_FOSS_FLAVOR", "false")
+            buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"full\"")
+        }
+        create("foss") {
+            dimension = "distribution"
+            buildConfigField("Boolean", "IS_FOSS_FLAVOR", "true")
+            buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"foss\"")
+        }
+    }
 
     defaultConfig {
         applicationId = "com.ytdw.app"
@@ -145,6 +160,17 @@ tasks.named("preBuild") {
     dependsOn(syncReleaseChangelogs)
 }
 
+if (tasks.findByName("testDebugUnitTest") == null) {
+    tasks.register("testDebugUnitTest") {
+        dependsOn("testFullDebugUnitTest", "testFossDebugUnitTest")
+    }
+}
+if (tasks.findByName("lintDebug") == null) {
+    tasks.register("lintDebug") {
+        dependsOn("lintFullDebug")
+    }
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
@@ -172,7 +198,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.session)
-    implementation(libs.play.services.auth)
+    "fullImplementation"(libs.play.services.auth)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

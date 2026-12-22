@@ -3,9 +3,6 @@ package com.mediavault.app.data
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.IntentSender
-import android.content.pm.PackageManager
-import android.os.Build
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.ConnectionResult
@@ -22,23 +19,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.security.MessageDigest
 import kotlin.coroutines.resume
-
-sealed interface DriveAuthOutcome {
-    data class Authorized(val accessToken: String) : DriveAuthOutcome
-    data class NeedsConsent(val intentSender: IntentSender) : DriveAuthOutcome
-    data class Failed(val message: String, val diagnosticCode: String? = null) : DriveAuthOutcome
-}
-
-data class CloudSyncSummary(
-    val playlistCount: Int,
-    val listeningEventsCount: Int,
-    val metadataCount: Int,
-    val lyricsCount: Int,
-    val syncedAtMillis: Long,
-    val wasFirstUpload: Boolean
-)
 
 /**
  * Sincronización opcional en la nube privada del usuario mediante Google Drive `appDataFolder`
@@ -52,38 +33,21 @@ class GoogleDriveSyncManager(
     private val backupRepo: VaultBackupRepository,
     private val configRepo: ConfigRepository,
     private val diagnosticLogger: DiagnosticLogger? = null
-) {
+) : CloudSyncProvider {
+
+    override val isSupported: Boolean = true
 
     /**
      * Calcula en tiempo real la huella SHA-1 del certificado con el que está firmado este APK,
      * útil para verificar coincidencia exacta con el cliente OAuth Android en Google Cloud Console.
      */
-    fun getInstalledSigningSha1(): String? = runCatching {
-        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val pkgInfo = context.packageManager.getPackageInfo(
-                context.packageName,
-                PackageManager.GET_SIGNING_CERTIFICATES
-            )
-            pkgInfo.signingInfo?.apkContentsSigners
-        } else {
-            @Suppress("DEPRECATION")
-            val pkgInfo = context.packageManager.getPackageInfo(
-                context.packageName,
-                PackageManager.GET_SIGNATURES
-            )
-            @Suppress("DEPRECATION")
-            pkgInfo.signatures
-        }
-        val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return@runCatching null
-        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
-        digest.joinToString(":") { "%02X".format(it) }
-    }.getOrNull()
+    override fun getInstalledSigningSha1(): String? = computeInstalledSigningSha1(context)
 
     /**
      * Inicia la autorización OAuth usando el contexto de la [Activity] cuando está disponible
      * (recomendado por Google Identity Services, evita rechazos silenciosos en HyperOS/MIUI).
      */
-    suspend fun authorizeDriveAppData(activity: Activity? = null): DriveAuthOutcome = withContext(Dispatchers.IO) {
+    override suspend fun authorizeDriveAppData(activity: Activity?): DriveAuthOutcome = withContext(Dispatchers.IO) {
         val gmsStatus = runCatching {
             GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
         }.getOrDefault(ConnectionResult.SERVICE_MISSING)
@@ -144,7 +108,7 @@ class GoogleDriveSyncManager(
      * Extrae el accessToken del resultado de consentimiento y, si Google rechazó la vinculación,
      * conserva y traduce el código real de error en lugar de descartar el Intent.
      */
-    fun extractTokenFromConsentResult(
+    override fun extractTokenFromConsentResult(
         activity: Activity?,
         resultCode: Int,
         data: Intent?
@@ -192,7 +156,7 @@ class GoogleDriveSyncManager(
      * 2. Si existe, descarga y fusiona (`CloudSyncMerger.merge`) con el estado local y restaura novedades.
      * 3. Sube el snapshot fusionado al mismo archivo oculto en `appDataFolder`.
      */
-    suspend fun syncWithToken(accessToken: String, appVersion: String): Result<CloudSyncSummary> =
+    override suspend fun syncWithToken(accessToken: String, appVersion: String): Result<CloudSyncSummary> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val existingFileId = findAppDataFileId(accessToken)
@@ -238,7 +202,7 @@ class GoogleDriveSyncManager(
             }
         }
 
-    suspend fun disconnectLocalCloudState() {
+    override suspend fun disconnectLocalCloudState() {
         configRepo.saveCloudSyncState(enabled = false, lastSyncMillis = 0L)
     }
 
