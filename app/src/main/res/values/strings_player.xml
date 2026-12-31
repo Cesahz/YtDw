@@ -206,4 +206,21 @@
     <string name="player_transfer_more_queued">+%1$d more task(s) in queue</string>
     <string name="player_transfer_active_download">Active download</string>
     <string name="player_transfer_view_queue">View queue</string>
+
+    <!-- v1.0.0-rc.2 playback errors, quality labels and media session controls -->
+    <string name="player_error_playback_retry">Playback error (%1$s). Tap Retry.</string>
+    <string name="player_error_start_stream">Could not start playback. Check your connection or try again.</string>
+    <string name="player_error_reconnect_stream">Could not reconnect the stream. Tap Retry.</string>
+    <string name="player_error_no_playable_tracks">No playable tracks are available for this video.</string>
+    <string name="player_quality_label_4k">%1$dp • 4K Ultra HD</string>
+    <string name="player_quality_label_qhd">%1$dp • QHD</string>
+    <string name="player_shuffle_on">Shuffle enabled</string>
+    <string name="player_shuffle_off">Enable shuffle</string>
+    <string name="player_repeat_off">Repeat off</string>
+    <string name="player_repeat_all">Repeat all</string>
+    <string name="player_repeat_one">Repeat one track</string>
+    <string name="player_video_resize_fit">Fit</string>
+    <string name="player_video_resize_fill">Fill</string>
+    <string name="player_cd_video_resize">Toggle video fit or fill</string>
+    <string name="player_eq_system_unavailable">No system equalizer app found on this device</string>
 </resources>

@@ -38,6 +38,88 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
 
+    private fun buildSessionPlayer(
+        controller: YtDwPlayerController,
+        basePlayer: Player
+    ): Player = object : ForwardingPlayer(basePlayer) {
+        override fun getAvailableCommands(): Player.Commands {
+            return super.getAvailableCommands().buildUpon()
+                .add(COMMAND_PLAY_PAUSE)
+                .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_NEXT)
+                .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_PREVIOUS)
+                .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(COMMAND_SET_SHUFFLE_MODE)
+                .add(COMMAND_SET_REPEAT_MODE)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean {
+            return when (command) {
+                COMMAND_PLAY_PAUSE,
+                COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                COMMAND_SEEK_TO_PREVIOUS,
+                COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                COMMAND_SET_SHUFFLE_MODE,
+                COMMAND_SET_REPEAT_MODE -> true
+                COMMAND_SEEK_TO_NEXT,
+                COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> controller.hasNextTrack()
+                else -> super.isCommandAvailable(command)
+            }
+        }
+
+        override fun play() {
+            if (mediaItemCount == 0 && controller.uiState.value.currentTrack?.isLocal == true) {
+                controller.togglePlayPause()
+            } else {
+                super.play()
+            }
+        }
+
+        override fun hasNextMediaItem(): Boolean = controller.hasNextTrack()
+
+        override fun hasPreviousMediaItem(): Boolean = true
+
+        override fun getShuffleModeEnabled(): Boolean =
+            controller.uiState.value.queueState.shuffleEnabled
+
+        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+            controller.setShuffleEnabled(shuffleModeEnabled)
+        }
+
+        override fun getRepeatMode(): Int = when (controller.uiState.value.queueState.repeatMode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        }
+
+        override fun setRepeatMode(repeatMode: Int) {
+            val mapped = when (repeatMode) {
+                Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+                Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+                else -> RepeatMode.OFF
+            }
+            controller.setRepeatMode(mapped)
+        }
+
+        override fun seekToNext() {
+            controller.next()
+        }
+
+        override fun seekToNextMediaItem() {
+            controller.next()
+        }
+
+        override fun seekToPrevious() {
+            controller.previous()
+        }
+
+        override fun seekToPreviousMediaItem() {
+            controller.previous()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val app = application as? MediaVaultApp ?: return
@@ -48,76 +130,7 @@ class PlaybackService : MediaSessionService() {
 
         val controller = app.playerController
         val basePlayer = controller.getOrCreatePlayer()
-        val sessionPlayer = object : ForwardingPlayer(basePlayer) {
-            override fun getAvailableCommands(): Player.Commands {
-                return super.getAvailableCommands().buildUpon()
-                    .add(COMMAND_PLAY_PAUSE)
-                    .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                    .add(COMMAND_SEEK_TO_NEXT)
-                    .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    .add(COMMAND_SEEK_TO_PREVIOUS)
-                    .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                    .add(COMMAND_SET_SHUFFLE_MODE)
-                    .add(COMMAND_SET_REPEAT_MODE)
-                    .build()
-            }
-
-            override fun isCommandAvailable(command: Int): Boolean {
-                return when (command) {
-                    COMMAND_PLAY_PAUSE,
-                    COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
-                    COMMAND_SEEK_TO_PREVIOUS,
-                    COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                    COMMAND_SET_SHUFFLE_MODE,
-                    COMMAND_SET_REPEAT_MODE -> true
-                    COMMAND_SEEK_TO_NEXT,
-                    COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> controller.hasNextTrack()
-                    else -> super.isCommandAvailable(command)
-                }
-            }
-
-            override fun hasNextMediaItem(): Boolean = controller.hasNextTrack()
-
-            override fun hasPreviousMediaItem(): Boolean = true
-
-            override fun getShuffleModeEnabled(): Boolean =
-                controller.uiState.value.queueState.shuffleEnabled
-
-            override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
-                controller.setShuffleEnabled(shuffleModeEnabled)
-            }
-
-            override fun getRepeatMode(): Int = when (controller.uiState.value.queueState.repeatMode) {
-                RepeatMode.OFF -> Player.REPEAT_MODE_OFF
-                RepeatMode.ONE -> Player.REPEAT_MODE_ONE
-                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-            }
-
-            override fun setRepeatMode(repeatMode: Int) {
-                val mapped = when (repeatMode) {
-                    Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-                    Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-                    else -> RepeatMode.OFF
-                }
-                controller.setRepeatMode(mapped)
-            }
-
-            override fun seekToNext() {
-                controller.next()
-            }
-
-            override fun seekToNextMediaItem() {
-                controller.next()
-            }
-
-            override fun seekToPrevious() {
-                controller.previous()
-            }
-
-            override fun seekToPreviousMediaItem() {
-                controller.previous()
-            }
-        }
+        val sessionPlayer = buildSessionPlayer(controller, basePlayer)
 
         val sessionCallback = object : MediaSession.Callback {
             override fun onConnect(
@@ -182,7 +195,18 @@ class PlaybackService : MediaSessionService() {
         mediaSession = session
         addSession(session)
 
-        // Mantener sincronizados los iconos de Aleatorio y Repetir entre la app y la pantalla de bloqueo
+        // Reenlazar la MediaSession si YtDwPlayerController recrea ExoPlayer tras liberarlo en pausa
+        serviceScope.launch {
+            var currentWrapped: Player = basePlayer
+            controller.activeExoPlayer.collect { latest ->
+                if (latest != null && latest !== currentWrapped) {
+                    currentWrapped = latest
+                    mediaSession?.setPlayer(buildSessionPlayer(controller, latest))
+                }
+            }
+        }
+
+        // Mantener sincronizados los iconos de Aleatorio, Repetir e idioma entre app y pantalla de bloqueo
         serviceScope.launch {
             controller.uiState
                 .map { it.queueState.shuffleEnabled to it.queueState.repeatMode }
@@ -190,6 +214,12 @@ class PlaybackService : MediaSessionService() {
                 .collect { (shuffleEnabled, repeatMode) ->
                     mediaSession?.setMediaButtonPreferences(buildMediaButtons(shuffleEnabled, repeatMode))
                 }
+        }
+        serviceScope.launch {
+            app.configRepo.appLanguageFlow.collect {
+                val q = controller.uiState.value.queueState
+                mediaSession?.setMediaButtonPreferences(buildMediaButtons(q.shuffleEnabled, q.repeatMode))
+            }
         }
 
         if (basePlayer.mediaItemCount > 0) {
@@ -206,21 +236,26 @@ class PlaybackService : MediaSessionService() {
         shuffleEnabled: Boolean,
         repeatMode: RepeatMode
     ): List<CommandButton> {
-        // SLOT_OVERFLOW expone las acciones personalizadas en los dos espacios exteriores
-        // de la tarjeta multimedia de Android 13-16 junto a Anterior / Pausa / Siguiente.
+        val loc = (application as? MediaVaultApp)?.localizedContext() ?: this
         val shuffleButton = CommandButton.Builder(
             if (shuffleEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
         )
-            .setDisplayName(if (shuffleEnabled) "Aleatorio activado" else "Activar aleatorio")
+            .setDisplayName(
+                if (shuffleEnabled) {
+                    loc.getString(R.string.player_shuffle_on)
+                } else {
+                    loc.getString(R.string.player_shuffle_off)
+                }
+            )
             .setSessionCommand(CMD_TOGGLE_SHUFFLE)
             .setSlots(CommandButton.SLOT_OVERFLOW)
             .setEnabled(true)
             .build()
 
         val (repeatIcon, repeatLabel) = when (repeatMode) {
-            RepeatMode.OFF -> CommandButton.ICON_REPEAT_OFF to "Repetición desactivada"
-            RepeatMode.ALL -> CommandButton.ICON_REPEAT_ALL to "Repetir todo"
-            RepeatMode.ONE -> CommandButton.ICON_REPEAT_ONE to "Repetir una pista"
+            RepeatMode.OFF -> CommandButton.ICON_REPEAT_OFF to loc.getString(R.string.player_repeat_off)
+            RepeatMode.ALL -> CommandButton.ICON_REPEAT_ALL to loc.getString(R.string.player_repeat_all)
+            RepeatMode.ONE -> CommandButton.ICON_REPEAT_ONE to loc.getString(R.string.player_repeat_one)
         }
         val repeatButton = CommandButton.Builder(repeatIcon)
             .setDisplayName(repeatLabel)

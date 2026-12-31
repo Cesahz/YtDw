@@ -149,6 +149,7 @@ fun HomeScreen(
     onDownloadSearchResultWithConfig: (SearchResult, DownloadConfig) -> Unit = { res, cfg -> onDownloadSearchResult(res, cfg.mode) },
     onUpdateConfig: ((DownloadConfig) -> DownloadConfig) -> Unit,
     onEnqueue: () -> Unit,
+    onPreviewDirectUrl: ((String) -> Unit)? = null,
     onCreateFolder: (MediaMode, String) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onOpenUpdates: () -> Unit,
@@ -745,6 +746,19 @@ fun HomeScreen(
                     onClick = onEnqueue,
                     reduceAnimations = reduceAnimations
                 )
+                if (extractedUrls.size == 1 && !hasPlaylistUrl && onPreviewDirectUrl != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { onPreviewDirectUrl(extractedUrls.first()) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.hq_home_preview_link))
+                    }
+                }
             } else {
                 // Botón sobrio cuando no hay enlace pegado para no ser insistente al usar YtDw como reproductor
                 FilledTonalButton(

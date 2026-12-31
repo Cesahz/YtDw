@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class DownloadStatus {
     QUEUED,
@@ -55,6 +56,9 @@ data class DownloadTask(
     val bypassArchive: Boolean = false,
     val replaceTargetPath: String? = null
 ) {
+    val executionId: String
+        get() = "$id#$attemptCount"
+
     val isIndeterminateProgress: Boolean
         get() = status == DownloadStatus.QUEUED ||
             status == DownloadStatus.POST_PROCESSING ||
@@ -86,8 +90,10 @@ class DownloadQueueEngine(
     private val onCancelTask: (String) -> Unit = {}
 ) {
     private val concurrencyMutex = Mutex()
-    private var maxConcurrent: Int =
+    private val desiredConcurrency = AtomicInteger(
         maxConcurrentDownloads.coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
+    )
+    private var maxConcurrent: Int = desiredConcurrency.get()
     private var activeDownloadCount: Int = 0
     private val waitingSlots = ArrayDeque<CompletableDeferred<Unit>>()
     private val ffmpegSemaphore = Semaphore(1)
@@ -96,14 +102,15 @@ class DownloadQueueEngine(
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
-    private val cancelledTaskIds = ConcurrentHashMap.newKeySet<String>()
+    private val cancelledExecutionIds = ConcurrentHashMap.newKeySet<String>()
     private val queueMutationLock = Any()
 
     fun setMaxConcurrentDownloads(limit: Int) {
         val clamped = limit.coerceIn(DownloadConfig.MIN_WORKERS, DownloadConfig.MAX_WORKERS)
+        desiredConcurrency.set(clamped)
         scope.launch {
             concurrencyMutex.withLock {
-                maxConcurrent = clamped
+                maxConcurrent = desiredConcurrency.get()
                 while (activeDownloadCount < maxConcurrent && waitingSlots.isNotEmpty()) {
                     val waiter = waitingSlots.removeFirst()
                     if (waiter.complete(Unit)) {
@@ -167,9 +174,10 @@ class DownloadQueueEngine(
     ): String {
         val normalizedId = UrlExtractor.extractYouTubeVideoId(url) ?: url.trim().lowercase()
         val folder = config.customFolder.orEmpty().trim().lowercase()
-        val clipKey = config.clipRange?.let { "${it.startSeconds}-${it.endSeconds}" } ?: "full"
+        val qualityKey = "${config.audioFormat.name}:${config.videoQuality.name}"
+        val clipKey = config.clipRange?.let { "${it.startSeconds}-${it.endSeconds}:${it.exactCut}" } ?: "full"
         val swapKey = replaceTargetPath?.trim()?.lowercase().orEmpty()
-        return "$normalizedId|${config.mode.name}|$folder|$clipKey|$swapKey"
+        return "$normalizedId|${config.mode.name}|$qualityKey|$folder|$clipKey|$swapKey"
     }
 
     fun enqueue(
@@ -235,9 +243,17 @@ class DownloadQueueEngine(
         if (existing.status != DownloadStatus.FAILED && existing.status != DownloadStatus.CANCELLED) {
             return false
         }
+        val key = taskDedupeKey(existing.url, existing.config, existing.replaceTargetPath)
+        val duplicateInFlight = _tasks.value.any {
+            it.id != taskId &&
+                (it.status == DownloadStatus.QUEUED ||
+                    it.status == DownloadStatus.DOWNLOADING ||
+                    it.status == DownloadStatus.POST_PROCESSING) &&
+                taskDedupeKey(it.url, it.config, it.replaceTargetPath) == key
+        }
+        if (duplicateInFlight) return false
 
         activeJobs.remove(taskId)?.cancel()
-        cancelledTaskIds.remove(taskId)
         var resetTask: DownloadTask? = null
         updateTask(taskId) { current ->
             val updated = current.copy(
@@ -277,32 +293,38 @@ class DownloadQueueEngine(
     }
 
     fun cancel(taskId: String) {
-        cancelledTaskIds.add(taskId)
-        activeJobs.remove(taskId)?.cancel()
-        updateTask(taskId) { task ->
-            if (task.status == DownloadStatus.COMPLETED || task.status == DownloadStatus.FAILED) {
-                task
-            } else {
-                task.copy(
-                    status = DownloadStatus.CANCELLED,
-                    stageLabel = "Cancelado",
-                    speedLabel = "",
-                    etaSeconds = null
-                )
+        val execIdToCancel: String
+        synchronized(queueMutationLock) {
+            val task = _tasks.value.firstOrNull { it.id == taskId }
+            execIdToCancel = task?.executionId ?: taskId
+            cancelledExecutionIds.add(execIdToCancel)
+            activeJobs.remove(taskId)?.cancel()
+            updateTask(taskId) { current ->
+                if (current.status == DownloadStatus.COMPLETED || current.status == DownloadStatus.FAILED) {
+                    current
+                } else {
+                    current.copy(
+                        status = DownloadStatus.CANCELLED,
+                        stageLabel = "Cancelado",
+                        speedLabel = "",
+                        etaSeconds = null
+                    )
+                }
             }
         }
-        runCatching { onCancelTask(taskId) }
+        runCatching { onCancelTask(execIdToCancel) }
     }
 
-    fun clearFinished() {
-        val finishedIds = _tasks.value
+    fun clearFinished() = synchronized(queueMutationLock) {
+        val finishedExecIds = _tasks.value
             .filter {
                 it.status == DownloadStatus.COMPLETED ||
                     it.status == DownloadStatus.FAILED ||
                     it.status == DownloadStatus.CANCELLED
             }
-            .map { it.id }
-        cancelledTaskIds.removeAll(finishedIds.toSet())
+            .map { it.executionId }
+            .toSet()
+        cancelledExecutionIds.removeAll(finishedExecIds)
         _tasks.update { list ->
             list.filterNot {
                 it.status == DownloadStatus.COMPLETED ||
@@ -319,28 +341,64 @@ class DownloadQueueEngine(
     }
 
     private suspend fun runTask(initialTask: DownloadTask) {
-        if (initialTask.id in cancelledTaskIds) return
+        val execId = initialTask.executionId
+        val startedAttempt = initialTask.attemptCount
+        if (execId in cancelledExecutionIds) return
         try {
-            withNetworkSlot {
-                if (initialTask.id in cancelledTaskIds) return@withNetworkSlot
-                updateTask(initialTask.id) { current ->
+            var networkHeld = false
+            var waiter: CompletableDeferred<Unit>? = null
+            concurrencyMutex.withLock {
+                if (activeDownloadCount < maxConcurrent) {
+                    activeDownloadCount++
+                    networkHeld = true
+                } else {
+                    waiter = CompletableDeferred()
+                    waitingSlots.addLast(waiter!!)
+                }
+            }
+            val pending = waiter
+            if (pending != null) {
+                try {
+                    pending.await()
+                    networkHeld = true
+                } catch (cancel: CancellationException) {
+                    withContext(NonCancellable) {
+                        concurrencyMutex.withLock {
+                            if (!waitingSlots.remove(pending) && pending.isCompleted) {
+                                releaseSlotLocked()
+                            }
+                        }
+                    }
+                    throw cancel
+                }
+            }
+            try {
+                if (execId in cancelledExecutionIds) return
+                updateTaskIfAttemptMatches(initialTask.id, startedAttempt) { current ->
                     if (current.status == DownloadStatus.CANCELLED) current
                     else current.copy(status = DownloadStatus.DOWNLOADING, stageLabel = "Conectando...")
                 }
 
                 executor.execute(
                     task = initialTask,
-                    onProgress = { event -> applyProgress(initialTask.id, event) },
+                    onProgress = { event -> applyProgress(initialTask.id, startedAttempt, execId, event) },
                     withPostProcessSlot = { block ->
-                        if (initialTask.id in cancelledTaskIds) {
+                        if (execId in cancelledExecutionIds) {
                             throw CancellationException("Tarea cancelada")
                         }
-                        updateTask(initialTask.id) { current ->
+                        updateTaskIfAttemptMatches(initialTask.id, startedAttempt) { current ->
                             if (current.status == DownloadStatus.CANCELLED) current
                             else current.copy(status = DownloadStatus.POST_PROCESSING, stageLabel = "Procesando archivo...")
                         }
+                        // Liberar slot de red antes de esperar FFmpeg para no frenar descargas pendientes
+                        if (networkHeld) {
+                            networkHeld = false
+                            withContext(NonCancellable) {
+                                concurrencyMutex.withLock { releaseSlotLocked() }
+                            }
+                        }
                         ffmpegSemaphore.withPermit {
-                            if (initialTask.id in cancelledTaskIds) {
+                            if (execId in cancelledExecutionIds) {
                                 throw CancellationException("Tarea cancelada")
                             }
                             block()
@@ -348,8 +406,8 @@ class DownloadQueueEngine(
                     }
                 )
 
-                if (initialTask.id in cancelledTaskIds) return@withNetworkSlot
-                updateTask(initialTask.id) { current ->
+                if (execId in cancelledExecutionIds) return
+                updateTaskIfAttemptMatches(initialTask.id, startedAttempt) { current ->
                     if (current.status == DownloadStatus.CANCELLED) current
                     else current.copy(
                         status = DownloadStatus.COMPLETED,
@@ -362,21 +420,27 @@ class DownloadQueueEngine(
                         fullErrorLog = null
                     )
                 }
+            } finally {
+                if (networkHeld) {
+                    withContext(NonCancellable) {
+                        concurrencyMutex.withLock { releaseSlotLocked() }
+                    }
+                }
             }
         } catch (_: CancellationException) {
-            updateTask(initialTask.id) {
+            updateTaskIfAttemptMatches(initialTask.id, startedAttempt) {
                 it.copy(status = DownloadStatus.CANCELLED, stageLabel = "Cancelado", speedLabel = "", etaSeconds = null)
             }
         } catch (t: Throwable) {
-            if (initialTask.id in cancelledTaskIds) {
-                updateTask(initialTask.id) {
+            if (execId in cancelledExecutionIds) {
+                updateTaskIfAttemptMatches(initialTask.id, startedAttempt) {
                     it.copy(status = DownloadStatus.CANCELLED, stageLabel = "Cancelado", speedLabel = "", etaSeconds = null)
                 }
                 return
             }
             val raw = t.message?.takeIf { it.isNotBlank() } ?: t::class.simpleName ?: "Error desconocido"
             val summary = EngineDiagnostics.summarizeError(raw)
-            updateTask(initialTask.id) { current ->
+            updateTaskIfAttemptMatches(initialTask.id, startedAttempt) { current ->
                 if (current.status == DownloadStatus.CANCELLED) current
                 else current.copy(
                     status = DownloadStatus.FAILED,
@@ -388,14 +452,16 @@ class DownloadQueueEngine(
                     errorHistory = (current.errorHistory + "Intento ${current.attemptCount}: $summary").takeLast(5)
                 )
             }
+        } finally {
+            cancelledExecutionIds.remove(execId)
         }
     }
 
-    private fun applyProgress(taskId: String, event: ProgressEvent) {
-        if (taskId in cancelledTaskIds) return
+    private fun applyProgress(taskId: String, attempt: Int, execId: String, event: ProgressEvent) {
+        if (execId in cancelledExecutionIds) return
         when (event) {
-            is ProgressEvent.Stage -> updateTask(taskId) { current ->
-                if (current.status == DownloadStatus.CANCELLED || current.hasStartedTransfer) {
+            is ProgressEvent.Stage -> updateTaskIfAttemptMatches(taskId, attempt) { current ->
+                if (current.status == DownloadStatus.CANCELLED) {
                     current
                 } else {
                     current.copy(
@@ -405,20 +471,25 @@ class DownloadQueueEngine(
                 }
             }
 
-            is ProgressEvent.Downloading -> updateTask(taskId) { current ->
+            is ProgressEvent.Downloading -> updateTaskIfAttemptMatches(taskId, attempt) { current ->
                 if (current.status == DownloadStatus.CANCELLED) {
                     current
                 } else {
                     val newPct = event.percent ?: current.progressPercent
                     val newDownloaded = event.downloadedBytes ?: current.downloadedBytes
                     val started = current.hasStartedTransfer || newPct > 0f || newDownloaded > 0L
+                    val resolvedEta = if (event.etaSeconds == null && newPct >= 99.5f) {
+                        null
+                    } else {
+                        event.etaSeconds ?: current.etaSeconds
+                    }
                     current.copy(
                         status = DownloadStatus.DOWNLOADING,
                         title = event.title.ifBlank { current.title },
                         progressPercent = newPct,
                         speedLabel = event.speedLabel.takeUnless { it == "--" && current.speedLabel.isNotBlank() && current.speedLabel != "--" }
                             ?: current.speedLabel.ifBlank { event.speedLabel },
-                        etaSeconds = event.etaSeconds ?: current.etaSeconds,
+                        etaSeconds = resolvedEta,
                         downloadedBytes = newDownloaded,
                         totalBytes = event.totalBytes ?: current.totalBytes,
                         isEstimatedTotal = if (event.totalBytes != null) event.isEstimatedTotal else current.isEstimatedTotal,
@@ -430,7 +501,7 @@ class DownloadQueueEngine(
                 }
             }
 
-            is ProgressEvent.PostProcessing -> updateTask(taskId) { current ->
+            is ProgressEvent.PostProcessing -> updateTaskIfAttemptMatches(taskId, attempt) { current ->
                 if (current.status == DownloadStatus.CANCELLED) {
                     current
                 } else {
@@ -442,6 +513,16 @@ class DownloadQueueEngine(
             }
 
             ProgressEvent.Ignored -> Unit
+        }
+    }
+
+    private fun updateTaskIfAttemptMatches(
+        taskId: String,
+        attempt: Int,
+        transform: (DownloadTask) -> DownloadTask
+    ) {
+        _tasks.update { list ->
+            list.map { if (it.id == taskId && it.attemptCount == attempt) transform(it) else it }
         }
     }
 

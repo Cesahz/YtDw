@@ -249,7 +249,7 @@ class V030CoreFeaturesTest {
         engine.cancel(task.id)
         delay(60)
 
-        assertEquals(task.id, killedId.get())
+        assertEquals(task.executionId, killedId.get())
         assertEquals(DownloadStatus.CANCELLED, engine.tasks.value.first().status)
         assertEquals("Cancelado", engine.tasks.value.first().stageLabel)
     }

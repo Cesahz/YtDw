@@ -122,7 +122,7 @@ class AtomicEngineUpdater(
                 val line = rawLine.trim()
                 if (line.isEmpty()) continue
                 val parts = line.split(Regex("""\s+"""), limit = 2)
-                if (parts.size == 2 && parts[1].trimStart('*') == assetName) {
+                if (parts.size == 2 && parts[1].trimStart('*').removePrefix("./") == assetName) {
                     val hash = parts[0].lowercase()
                     if (hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }) {
                         return hash

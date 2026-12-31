@@ -1,6 +1,14 @@
 package com.mediavault.core.url
 
 import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+enum class TwitchNoticeKind {
+    OFFLINE,
+    LIVE_STREAM,
+    MUTED_SEGMENTS
+}
 
 /**
  * Extrae URLs http/https válidas de texto libre (portapapeles, Share Sheet o lotes),
@@ -10,7 +18,28 @@ object UrlExtractor {
 
     private val RAW_URL_REGEX = Regex("""https?://[^\s,;"'<>]+""", RegexOption.IGNORE_CASE)
     private val YT_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
-    private const val TRAILING_NOISE = ").,;]}'\""
+    private const val TRAILING_NOISE = ").,;]}'\"!:"
+    private val TWITCH_RESERVED_PATHS = setOf(
+        "videos", "clip", "directory", "downloads", "settings", "following",
+        "subscriptions", "drops", "inventory", "jobs", "turbo", "search",
+        "login", "signup", "messages", "wallet", "friends", "prime"
+    )
+
+    private fun safeParseUri(rawUrl: String): URI? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return null
+        return runCatching { URI(trimmed) }.getOrElse {
+            val sanitized = buildString(trimmed.length + 16) {
+                for (ch in trimmed) {
+                    when {
+                        ch.code in 0x20..0x7E && ch !in " []|^`{}\"" -> append(ch)
+                        else -> append(URLEncoder.encode(ch.toString(), "UTF-8").replace("+", "%20"))
+                    }
+                }
+            }
+            runCatching { URI(sanitized) }.getOrNull()
+        }
+    }
 
     fun extract(rawText: String?): List<String> {
         if (rawText.isNullOrBlank()) return emptyList()
@@ -26,29 +55,30 @@ object UrlExtractor {
     }
 
     /**
-     * Extrae el ID de 11 caracteres de un enlace de YouTube (watch, youtu.be, shorts, live, music).
+     * Extrae el ID de 11 caracteres de un enlace de YouTube (watch, youtu.be, shorts, live, music, nocookie, studio).
      */
     fun extractYouTubeVideoId(url: String): String? {
-        return try {
-            val uri = URI(url.trim())
-            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
-            val pathSegments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+        val uri = safeParseUri(url) ?: return null
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
+        val pathSegments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
 
-            val candidate = when {
-                host == "youtu.be" -> pathSegments.firstOrNull()
-                host == "youtube.com" || host == "music.youtube.com" -> {
-                    when (pathSegments.firstOrNull()?.lowercase()) {
-                        "watch" -> extractQueryParam(uri.rawQuery, "v")
-                        "shorts", "live", "embed", "v" -> pathSegments.getOrNull(1)
-                        else -> extractQueryParam(uri.rawQuery, "v")
-                    }
+        val candidate = when {
+            host == "youtu.be" -> pathSegments.firstOrNull()
+            host == "youtube.com" || host == "music.youtube.com" || host == "youtube-nocookie.com" -> {
+                when (pathSegments.firstOrNull()?.lowercase()) {
+                    "watch" -> extractQueryParam(uri.rawQuery, "v")
+                    "shorts", "live", "embed", "v" -> pathSegments.getOrNull(1)
+                    else -> extractQueryParam(uri.rawQuery, "v")
                 }
-                else -> null
             }
-            candidate?.takeIf { YT_ID_REGEX.matches(it) }
-        } catch (_: Exception) {
-            null
+            host == "studio.youtube.com" -> {
+                if (pathSegments.firstOrNull()?.equals("video", ignoreCase = true) == true) {
+                    pathSegments.getOrNull(1)
+                } else null
+            }
+            else -> null
         }
+        return candidate?.takeIf { YT_ID_REGEX.matches(it) }
     }
 
     fun youTubeThumbnailUrl(url: String): String? {
@@ -57,13 +87,20 @@ object UrlExtractor {
     }
 
     fun isYouTubeUrl(url: String): Boolean {
-        return try {
-            val uri = URI(url.trim())
-            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
-            host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
-        } catch (_: Exception) {
-            false
-        }
+        val uri = safeParseUri(url) ?: return false
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+        return host == "youtu.be" ||
+            host == "youtube.com" ||
+            host == "youtube-nocookie.com" ||
+            host.endsWith(".youtube.com")
+    }
+
+    fun isYouTubeChannelUrl(url: String): Boolean {
+        val uri = safeParseUri(url) ?: return false
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+        if (host != "youtube.com" && !host.endsWith(".youtube.com")) return false
+        val first = uri.path.orEmpty().split('/').firstOrNull { it.isNotBlank() }?.lowercase() ?: return false
+        return first.startsWith("@") || first == "channel" || first == "c" || first == "user"
     }
 
     /**
@@ -71,21 +108,17 @@ object UrlExtractor {
      * al compartir o pegar enlaces (YouTube, TikTok, Twitch, etc.).
      */
     fun detectPlatformLabel(url: String): String? {
-        return try {
-            val uri = URI(url.trim())
-            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
-            when {
-                host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> "YouTube"
-                host == "tiktok.com" || host.endsWith(".tiktok.com") -> "TikTok"
-                host == "twitch.tv" || host.endsWith(".twitch.tv") -> "Twitch"
-                host == "spotify.com" || host.endsWith(".spotify.com") || host == "spotify.link" || host == "spoti.fi" -> "Spotify"
-                host == "soundcloud.com" || host.endsWith(".soundcloud.com") -> "SoundCloud"
-                host == "instagram.com" || host.endsWith(".instagram.com") -> "Instagram"
-                host == "x.com" || host == "twitter.com" || host.endsWith(".twitter.com") -> "X"
-                else -> null
-            }
-        } catch (_: Exception) {
-            null
+        val uri = safeParseUri(url) ?: return null
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
+        return when {
+            host == "youtu.be" || host == "youtube.com" || host == "youtube-nocookie.com" || host.endsWith(".youtube.com") -> "YouTube"
+            host == "tiktok.com" || host.endsWith(".tiktok.com") -> "TikTok"
+            host == "twitch.tv" || host.endsWith(".twitch.tv") -> "Twitch"
+            host == "spotify.com" || host.endsWith(".spotify.com") || host == "spotify.link" || host == "spoti.fi" -> "Spotify"
+            host == "soundcloud.com" || host.endsWith(".soundcloud.com") -> "SoundCloud"
+            host == "instagram.com" || host.endsWith(".instagram.com") -> "Instagram"
+            host == "x.com" || host == "twitter.com" || host.endsWith(".twitter.com") -> "X"
+            else -> null
         }
     }
 
@@ -106,21 +139,33 @@ object UrlExtractor {
      * en lugar de un VOD (`/videos/...`) o un clip (`clips.twitch.tv/...`, `/clip/...`).
      */
     fun isTwitchLiveChannelUrl(url: String): Boolean {
-        return try {
-            val uri = URI(url.trim())
-            val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
-            if (host == "clips.twitch.tv") return false
-            if (host != "twitch.tv" && !host.endsWith(".twitch.tv")) return false
-            val segments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
-            if (segments.isEmpty()) return false
-            val first = segments[0].lowercase()
-            if (first == "videos" || first == "clip" || first == "directory" || first == "downloads") return false
-            if (segments.size >= 2 && (segments[1].equals("clip", ignoreCase = true) || segments[1].equals("video", ignoreCase = true) || segments[1].equals("videos", ignoreCase = true))) {
-                return false
-            }
-            segments.size == 1
-        } catch (_: Exception) {
-            false
+        val uri = safeParseUri(url) ?: return false
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return false
+        if (host == "clips.twitch.tv") return false
+        if (host != "twitch.tv" && !host.endsWith(".twitch.tv")) return false
+        val segments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+        if (segments.isEmpty()) return false
+        val first = segments[0].lowercase()
+        if (first in TWITCH_RESERVED_PATHS) return false
+        if (segments.size >= 2 && (segments[1].equals("clip", ignoreCase = true) || segments[1].equals("video", ignoreCase = true) || segments[1].equals("videos", ignoreCase = true))) {
+            return false
+        }
+        return segments.size == 1
+    }
+
+    fun detectTwitchNoticeKind(url: String, engineOutput: String? = null): TwitchNoticeKind? {
+        if (!isTwitchUrl(url)) return null
+        val lower = engineOutput.orEmpty().lowercase()
+        return when {
+            lower.contains("is offline") -> TwitchNoticeKind.OFFLINE
+            lower.contains("currently live") || lower.contains("live stream") ||
+                lower.contains("the channel is not currently live") ||
+                (engineOutput == null && isTwitchLiveChannelUrl(url)) -> TwitchNoticeKind.LIVE_STREAM
+            lower.contains("muted segment") || lower.contains("segments are muted") ||
+                lower.contains("unmuted") || lower.contains("copyrighted audio") ||
+                lower.contains("due to copyright") ->
+                TwitchNoticeKind.MUTED_SEGMENTS
+            else -> null
         }
     }
 
@@ -129,27 +174,30 @@ object UrlExtractor {
      * tramos silenciados por derechos de autor en VODs).
      */
     fun detectTwitchNotice(url: String, engineOutput: String? = null): String? {
-        if (!isTwitchUrl(url)) return null
-        val lower = engineOutput.orEmpty().lowercase()
-        return when {
-            lower.contains("is offline") ->
+        return when (detectTwitchNoticeKind(url, engineOutput)) {
+            TwitchNoticeKind.OFFLINE ->
                 "Este canal de Twitch está sin conexión en este momento. Comparte un VOD o un clip finalizado para descargarlo."
-            lower.contains("live stream") || lower.contains("is live") || isTwitchLiveChannelUrl(url) ->
+            TwitchNoticeKind.LIVE_STREAM ->
                 "Este enlace es un directo en vivo de Twitch. Puedes reproducirlo o recortar clips cuando sea un VOD o clip disponible."
-            lower.contains("muted") || lower.contains("unmuted") || lower.contains("copyright") ->
+            TwitchNoticeKind.MUTED_SEGMENTS ->
                 "Este VOD de Twitch contiene tramos silenciados por derechos de autor en la plataforma."
-            else -> null
+            null -> null
         }
     }
 
     fun isPlaylistUrl(url: String): Boolean {
-        return try {
-            val uri = URI(url.trim())
-            val listId = extractQueryParam(uri.rawQuery, "list")
-            !listId.isNullOrBlank() || uri.path.orEmpty().contains("/playlist", ignoreCase = true)
-        } catch (_: Exception) {
-            false
+        val uri = safeParseUri(url) ?: return false
+        val path = uri.path.orEmpty()
+        if (isYouTubeUrl(url)) {
+            if (path.contains("/playlist", ignoreCase = true)) return true
+            val listId = extractQueryParam(uri.rawQuery, "list")?.trim().orEmpty()
+            if (listId.isBlank()) return false
+            val hasVideoId = !extractQueryParam(uri.rawQuery, "v").isNullOrBlank()
+            val isPersonalOrMix = listId.startsWith("RD") || listId == "WL" || listId == "LL"
+            if (hasVideoId && isPersonalOrMix) return false
+            return true
         }
+        return path.contains("/playlist", ignoreCase = true)
     }
 
     private fun extractQueryParam(rawQuery: String?, key: String): String? {
@@ -157,7 +205,8 @@ object UrlExtractor {
         for (pair in rawQuery.split('&')) {
             val idx = pair.indexOf('=')
             if (idx > 0 && pair.substring(0, idx) == key) {
-                return pair.substring(idx + 1)
+                val rawVal = pair.substring(idx + 1)
+                return runCatching { URLDecoder.decode(rawVal, "UTF-8") }.getOrDefault(rawVal)
             }
         }
         return null
@@ -172,13 +221,8 @@ object UrlExtractor {
     }
 
     private fun isValidHttpUrl(url: String): Boolean {
-        if (url.isBlank()) return false
-        return try {
-            val uri = URI(url)
-            val scheme = uri.scheme?.lowercase()
-            (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
-        } catch (_: Exception) {
-            false
-        }
+        val uri = safeParseUri(url) ?: return false
+        val scheme = uri.scheme?.lowercase()
+        return (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
     }
 }

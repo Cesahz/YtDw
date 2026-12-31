@@ -35,6 +35,15 @@ object InnerTubeSearchParser {
                         }
                         if (results.size >= maxResults) return
                     }
+                    val lockup = node["lockupViewModel"] as? Map<*, *>
+                    if (lockup != null) {
+                        extractLockupViewModel(lockup)?.let { item ->
+                            if (seenIds.add(item.videoId)) {
+                                results.add(item)
+                            }
+                        }
+                        if (results.size >= maxResults) return
+                    }
                     for (value in node.values) {
                         if (results.size >= maxResults) break
                         traverse(value)
@@ -149,8 +158,11 @@ object InnerTubeSearchParser {
             ?.takeIf { it.isNotEmpty() }
             ?: "YouTube"
 
-        val duration = findBadgeText(lockup["contentImage"]).orEmpty()
-        val isLive = duration.equals("EN VIVO", ignoreCase = true) || duration.equals("LIVE", ignoreCase = true)
+        val badgeText = findBadgeText(lockup["contentImage"]).orEmpty()
+        val isLive = badgeText.equals("EN VIVO", ignoreCase = true) ||
+            badgeText.equals("LIVE", ignoreCase = true) ||
+            badgeText.equals("DIRECTO", ignoreCase = true)
+        val duration = if (isLive) "" else badgeText
         val thumbUrl = findBestThumbnailUrl(lockup["contentImage"])
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
@@ -165,24 +177,46 @@ object InnerTubeSearchParser {
     }
 
     private fun findBadgeText(node: Any?): String? {
-        when (node) {
-            is Map<*, *> -> {
-                val badge = node["thumbnailBadgeViewModel"] as? Map<*, *>
-                if (badge != null) {
-                    val txt = (badge["text"] as? String)?.trim()
-                    if (!txt.isNullOrEmpty()) return txt
+        val durationRegex = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
+        var fallbackLive: String? = null
+        var firstNonNoise: String? = null
+
+        fun scan(cur: Any?) {
+            when (cur) {
+                is Map<*, *> -> {
+                    val badge = cur["thumbnailBadgeViewModel"] as? Map<*, *>
+                    if (badge != null) {
+                        val txt = (badge["text"] as? String)?.trim()
+                        val style = (badge["badgeStyle"] as? String).orEmpty()
+                        if (!txt.isNullOrEmpty()) {
+                            if (durationRegex.matches(txt)) {
+                                firstNonNoise = txt
+                                return
+                            }
+                            if (style.contains("LIVE", ignoreCase = true) ||
+                                txt.equals("LIVE", ignoreCase = true) ||
+                                txt.equals("EN VIVO", ignoreCase = true) ||
+                                txt.equals("DIRECTO", ignoreCase = true)
+                            ) {
+                                fallbackLive = txt
+                            }
+                        }
+                    }
+                    for (v in cur.values) {
+                        if (firstNonNoise != null) return
+                        scan(v)
+                    }
                 }
-                for (v in node.values) {
-                    findBadgeText(v)?.let { return it }
-                }
-            }
-            is List<*> -> {
-                for (e in node) {
-                    findBadgeText(e)?.let { return it }
+                is List<*> -> {
+                    for (e in cur) {
+                        if (firstNonNoise != null) return
+                        scan(e)
+                    }
                 }
             }
         }
-        return null
+        scan(node)
+        return firstNonNoise ?: fallbackLive
     }
 
     private fun findBestThumbnailUrl(node: Any?): String? {
@@ -215,7 +249,7 @@ object InnerTubeSearchParser {
             ?: extractText(renderer["shortBylineText"])
             ?: "YouTube"
         val duration = extractText(renderer["lengthText"]).orEmpty()
-        val isLive = duration.isBlank()
+        val isLive = duration.isBlank() && hasLiveBadge(renderer)
 
         val thumbs = ((renderer["thumbnail"] as? Map<*, *>)?.get("thumbnails") as? List<*>)
             ?.mapNotNull { it as? Map<*, *> }
@@ -229,10 +263,35 @@ object InnerTubeSearchParser {
             videoId = videoId,
             title = title,
             channelName = channel,
-            durationLabel = if (isLive) "EN VIVO" else duration,
+            durationLabel = if (isLive) "" else duration,
             thumbnailUrl = thumbUrl,
             isLive = isLive
         )
+    }
+
+    private fun hasLiveBadge(renderer: Map<*, *>): Boolean {
+        val badges = renderer["badges"] as? List<*>
+        if (badges != null) {
+            for (entry in badges) {
+                val metadataBadge = (entry as? Map<*, *>)?.get("metadataBadgeRenderer") as? Map<*, *> ?: continue
+                val style = (metadataBadge["style"] as? String).orEmpty()
+                val label = (metadataBadge["label"] as? String).orEmpty()
+                if (style.contains("LIVE", ignoreCase = true) ||
+                    label.equals("LIVE", ignoreCase = true) ||
+                    label.equals("EN VIVO", ignoreCase = true) ||
+                    label.equals("DIRECTO", ignoreCase = true)
+                ) return true
+            }
+        }
+        val overlays = renderer["thumbnailOverlays"] as? List<*>
+        if (overlays != null) {
+            for (entry in overlays) {
+                val ts = (entry as? Map<*, *>)?.get("thumbnailOverlayTimeStatusRenderer") as? Map<*, *> ?: continue
+                val style = (ts["style"] as? String).orEmpty()
+                if (style.equals("LIVE", ignoreCase = true)) return true
+            }
+        }
+        return false
     }
 
     private fun extractText(node: Any?): String? {

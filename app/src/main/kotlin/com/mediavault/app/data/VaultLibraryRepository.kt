@@ -1116,7 +1116,17 @@ class VaultLibraryRepository(
             val previousFiles = srcDir.listFiles()?.filter { it.isFile }.orEmpty()
             val directSuccess = if (isCaseOnlyChange) {
                 val tmp = File(srcDir.parentFile, ".ytdw_rename_${System.currentTimeMillis()}")
-                srcDir.renameTo(tmp) && tmp.renameTo(dstDir)
+                if (srcDir.renameTo(tmp)) {
+                    if (tmp.renameTo(dstDir)) {
+                        true
+                    } else {
+                        // Rollback inmediato para nunca dejar la carpeta oculta como .ytdw_rename_*
+                        tmp.renameTo(srcDir)
+                        false
+                    }
+                } else {
+                    false
+                }
             } else {
                 srcDir.renameTo(dstDir)
             }
@@ -1185,7 +1195,7 @@ class VaultLibraryRepository(
             )
         } else {
             FolderRenameResult(
-                renamed = remapped.isNotEmpty(),
+                renamed = false,
                 newFolderName = safeNew,
                 remappedPaths = remapped,
                 errorMessage = "No se pudieron mover todos los archivos de la carpeta"

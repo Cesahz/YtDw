@@ -22,6 +22,9 @@ data class ResolvedMediaMetadata(
 object MediaMetadataResolver {
 
     suspend fun resolve(url: String): ResolvedMediaMetadata = withContext(Dispatchers.IO) {
+        if (!UrlExtractor.isYouTubeUrl(url)) {
+            return@withContext ResolvedMediaMetadata()
+        }
         val fallbackThumb = UrlExtractor.youTubeThumbnailUrl(url)
         val oembed = runCatching {
             val encoded = URLEncoder.encode(url, "UTF-8")

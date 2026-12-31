@@ -190,6 +190,9 @@ interface DownloadedMediaDao {
     @Query("SELECT * FROM downloaded_media_index WHERE videoId = :videoId AND mode = :mode AND isClip = 0 LIMIT 1")
     suspend fun findByVideoIdAndMode(videoId: String, mode: String): DownloadedMediaEntity?
 
+    @Query("SELECT * FROM downloaded_media_index WHERE videoId = :videoId AND mode = :mode AND isClip = :isClip LIMIT 1")
+    suspend fun findByKey(videoId: String, mode: String, isClip: Boolean): DownloadedMediaEntity?
+
     @Query("DELETE FROM downloaded_media_index WHERE filePath = :filePath")
     suspend fun deleteByPath(filePath: String)
 
@@ -232,6 +235,15 @@ interface LocalMediaMetadataDao {
 
     @Query("UPDATE OR IGNORE local_media_metadata SET filePath = :newPath WHERE filePath = :oldPath")
     suspend fun updateFilePath(oldPath: String, newPath: String)
+
+    @Transaction
+    suspend fun updateFilePathReplacingConflict(oldPath: String, newPath: String) {
+        if (oldPath == newPath) return
+        val existingOld = getByPath(oldPath) ?: return
+        deleteByPath(newPath)
+        deleteByPath(oldPath)
+        upsert(existingOld.copy(filePath = newPath))
+    }
 }
 
 @Dao
@@ -261,7 +273,32 @@ interface UserPlaylistDao {
     suspend fun updateSyncSource(playlistId: Long, sourceUrl: String?, syncedAt: Long)
 
     @Query("DELETE FROM user_playlists WHERE id = :playlistId AND isFavorites = 0")
-    suspend fun deletePlaylist(playlistId: Long)
+    suspend fun deletePlaylist(playlistId: Long): Int
+
+    @Transaction
+    suspend fun deleteNonFavoritesPlaylist(playlistId: Long): Boolean {
+        val deleted = deletePlaylist(playlistId)
+        if (deleted > 0) {
+            deleteAllEntriesForPlaylist(playlistId)
+            return true
+        }
+        return false
+    }
+
+    @Transaction
+    suspend fun getOrCreateFavoritesPlaylist(name: String, now: Long): Long {
+        val existing = getFavoritesPlaylistOnce()
+        if (existing != null) return existing.id
+        return insertPlaylist(
+            UserPlaylistEntity(
+                name = name,
+                isFavorites = true,
+                sortMode = UserPlaylistEntity.SORT_CUSTOM,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        )
+    }
 
     @Query("SELECT * FROM playlist_entries ORDER BY playlistId ASC, position ASC, addedAtMillis ASC")
     fun observeAllEntries(): Flow<List<PlaylistEntryEntity>>
@@ -328,6 +365,9 @@ interface MappedFolderDao {
 interface LyricsCacheDao {
     @Query("SELECT * FROM lyrics_cache")
     suspend fun getAllOnce(): List<LyricsCacheEntity>
+
+    @Query("DELETE FROM lyrics_cache WHERE filePath = :filePath")
+    suspend fun deleteByFilePath(filePath: String)
 
     @Query("SELECT * FROM lyrics_cache WHERE cacheKey = :cacheKey LIMIT 1")
     suspend fun getByKey(cacheKey: String): LyricsCacheEntity?

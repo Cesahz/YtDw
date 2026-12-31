@@ -127,6 +127,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -163,6 +164,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -546,6 +548,8 @@ fun PlayerOverlay(
                     onTogglePlayPause = onTogglePlayPause,
                     onSeekTo = onSeekTo,
                     onSeekBy = onSeekBy,
+                    onNext = onNext,
+                    onPrevious = onPrevious,
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
                     onJumpToQueuePosition = onJumpToQueuePosition,
@@ -720,10 +724,12 @@ fun PlayerOverlay(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = when (height) {
-                                    1080 -> stringResource(R.string.player_quality_label_full_hd, height)
-                                    720 -> stringResource(R.string.player_quality_label_hd, height)
-                                    480 -> stringResource(R.string.player_quality_label_sd, height)
+                                text = when {
+                                    height >= 2160 -> stringResource(R.string.player_quality_label_4k, height)
+                                    height >= 1440 -> stringResource(R.string.player_quality_label_qhd, height)
+                                    height >= 1080 -> stringResource(R.string.player_quality_label_full_hd, height)
+                                    height >= 720 -> stringResource(R.string.player_quality_label_hd, height)
+                                    height >= 480 -> stringResource(R.string.player_quality_label_sd, height)
                                     else -> stringResource(R.string.player_quality_label_saver, height)
                                 },
                                 style = MaterialTheme.typography.titleMedium,
@@ -776,7 +782,11 @@ fun PlayerOverlay(
                 onSeekTo(range.first)
             }
         }
-        val durationSec = (playerState.durationMs / 1000L).coerceAtLeast(30L)
+        val durationSec = if (playerState.durationMs > 0L) {
+            (playerState.durationMs / 1000L).coerceAtLeast(2L)
+        } else {
+            60L
+        }
         ClipTrimmerBottomSheet(
             sourceTitle = track.title,
             initialDurationSeconds = durationSec,
@@ -930,6 +940,8 @@ private fun YouTubeStyleVideoStage(
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSeekBy: (Long) -> Unit,
+    onNext: () -> Unit = {},
+    onPrevious: () -> Unit = {},
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onJumpToQueuePosition: (Int) -> Unit,
@@ -947,10 +959,12 @@ private fun YouTubeStyleVideoStage(
 ) {
     val density = LocalDensity.current
     val collapseDragThresholdPx = with(density) { 96.dp.toPx() }
+    val enterFullscreenDragThresholdPx = with(density) { 64.dp.toPx() }
     val exitFullscreenDragThresholdPx = with(density) { 78.dp.toPx() }
 
     var controlsVisible by remember(track.id) { mutableStateOf(true) }
     var dragging by remember(track.id) { mutableStateOf(false) }
+    var zoomToFill by remember(track.id) { mutableStateOf(false) }
     var videoBoxSize by remember { mutableStateOf(IntSize.Zero) }
     var videoDragDownY by remember(track.id) { mutableFloatStateOf(0f) }
 
@@ -963,6 +977,7 @@ private fun YouTubeStyleVideoStage(
     val latestIsFullscreen by rememberUpdatedState(isFullscreen)
     val latestOnCollapse by rememberUpdatedState(onCollapse)
     val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+    val latestCanFullscreen by rememberUpdatedState(!playerState.isResolvingStream && exoPlayer != null)
 
     val fullscreenProgress by animateFloatAsState(
         targetValue = if (isFullscreen) 1f else 0f,
@@ -1070,8 +1085,11 @@ private fun YouTubeStyleVideoStage(
                                         latestOnToggleFullscreen(false)
                                     }
                                 } else {
-                                    if (videoDragDownY >= collapseDragThresholdPx) {
-                                        latestOnCollapse()
+                                    when {
+                                        videoDragDownY >= collapseDragThresholdPx -> latestOnCollapse()
+                                        videoDragDownY <= -enterFullscreenDragThresholdPx && latestCanFullscreen -> {
+                                            latestOnToggleFullscreen(true)
+                                        }
                                     }
                                 }
                                 videoDragDownY = 0f
@@ -1079,33 +1097,64 @@ private fun YouTubeStyleVideoStage(
                             onDragCancel = { videoDragDownY = 0f },
                             onVerticalDrag = { _, dragAmount ->
                                 videoDragDownY = (videoDragDownY + dragAmount)
-                                    .coerceIn(0f, collapseDragThresholdPx * 2.2f)
+                                    .coerceIn(-enterFullscreenDragThresholdPx * 1.6f, collapseDragThresholdPx * 2.2f)
                             }
                         )
                     }
             ) {
                 if (!playerState.isResolvingStream && exoPlayer != null) {
                     val surfacePlayer = if (attachVideoSurface) exoPlayer else null
-                    AndroidView(
-                        factory = { ctx ->
-                            val inflated = runCatching {
-                                LayoutInflater.from(ctx)
-                                    .inflate(R.layout.ytdw_texture_player_view, null, false) as? PlayerView
-                            }.getOrNull()
-                            (inflated ?: PlayerView(ctx)).apply {
-                                useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                player = surfacePlayer
-                            }
-                        },
-                        update = { view ->
-                            if (view.player !== surfacePlayer) view.player = surfacePlayer
-                        },
-                        onRelease = { view ->
-                            view.player = null
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    val useSurfaceView = playerState.isFullscreenVideo
+                    key(useSurfaceView) {
+                        AndroidView(
+                            factory = { ctx ->
+                                val layoutRes = if (useSurfaceView) {
+                                    R.layout.ytdw_surface_player_view
+                                } else {
+                                    R.layout.ytdw_texture_player_view
+                                }
+                                val inflated = runCatching {
+                                    LayoutInflater.from(ctx)
+                                        .inflate(layoutRes, null, false) as? PlayerView
+                                }.getOrNull()
+                                (inflated ?: PlayerView(ctx)).apply {
+                                    useController = false
+                                    resizeMode = if (isFullscreen && zoomToFill) {
+                                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    } else {
+                                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    }
+                                    keepScreenOn = playerState.isPlaying && track.isVideo
+                                    player = surfacePlayer
+                                }
+                            },
+                            update = { view ->
+                                val reattached = view.player !== surfacePlayer && surfacePlayer != null
+                                if (view.player !== surfacePlayer) view.player = surfacePlayer
+                                val targetResizeMode = if (isFullscreen && zoomToFill) {
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                } else {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                                if (view.resizeMode != targetResizeMode) {
+                                    view.resizeMode = targetResizeMode
+                                }
+                                view.keepScreenOn = playerState.isPlaying && track.isVideo
+                                // Forzar render de fotograma clave al reenlazar estando en pausa para quitar shutter negro
+                                if (reattached &&
+                                    surfacePlayer.playbackState == Player.STATE_READY &&
+                                    !surfacePlayer.isPlaying
+                                ) {
+                                    surfacePlayer.seekTo(surfacePlayer.currentPosition)
+                                }
+                            },
+                            onRelease = { view ->
+                                view.keepScreenOn = false
+                                view.player = null
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else if (!track.thumbnailUrl.isNullOrBlank()) {
                     RemoteThumbnail(
                         thumbnailUrl = track.thumbnailUrl,
@@ -1190,6 +1239,25 @@ private fun YouTubeStyleVideoStage(
                                     }
                                 }
                                 if (isFullscreen) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .clickable { zoomToFill = !zoomToFill }
+                                            .padding(end = 4.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                                    ) {
+                                        Text(
+                                            text = if (zoomToFill) {
+                                                stringResource(R.string.player_video_resize_fill)
+                                            } else {
+                                                stringResource(R.string.player_video_resize_fit)
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                     IconButton(onClick = { onToggleFullscreen(false) }) {
                                         Icon(
                                             imageVector = Icons.Rounded.FullscreenExit,
@@ -1227,9 +1295,22 @@ private fun YouTubeStyleVideoStage(
                             modifier = Modifier.align(Alignment.Center)
                         ) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 36.dp else 28.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 24.dp else 28.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (isFullscreen && track.isLocal && playerState.queueState.tracks.size > 1) {
+                                    IconButton(
+                                        onClick = onPrevious,
+                                        enabled = !playerState.isResolvingStream
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SkipPrevious,
+                                            contentDescription = stringResource(R.string.player_cd_previous),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = { onSeekBy(-10_000L) },
                                     enabled = !playerState.isResolvingStream
@@ -1281,6 +1362,19 @@ private fun YouTubeStyleVideoStage(
                                         tint = Color.White,
                                         modifier = Modifier.size(if (isFullscreen) 38.dp else 32.dp)
                                     )
+                                }
+                                if (isFullscreen && (playerState.queueState.hasNext || (!track.isLocal && playerState.relatedVideos.isNotEmpty()))) {
+                                    IconButton(
+                                        onClick = onNext,
+                                        enabled = !playerState.isResolvingStream
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SkipNext,
+                                            contentDescription = stringResource(R.string.player_cd_next),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1570,11 +1664,13 @@ private fun YouTubeStyleVideoStage(
                             },
                             onClick = onCycleRepeat
                         )
-                        SubtlePlayerActionPill(
-                            label = stringResource(R.string.player_pill_trim_clip),
-                            icon = Icons.Rounded.ContentCut,
-                            onClick = onOpenClipTrimmer
-                        )
+                        if (!track.isEphemeral) {
+                            SubtlePlayerActionPill(
+                                label = stringResource(R.string.player_pill_trim_clip),
+                                icon = Icons.Rounded.ContentCut,
+                                onClick = onOpenClipTrimmer
+                            )
+                        }
                         SubtlePlayerActionPill(
                             label = sleepTimerCompactLabel(
                                 playerState.sleepTimer,
@@ -1701,6 +1797,10 @@ private fun AudioMusicPlayerStage(
     var showLyricsView by remember { mutableStateOf(false) }
     var showEditLyricsDialog by remember(track.id) { mutableStateOf(false) }
     var editLyricsDraft by remember(track.id) { mutableStateOf("") }
+
+    BackHandler(enabled = showLyricsView && !showEditLyricsDialog) {
+        showLyricsView = false
+    }
 
     LaunchedEffect(showLyricsView, track.id) {
         if (showLyricsView) {
@@ -2201,11 +2301,13 @@ private fun AudioMusicPlayerStage(
                             iconTint = MaterialTheme.colorScheme.primary,
                             onClick = onOpenDownloadSheet
                         )
-                        SubtlePlayerActionPill(
-                            label = stringResource(R.string.player_pill_trim_clip),
-                            icon = Icons.Rounded.ContentCut,
-                            onClick = onOpenClipTrimmer
-                        )
+                        if (!track.isEphemeral) {
+                            SubtlePlayerActionPill(
+                                label = stringResource(R.string.player_pill_trim_clip),
+                                icon = Icons.Rounded.ContentCut,
+                                onClick = onOpenClipTrimmer
+                            )
+                        }
                     }
                 }
 
@@ -3704,6 +3806,12 @@ private fun openSystemAudioEqualizer(context: Context, audioSessionId: Int) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(
+            context,
+            context.getString(R.string.player_eq_system_unavailable),
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }
 
@@ -3872,10 +3980,13 @@ private fun OfflineTrackOptionsSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
+                                val favPlaylistName = stringResource(R.string.vault_favorites_playlist_name)
                                 ChipRow<UserPlaylistUi?>(
                                     items = playlists,
                                     selected = null,
-                                    labelOf = { it?.name.orEmpty() },
+                                    labelOf = { pl ->
+                                        if (pl?.isFavorites == true) favPlaylistName else pl?.name.orEmpty()
+                                    },
                                     onSelect = { chosen -> if (chosen != null) onAddToPlaylist(chosen.id) }
                                 )
                             }

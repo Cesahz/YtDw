@@ -1165,8 +1165,8 @@ fun formatEta(seconds: Long): String {
     val mins = s / 60
     val rem = s % 60
     val hrs = mins / 60
-    return if (hrs > 0) "%02d:%02d:%02d".format(hrs, mins % 60, rem)
-    else "%02d:%02d".format(mins, rem)
+    return if (hrs > 0) String.format(java.util.Locale.US, "%02d:%02d:%02d", hrs, mins % 60, rem)
+    else String.format(java.util.Locale.US, "%02d:%02d", mins, rem)
 }
 
 fun formatBytes(bytes: Long): String {
@@ -1559,17 +1559,12 @@ fun VerticalFastScrollbar(
             }
         }
 
-        // Carril vertical interactivo con zona táctil cómoda de 30 dp
+        // Carril vertical interactivo angosto (20 dp, solo arrastre) para no robar toques del menú ⋮
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(30.dp)
+                .width(20.dp)
                 .align(Alignment.CenterEnd)
-                .pointerInput(itemCount, headerCount, usableTrackPx) {
-                    detectTapGestures { offset ->
-                        jumpToY(offset.y)
-                    }
-                }
                 .pointerInput(itemCount, headerCount, usableTrackPx) {
                     detectVerticalDragGestures(
                         onDragStart = { startOffset ->

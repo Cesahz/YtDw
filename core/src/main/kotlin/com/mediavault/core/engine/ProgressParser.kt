@@ -1,7 +1,22 @@
 package com.mediavault.core.engine
 
+enum class ProgressStageKind {
+    CONNECTING,
+    FETCHING_FORMATS,
+    PREPARING,
+    PREPARING_FRAGMENTS,
+    STARTING_TRANSFER,
+    MERGING,
+    EXTRACTING_AUDIO,
+    WRITING_METADATA,
+    POST_PROCESSING
+}
+
 sealed interface ProgressEvent {
-    data class Stage(val stage: String) : ProgressEvent
+    data class Stage(
+        val stage: String,
+        val kind: ProgressStageKind? = null
+    ) : ProgressEvent
 
     data class Downloading(
         val percent: Float?,
@@ -15,7 +30,11 @@ sealed interface ProgressEvent {
         val isEstimatedTotal: Boolean = false
     ) : ProgressEvent
 
-    data class PostProcessing(val stage: String) : ProgressEvent
+    data class PostProcessing(
+        val stage: String,
+        val kind: ProgressStageKind = ProgressStageKind.POST_PROCESSING
+    ) : ProgressEvent
+
     data object Ignored : ProgressEvent
 }
 
@@ -87,14 +106,21 @@ object ProgressParser {
             )
         }
 
-        if (line.startsWith("[Merger]") || line.startsWith("[FixupM3u8]")) {
-            return ProgressEvent.PostProcessing("Uniendo video y audio...")
+        if (line.startsWith("[Merger]") || line.startsWith("[FixupM3u8]") || line.startsWith("[FixupM4a]")) {
+            return ProgressEvent.PostProcessing("Uniendo video y audio...", ProgressStageKind.MERGING)
         }
         if (line.startsWith("[ExtractAudio]")) {
-            return ProgressEvent.PostProcessing("Extrayendo audio...")
+            return ProgressEvent.PostProcessing("Extrayendo audio...", ProgressStageKind.EXTRACTING_AUDIO)
         }
         if (line.startsWith("[Metadata]") || line.startsWith("[EmbedThumbnail]")) {
-            return ProgressEvent.PostProcessing("Escribiendo metadatos...")
+            return ProgressEvent.PostProcessing("Escribiendo metadatos...", ProgressStageKind.WRITING_METADATA)
+        }
+        if (line.startsWith("[MoveFiles]") ||
+            line.startsWith("[SponsorBlock]") ||
+            line.startsWith("[ModifyChapters]") ||
+            line.startsWith("[VideoConvertor]")
+        ) {
+            return ProgressEvent.PostProcessing("Procesando archivo...", ProgressStageKind.POST_PROCESSING)
         }
 
         // Fases reales previas al primer byte para evitar pantalla congelada en 0%
@@ -104,22 +130,22 @@ object ProgressParser {
             line.contains("Downloading ios player", ignoreCase = true) ||
             line.contains("Downloading GQL", ignoreCase = true)
         ) {
-            return ProgressEvent.Stage("Conectando con el servidor...")
+            return ProgressEvent.Stage("Conectando con el servidor...", ProgressStageKind.CONNECTING)
         }
         if (line.contains("Downloading m3u8", ignoreCase = true) ||
             line.contains("Downloading manifest", ignoreCase = true) ||
             line.contains("Downloading player", ignoreCase = true)
         ) {
-            return ProgressEvent.Stage("Obteniendo formatos...")
+            return ProgressEvent.Stage("Obteniendo formatos...", ProgressStageKind.FETCHING_FORMATS)
         }
         if (line.startsWith("[info]") && line.contains("Downloading", ignoreCase = true)) {
-            return ProgressEvent.Stage("Preparando descarga...")
+            return ProgressEvent.Stage("Preparando descarga...", ProgressStageKind.PREPARING)
         }
         if (line.startsWith("[hlsnative]") || line.contains("Total fragments:", ignoreCase = true)) {
-            return ProgressEvent.Stage("Preparando fragmentos...")
+            return ProgressEvent.Stage("Preparando fragmentos...", ProgressStageKind.PREPARING_FRAGMENTS)
         }
         if (line.startsWith("[download] Destination:")) {
-            return ProgressEvent.Stage("Iniciando transferencia...")
+            return ProgressEvent.Stage("Iniciando transferencia...", ProgressStageKind.STARTING_TRANSFER)
         }
 
         return ProgressEvent.Ignored

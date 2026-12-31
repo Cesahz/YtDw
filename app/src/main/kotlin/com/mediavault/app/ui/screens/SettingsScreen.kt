@@ -1041,11 +1041,37 @@ private fun StorageSubScreen(
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                    IconButton(onClick = { onDeleteSemanticPath(candidate.filePath) }) {
+                                    var confirmSemanticDelete by remember(candidate.filePath) { mutableStateOf(false) }
+                                    IconButton(onClick = { confirmSemanticDelete = true }) {
                                         Icon(
                                             imageVector = Icons.Rounded.Delete,
                                             contentDescription = stringResource(R.string.settings_storage_semantic_delete_cd),
                                             tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (confirmSemanticDelete) {
+                                        AlertDialog(
+                                            onDismissRequest = { confirmSemanticDelete = false },
+                                            title = { Text(stringResource(R.string.common_action_delete)) },
+                                            text = { Text(candidate.filePath.substringAfterLast('/')) },
+                                            confirmButton = {
+                                                TextButton(
+                                                    onClick = {
+                                                        confirmSemanticDelete = false
+                                                        onDeleteSemanticPath(candidate.filePath)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        stringResource(R.string.common_action_delete),
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { confirmSemanticDelete = false }) {
+                                                    Text(stringResource(R.string.common_action_cancel))
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -1750,8 +1776,9 @@ private fun AppearanceSubScreen(
                                 ) {
                                     ReactiveOledBackground(
                                         selectedTabIndex = 0,
-                                        isActivityActive = true,
+                                        isActivityActive = selected,
                                         reduceAnimations = reduceAnimations,
+                                        paused = !selected,
                                         backgroundStyle = style,
                                         modifier = Modifier.fillMaxSize()
                                     ) {}

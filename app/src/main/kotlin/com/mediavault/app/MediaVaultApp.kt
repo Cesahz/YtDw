@@ -19,7 +19,6 @@ import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.data.LocalMetadataIndexer
 import com.mediavault.app.data.LyricsRepository
 import com.mediavault.app.data.SpotifyPlaylistRepository
-import com.mediavault.app.data.UserPlaylistEntity
 import com.mediavault.app.data.VaultBackupRepository
 import com.mediavault.app.data.VaultDatabase
 import com.mediavault.app.data.VaultLibraryRepository
@@ -52,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -69,10 +69,23 @@ class MediaVaultApp : Application() {
     val coverArtRevision: StateFlow<Int> = _coverArtRevision.asStateFlow()
 
     @Volatile
+    private var cachedLocalizedPair: Pair<AppLanguage, Context>? = null
+
+    @Volatile
+    private var cachedVerifiedYtDlpVersion: String? = null
+
+    @Volatile
     var currentAppLanguage: AppLanguage = AppLanguage.SYSTEM
         private set
 
-    fun localizedContext(): Context = withAppLanguage(currentAppLanguage)
+    fun localizedContext(): Context {
+        val lang = currentAppLanguage
+        val cached = cachedLocalizedPair
+        if (cached != null && cached.first == lang) return cached.second
+        val created = withAppLanguage(lang)
+        cachedLocalizedPair = lang to created
+        return created
+    }
 
     fun getLocalizedString(@StringRes resId: Int, vararg args: Any): String {
         val ctx = localizedContext()
@@ -80,7 +93,7 @@ class MediaVaultApp : Application() {
     }
 
     fun notifyCoverArtUpdated() {
-        _coverArtRevision.value += 1
+        _coverArtRevision.update { it + 1 }
     }
 
     lateinit var vaultPolicy: VaultPathPolicy
@@ -148,17 +161,25 @@ class MediaVaultApp : Application() {
             libraryRepo = libraryRepo,
             downloadedMediaDao = database.downloadedMediaDao(),
             coverArtStore = coverArtStore,
-            diagnosticLogger = diagnosticLogger
+            diagnosticLogger = diagnosticLogger,
+            onVerifiedYtDlpVersion = { ver ->
+                cachedVerifiedYtDlpVersion = ver
+                appScope.launch { configRepo.setLastVerifiedYtDlpVersion(ver) }
+            },
+            cachedYtDlpVersionProvider = { cachedVerifiedYtDlpVersion }
         )
+        appScope.launch {
+            cachedVerifiedYtDlpVersion = configRepo.getLastVerifiedYtDlpVersion()
+        }
         searchRepo = YouTubeSearchRepository(engineBridge)
         playerController = YtDwPlayerController(this, engineBridge, searchRepo, coverArtStore, diagnosticLogger)
         queueEngine = DownloadQueueEngine(
             scope = appScope,
             executor = engineBridge,
             maxConcurrentDownloads = 2,
-            onCancelTask = { taskId ->
+            onCancelTask = { executionId ->
                 appScope.launch(Dispatchers.IO) {
-                    engineBridge.cancelTaskProcess(taskId)
+                    engineBridge.cancelTaskProcess(executionId)
                 }
             }
         )
@@ -191,19 +212,10 @@ class MediaVaultApp : Application() {
         // Arranque ligero: migración segura media -> YtDw y playlist Favoritas base sin spawnear Python/red
         appScope.launch {
             runCatching {
-                val fav = database.userPlaylistDao().getFavoritesPlaylistOnce()
-                if (fav == null) {
-                    val now = System.currentTimeMillis()
-                    database.userPlaylistDao().insertPlaylist(
-                        UserPlaylistEntity(
-                            name = "Favoritas",
-                            isFavorites = true,
-                            sortMode = UserPlaylistEntity.SORT_CUSTOM,
-                            createdAtMillis = now,
-                            updatedAtMillis = now
-                        )
-                    )
-                }
+                database.userPlaylistDao().getOrCreateFavoritesPlaylist(
+                    name = "Favoritas",
+                    now = System.currentTimeMillis()
+                )
             }
             runCatching {
                 val moved = libraryRepo.migrateLegacyVaultRootIfNeeded(downloadsRoot, database.downloadedMediaDao())
@@ -215,6 +227,7 @@ class MediaVaultApp : Application() {
         appScope.launch {
             val dao = database.downloadRecordDao()
             val lastPersisted = HashMap<String, PersistableTaskSnapshot>()
+            val createdAtById = HashMap<String, Long>()
             queueEngine.tasks
                 .map { tasks ->
                     tasks.map { t ->
@@ -230,10 +243,14 @@ class MediaVaultApp : Application() {
                     }
                 }
                 .distinctUntilChanged()
-                .collectLatest { snapshots ->
+                .collect { snapshots ->
                     val now = System.currentTimeMillis()
+                    val activeIds = snapshots.map { it.id }.toSet()
+                    lastPersisted.keys.retainAll(activeIds)
+                    createdAtById.keys.retainAll(activeIds)
                     for (s in snapshots) {
                         if (lastPersisted[s.id] == s) continue
+                        val createdAt = createdAtById.getOrPut(s.id) { now }
                         dao.upsert(
                             DownloadRecordEntity(
                                 id = s.id,
@@ -243,7 +260,7 @@ class MediaVaultApp : Application() {
                                 folderName = s.folderName,
                                 status = s.status,
                                 errorMessage = s.errorMessage,
-                                createdAtMillis = now,
+                                createdAtMillis = createdAt,
                                 updatedAtMillis = now
                             )
                         )
@@ -288,7 +305,7 @@ class MediaVaultApp : Application() {
 
             val missingIds = (fromIndex + fromRecords)
                 .distinct()
-                .filter { it.isNotBlank() && coverArtStore.existingCoverFile(it) == null }
+                .filter { YOUTUBE_VIDEO_ID_REGEX.matches(it) && coverArtStore.existingCoverFile(it) == null }
 
             if (missingIds.isNotEmpty()) {
                 val savedCount = AtomicInteger(0)
@@ -367,7 +384,8 @@ class MediaVaultApp : Application() {
         urls: List<String>,
         config: DownloadConfig,
         bypassArchive: Boolean = false,
-        prefilledMeta: Map<String, Pair<String, String?>> = emptyMap()
+        prefilledMeta: Map<String, Pair<String, String?>> = emptyMap(),
+        replaceTargetPath: String? = null
     ): Int {
         if (urls.isEmpty() || !hasStoragePermission()) return 0
         ensureForegroundServicesInitialized()
@@ -375,12 +393,13 @@ class MediaVaultApp : Application() {
             urls = urls,
             config = config,
             bypassArchive = bypassArchive,
-            prefilledMeta = prefilledMeta
+            prefilledMeta = prefilledMeta,
+            replaceTargetPath = replaceTargetPath
         )
         if (created.isEmpty()) return 0
         DownloadForegroundService.start(this)
         for (task in created) {
-            if (prefilledMeta[task.url] == null) {
+            if (prefilledMeta[task.url] == null && UrlExtractor.isYouTubeUrl(task.url)) {
                 appScope.launch {
                     metadataSemaphore.withPermit {
                         val meta = MediaMetadataResolver.resolve(task.url)
@@ -393,10 +412,11 @@ class MediaVaultApp : Application() {
     }
 
     fun retryDownload(taskId: String) {
+        if (!hasStoragePermission()) return
         val existing = queueEngine.tasks.value.firstOrNull { it.id == taskId } ?: return
         if (queueEngine.retry(taskId)) {
             DownloadForegroundService.start(this)
-            if (existing.title.isBlank()) {
+            if (existing.title.isBlank() && UrlExtractor.isYouTubeUrl(existing.url)) {
                 appScope.launch {
                     metadataSemaphore.withPermit {
                         val meta = MediaMetadataResolver.resolve(existing.url)
@@ -409,9 +429,19 @@ class MediaVaultApp : Application() {
 
     companion object {
         private const val YTDLP_AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        private val YOUTUBE_VIDEO_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
+    }
+
+    override fun onTerminate() {
+        appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        if (::database.isInitialized) {
+            runCatching { database.close() }
+        }
+        super.onTerminate()
     }
 
     fun retryAllFailedDownloads(): Int {
+        if (!hasStoragePermission()) return 0
         val count = queueEngine.retryAllFailed()
         if (count > 0) {
             DownloadForegroundService.start(this)

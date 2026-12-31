@@ -2,7 +2,13 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
-## [v1.0.0-rc.1] — Pre-release en validación (`develop`)
+## [v1.0.0-rc.2] — Pre-release en validación (`develop`)
+
+- Corrección integral de reproducción de video en línea: nuevos clientes InnerTube (`IOS_PRODUCER`, `VISIONOS`), cabeceras y sonda `Range: bytes=0-` anti-403, soporte nativo `media3-exoplayer-hls`/`dash`, `SurfaceView` en pantalla completa, `keepScreenOn`, recorte `shortEdges`, Shorts verticales `720p`/`1080p` y etiquetas `4K`/`QHD`.
+- Blindaje de motor y datos: `executionId` por intento en cola, `DownloadForegroundService` seguro en Android 12-16, backup/rollback en `Cambiar versión`, protección transaccional de Favoritas, `ReplaceFileCorruptionHandler` en DataStore y verificación de firma *fail-closed* en `AppUpdateManager`.
+- Pulido UI/UX y localización EN/ES: `Context.findActivity()`, Tema Claro en explorador/importador, Clip Studio `<30 s` y `dp`, alternador Ajustar/Llenar y gesto swipe-up en pantalla completa, confirmación en dos pasos al eliminar carpetas no vacías, confirmación de borrado en duplicados semánticos, barra de scroll sin robo de toques y botón de previsualización en enlaces directos y *QuickShare*. Ver [notas completas](docs/releases/v1.0.0-rc.2.md).
+
+## [v1.0.0-rc.1] — Pre-release anterior (`develop`)
 
 - Interfaz bilingüe completa (`English` / `Español`) con recursos en `res/values/` y `res/values-es/`, selector de idioma en **Ajustes → Apariencia** (`Sistema`, `Español`, `English`) y cambio en vivo mediante `ProvideAppLanguage` y mensajes localizados de `VaultViewModel`.
 - Nuevos flavors de compilación `full` (con Google Drive `appDataFolder` opcional) y `foss` puro sin Google Play Services (oculta la sección de Google Drive y mantiene intacto el respaldo `.ytdw-backup`).

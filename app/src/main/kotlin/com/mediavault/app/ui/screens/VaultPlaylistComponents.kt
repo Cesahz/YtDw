@@ -162,7 +162,11 @@ internal fun VirtualPlaylistCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = playlist.name,
+                    text = if (playlist.isFavorites) {
+                        stringResource(R.string.vault_favorites_playlist_name)
+                    } else {
+                        playlist.name
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -866,7 +870,11 @@ internal fun VirtualPlaylistDetailView(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = playlist.name,
+                    text = if (playlist.isFavorites) {
+                        stringResource(R.string.vault_favorites_playlist_name)
+                    } else {
+                        playlist.name
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,

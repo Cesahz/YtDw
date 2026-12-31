@@ -20,11 +20,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.mediavault.app.MediaVaultApp
+import com.mediavault.app.R
 import com.mediavault.app.data.DiagnosticLogger
 import com.mediavault.app.data.LocalCoverArtStore
 import com.mediavault.app.engine.AndroidEngineBridge
@@ -34,11 +39,11 @@ import com.mediavault.core.player.PlaybackQueueState
 import com.mediavault.core.player.RepeatMode
 import com.mediavault.core.search.SearchResult
 import com.mediavault.core.stream.ResolvedMediaStream
+import com.mediavault.core.url.UrlExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -103,7 +108,13 @@ class YtDwPlayerController(
     private val coverArtStore: LocalCoverArtStore? = null,
     private val diagnosticLogger: DiagnosticLogger? = null
 ) {
-    private val streamResolver = InnerTubeStreamResolver(engineBridge, diagnosticLogger)
+    private val streamResolver = InnerTubeStreamResolver(
+        engineBridge = engineBridge,
+        diagnosticLogger = diagnosticLogger,
+        languageProvider = {
+            (context.applicationContext as? MediaVaultApp)?.localizedContext()?.resources?.configuration?.locales?.get(0)?.language ?: "en"
+        }
+    )
     private val enhancerController = AudioEnhancerController()
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -118,15 +129,28 @@ class YtDwPlayerController(
     private var sleepTimerTargetElapsedMs: Long? = null
     private var fadeInJob: Job? = null
     private var crossfadeWakeJob: Job? = null
+    private var clearFailedClientsJob: Job? = null
     private var uiVisible: Boolean = true
     private var crossfadeTriggeredTrackId: String? = null
     private var isCrossfadeTransitioning: Boolean = false
-    private var autoRefreshAttemptedKey: String? = null
+    private var localTransitionSeq: Long = 0L
+    private val failedStreamClients = LinkedHashSet<String>()
+    private var hlsFallbackAttemptedKey: String? = null
+    private var muxedFallbackAttemptedKey: String? = null
     private var lastArtworkBytes: ByteArray? = null
     private var audioEffectSessionBroadcastOpen: Boolean = false
     private var audioEffectBroadcastSessionId: Int = 0
     private var lastOffloadModeApplied: Int? = null
     private var lastWakeModeApplied: Int? = null
+
+    private fun tr(resId: Int, vararg args: Any): String {
+        val app = context.applicationContext as? MediaVaultApp
+        return if (app != null) {
+            app.getLocalizedString(resId, *args)
+        } else {
+            context.getString(resId, *args)
+        }
+    }
 
     fun activeAudioSessionId(): Int = exoPlayer?.audioSessionId ?: 0
 
@@ -223,10 +247,20 @@ class YtDwPlayerController(
                     durationMs = dur
                 )
             }
-            if (playbackState == Player.STATE_READY && !uiVisible && player?.isPlaying == true) {
-                scheduleBackgroundCrossfadeIfNeeded()
+            if (playbackState == Player.STATE_READY) {
+                clearFailedClientsJob?.cancel()
+                clearFailedClientsJob = mainScope.launch {
+                    delay(4_000L)
+                    if (exoPlayer?.playbackState == Player.STATE_READY && exoPlayer?.isPlaying == true) {
+                        failedStreamClients.clear()
+                    }
+                }
+                if (!uiVisible && player?.isPlaying == true) {
+                    scheduleBackgroundCrossfadeIfNeeded()
+                }
             }
             if (playbackState == Player.STATE_ENDED) {
+                clearFailedClientsJob?.cancel()
                 if (isCrossfadeTransitioning || localPlaybackJob?.isActive == true) {
                     return
                 }
@@ -236,6 +270,7 @@ class YtDwPlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             stopProgressTicker()
+            clearFailedClientsJob?.cancel()
             val current = _uiState.value
             val stream = current.resolvedStream
             val track = current.currentTrack
@@ -244,39 +279,73 @@ class YtDwPlayerController(
             if (track != null && !track.isLocal) {
                 val vid = track.videoId
                 val url = track.originalUrl
-                val refreshKey = "${vid}_${track.isVideo}_${current.selectedVideoHeight}"
-                val isRecoverableHttp = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                val attemptKey = "${vid}_${track.isVideo}_${current.selectedVideoHeight}"
 
-                // Auto-recuperación transparente: si el CDN devolvió 403/HTTP inválido (p. ej. al cambiar
-                // de Video a Solo audio), refresca el stream y retoma en el mismo segundo sin mostrar error.
-                if (isRecoverableHttp && vid != null && url != null && autoRefreshAttemptedKey != refreshKey) {
-                    autoRefreshAttemptedKey = refreshKey
-                    refreshOnlineStreamAtPosition(
-                        track = track,
-                        videoId = vid,
-                        originalUrl = url,
-                        audioOnly = !track.isVideo,
-                        resumePosMs = resumeAt
-                    )
-                    return
+                val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+
+                if (isDecoderError && track.isVideo && stream != null) {
+                    val lowerQuality = current.availableVideoQualities
+                        .filter { it < current.selectedVideoHeight }
+                        .maxOrNull()
+                    if (lowerQuality != null) {
+                        selectVideoQuality(lowerQuality)
+                        return
+                    }
+                    if (!stream.muxedFallbackUrl.isNullOrBlank() && muxedFallbackAttemptedKey != attemptKey) {
+                        muxedFallbackAttemptedKey = attemptKey
+                        val fallbackTrack = track.copy(sourceUri = stream.muxedFallbackUrl!!)
+                        _uiState.update { it.copy(currentTrack = fallbackTrack, errorMessage = null, isBuffering = true) }
+                        startHttpSingleSource(fallbackTrack, stream.userAgent, stream.httpHeaders, isHls = false, resumePosMs = resumeAt)
+                        return
+                    }
                 }
 
-                // Segundo respaldo: intentar fallback muxed si aún no se probó
-                if (stream != null && !stream.muxedFallbackUrl.isNullOrBlank() &&
-                    track.sourceUri != stream.muxedFallbackUrl
-                ) {
-                    val fallbackTrack = track.copy(sourceUri = stream.muxedFallbackUrl!!)
-                    _uiState.update {
-                        it.copy(
-                            currentTrack = fallbackTrack,
-                            errorMessage = null,
-                            isBuffering = true
-                        )
+                val isRecoverableHttp = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+
+                if (isRecoverableHttp && stream != null) {
+                    // 1) Probar manifiesto HLS del mismo cliente si aún no se probó
+                    val hlsUrl = stream.hlsManifestUrl
+                    if (!hlsUrl.isNullOrBlank() && hlsFallbackAttemptedKey != attemptKey) {
+                        hlsFallbackAttemptedKey = attemptKey
+                        val fallbackTrack = track.copy(sourceUri = hlsUrl)
+                        _uiState.update { it.copy(currentTrack = fallbackTrack, errorMessage = null, isBuffering = true) }
+                        startHttpSingleSource(fallbackTrack, stream.userAgent, stream.httpHeaders, isHls = true, resumePosMs = resumeAt)
+                        return
                     }
-                    startHttpSingleSource(fallbackTrack, stream.userAgent, resumePosMs = resumeAt)
-                    return
+
+                    // 2) Probar fallback muxed del mismo cliente si aún no se probó
+                    val muxedUrl = stream.muxedFallbackUrl
+                    if (!muxedUrl.isNullOrBlank() && muxedFallbackAttemptedKey != attemptKey && track.sourceUri != muxedUrl) {
+                        muxedFallbackAttemptedKey = attemptKey
+                        val fallbackTrack = track.copy(sourceUri = muxedUrl)
+                        _uiState.update { it.copy(currentTrack = fallbackTrack, errorMessage = null, isBuffering = true) }
+                        startHttpSingleSource(fallbackTrack, stream.userAgent, stream.httpHeaders, isHls = muxedUrl.contains(".m3u8", ignoreCase = true), resumePosMs = resumeAt)
+                        return
+                    }
+
+                    // 3) Rotar al siguiente cliente InnerTube / yt-dlp excluyendo el que falló
+                    if (stream.clientName.isNotBlank() && stream.clientName != "YT_DLP") {
+                        failedStreamClients.add(stream.clientName)
+                    }
+                    if (vid != null && url != null && failedStreamClients.size <= 5 && stream.clientName != "YT_DLP") {
+                        refreshOnlineStreamAtPosition(
+                            track = track,
+                            videoId = vid,
+                            originalUrl = url,
+                            audioOnly = !track.isVideo,
+                            resumePosMs = resumeAt,
+                            excludeClients = failedStreamClients.toSet()
+                        )
+                        return
+                    }
                 }
             }
 
@@ -284,7 +353,7 @@ class YtDwPlayerController(
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
-                    errorMessage = "Error de reproducción (${error.errorCodeName}). Toca Reintentar."
+                    errorMessage = tr(R.string.player_error_playback_retry, error.errorCodeName)
                 )
             }
         }
@@ -356,7 +425,11 @@ class YtDwPlayerController(
     }
 
     private fun updateAudioEffectBroadcast(active: Boolean, sessionId: Int) {
-        if (active) {
+        // Evitar abrir sesión de efectos del sistema cuando nuestro EQ interno está activo
+        // (previene doble ecualización/saturación y pops al pausar/reanudar).
+        val usingInternalEq = _uiState.value.equalizerPreset != AudioEqualizerPreset.NORMAL
+        val shouldOpen = active && !usingInternalEq
+        if (shouldOpen) {
             if (sessionId <= 0) return
             if (audioEffectSessionBroadcastOpen && audioEffectBroadcastSessionId == sessionId) return
             if (audioEffectSessionBroadcastOpen && audioEffectBroadcastSessionId > 0) {
@@ -373,7 +446,7 @@ class YtDwPlayerController(
                     }
                 )
             }
-        } else {
+        } else if (!active || usingInternalEq) {
             if (!audioEffectSessionBroadcastOpen) return
             val targetId = if (sessionId > 0) sessionId else audioEffectBroadcastSessionId
             audioEffectSessionBroadcastOpen = false
@@ -483,11 +556,39 @@ class YtDwPlayerController(
         }
     }
 
+    fun playOnlineUrl(
+        url: String,
+        title: String? = null,
+        thumbnailUrl: String? = null,
+        audioOnly: Boolean = false
+    ) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        val ytId = UrlExtractor.extractYouTubeVideoId(cleanUrl)
+        val syntheticId = ytId ?: "ext_${cleanUrl.hashCode().toUInt().toString(16)}"
+        val platform = UrlExtractor.detectPlatformLabel(cleanUrl) ?: "Web"
+        playOnlineSearchResult(
+            SearchResult(
+                videoId = syntheticId,
+                title = title?.takeIf { it.isNotBlank() } ?: platform,
+                channelName = platform,
+                durationLabel = "",
+                thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() }
+                    ?: UrlExtractor.youTubeThumbnailUrl(cleanUrl).orEmpty(),
+                url = cleanUrl
+            ),
+            audioOnly = audioOnly
+        )
+    }
+
     fun playOnlineSearchResult(result: SearchResult, audioOnly: Boolean = false) {
         resolveJob?.cancel()
         relatedJob?.cancel()
         localPlaybackJob?.cancel()
-        autoRefreshAttemptedKey = null
+        clearFailedClientsJob?.cancel()
+        failedStreamClients.clear()
+        hlsFallbackAttemptedKey = null
+        muxedFallbackAttemptedKey = null
 
         val subtitle = listOf(result.channelName, result.durationLabel)
             .filter { it.isNotBlank() }
@@ -511,13 +612,17 @@ class YtDwPlayerController(
             repeatMode = RepeatMode.OFF
         )
 
-        // Cargar relacionados en paralelo sin bloquear el inicio del video
-        relatedJob = mainScope.launch {
-            _uiState.value = _uiState.value.copy(relatedVideos = emptyList(), isLoadingRelated = true)
-            val related = searchRepo.fetchRelatedVideos(result.videoId)
-            if (_uiState.value.currentTrack?.videoId == result.videoId) {
-                _uiState.value = _uiState.value.copy(relatedVideos = related, isLoadingRelated = false)
+        // Cargar relacionados en paralelo solo si es un ID válido de YouTube
+        if (UrlExtractor.isYouTubeUrl(result.url) && result.videoId.length == 11) {
+            relatedJob = mainScope.launch {
+                _uiState.value = _uiState.value.copy(relatedVideos = emptyList(), isLoadingRelated = true)
+                val related = searchRepo.fetchRelatedVideos(result.videoId)
+                if (_uiState.value.currentTrack?.videoId == result.videoId) {
+                    _uiState.value = _uiState.value.copy(relatedVideos = related, isLoadingRelated = false)
+                }
             }
+        } else {
+            _uiState.update { it.copy(relatedVideos = emptyList(), isLoadingRelated = false) }
         }
 
         resolveJob = mainScope.launch {
@@ -526,6 +631,7 @@ class YtDwPlayerController(
             val preferredHeight = _uiState.value.selectedVideoHeight
             _playbackSessionToken.value += 1L
             _playbackPositionMs.value = 0L
+            lastArtworkBytes = null
             _uiState.value = _uiState.value.copy(
                 queueState = queue,
                 currentTrack = placeholderTrack,
@@ -543,36 +649,53 @@ class YtDwPlayerController(
                 errorMessage = null
             )
 
-            val artworkDeferred = async(Dispatchers.IO) {
-                coverArtStore?.fetchUrlArtworkBytes(result.thumbnailUrl)
-            }
+            // Descargar portada en paralelo SIN bloquear el inicio del video
+            val artworkJob = if (result.thumbnailUrl.isNotBlank()) {
+                mainScope.launch(Dispatchers.IO) {
+                    val bytes = coverArtStore?.fetchUrlArtworkBytes(result.thumbnailUrl)
+                    if (bytes != null && _uiState.value.currentTrack?.videoId == result.videoId) {
+                        lastArtworkBytes = bytes
+                    }
+                }
+            } else null
+
             val resolved = streamResolver.resolve(
                 videoId = result.videoId,
                 originalUrl = result.url,
                 audioOnly = audioOnly
             )
-            lastArtworkBytes = artworkDeferred.await()
 
             if (resolved == null || !resolved.isPlayable) {
+                artworkJob?.cancel()
                 _uiState.value = _uiState.value.copy(
                     isResolvingStream = false,
-                    errorMessage = "No se pudo iniciar la reproducción. Revisa tu conexión o intenta de nuevo."
+                    errorMessage = tr(R.string.player_error_start_stream)
                 )
                 return@launch
             }
 
             val qualities = resolved.videoVariants.map { it.height }
             val chosenVideo = resolved.selectVideoVariant(preferredHeight)
-            val canPlayVideo = !audioOnly && ((chosenVideo != null && resolved.bestAudio != null) || !resolved.muxedFallbackUrl.isNullOrBlank())
+            val canPlayVideo = !audioOnly && (
+                (chosenVideo != null && resolved.bestAudio != null) ||
+                    !resolved.muxedFallbackUrl.isNullOrBlank() ||
+                    !resolved.hlsManifestUrl.isNullOrBlank() ||
+                    !resolved.dashManifestUrl.isNullOrBlank()
+                )
             val effectiveHeight = chosenVideo?.height ?: preferredHeight
 
             val activeTrack = placeholderTrack.copy(
                 title = result.title.ifBlank { resolved.title ?: result.videoId },
                 isVideo = canPlayVideo,
                 sourceUri = if (canPlayVideo) {
-                    chosenVideo?.url ?: resolved.muxedFallbackUrl.orEmpty()
+                    chosenVideo?.url
+                        ?: resolved.hlsManifestUrl
+                        ?: resolved.dashManifestUrl
+                        ?: resolved.muxedFallbackUrl.orEmpty()
                 } else {
-                    resolved.bestAudio?.url ?: resolved.muxedFallbackUrl.orEmpty()
+                    resolved.bestAudio?.url
+                        ?: resolved.hlsManifestUrl
+                        ?: resolved.muxedFallbackUrl.orEmpty()
                 }
             )
             val resolvedQueue = PlaybackQueueState.fromTracks(
@@ -598,9 +721,16 @@ class YtDwPlayerController(
         }
     }
 
-    fun retryCurrentOnlineTrack() {
+    fun retryCurrentOnlineTrack() = retryCurrentTrack()
+
+    fun retryCurrentTrack() {
         val track = _uiState.value.currentTrack ?: return
-        if (track.isLocal) return
+        if (track.isLocal) {
+            val resumeAt = _playbackPositionMs.value.coerceAtLeast(0L)
+            _uiState.update { it.copy(errorMessage = null, isBuffering = true) }
+            startLocalPlayback(track, startPositionMs = resumeAt)
+            return
+        }
         val vid = track.videoId ?: return
         val url = track.originalUrl ?: return
         playOnlineSearchResult(
@@ -626,18 +756,26 @@ class YtDwPlayerController(
         val preTrack = pre.currentTrack ?: return
         if (preTrack.isLocal) return
         if (pre.resolvedStream == null) {
-            retryCurrentOnlineTrack()
+            retryCurrentTrack()
             return
         }
 
-        autoRefreshAttemptedKey = null
+        hlsFallbackAttemptedKey = null
+        muxedFallbackAttemptedKey = null
         mainScope.launch {
             val current = _uiState.value
             val track = current.currentTrack ?: return@launch
             if (track.isLocal) return@launch
             val stream = current.resolvedStream ?: return@launch
             val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: current.positionMs
-            val updatedTrack = track.copy(isVideo = !audioOnly)
+            val chosenUrl = if (audioOnly) {
+                stream.bestAudio?.url ?: stream.hlsManifestUrl ?: stream.muxedFallbackUrl.orEmpty()
+            } else {
+                stream.selectVideoVariant(current.selectedVideoHeight)?.url
+                    ?: stream.hlsManifestUrl
+                    ?: stream.muxedFallbackUrl.orEmpty()
+            }
+            val updatedTrack = track.copy(isVideo = !audioOnly, sourceUri = chosenUrl)
             exoPlayer?.stop()
             exoPlayer?.clearMediaItems()
             _uiState.update {
@@ -657,7 +795,8 @@ class YtDwPlayerController(
         videoId: String,
         originalUrl: String,
         audioOnly: Boolean,
-        resumePosMs: Long
+        resumePosMs: Long,
+        excludeClients: Set<String> = emptySet()
     ) {
         resolveJob?.cancel()
         resolveJob = mainScope.launch {
@@ -669,13 +808,18 @@ class YtDwPlayerController(
                     errorMessage = null
                 )
             }
-            val fresh = streamResolver.resolve(videoId, originalUrl, audioOnly)
+            val fresh = streamResolver.resolve(
+                videoId = videoId,
+                originalUrl = originalUrl,
+                audioOnly = audioOnly,
+                excludeClients = excludeClients
+            )
             if (fresh == null || !fresh.isPlayable) {
                 _uiState.update {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = "No se pudo reconectar el stream. Toca Reintentar."
+                        errorMessage = tr(R.string.player_error_reconnect_stream)
                     )
                 }
                 return@launch
@@ -683,43 +827,59 @@ class YtDwPlayerController(
             val current = _uiState.value
             val chosenHeight = fresh.selectVideoVariant(current.selectedVideoHeight)?.height
                 ?: current.selectedVideoHeight
+            val chosenUrl = if (audioOnly) {
+                fresh.bestAudio?.url ?: fresh.hlsManifestUrl ?: fresh.muxedFallbackUrl.orEmpty()
+            } else {
+                fresh.selectVideoVariant(chosenHeight)?.url
+                    ?: fresh.hlsManifestUrl
+                    ?: fresh.dashManifestUrl
+                    ?: fresh.muxedFallbackUrl.orEmpty()
+            }
+            val updatedTrack = track.copy(sourceUri = chosenUrl)
             _uiState.update {
                 it.copy(
+                    currentTrack = updatedTrack,
                     resolvedStream = fresh,
                     availableVideoQualities = fresh.videoVariants.map { v -> v.height },
                     selectedVideoHeight = chosenHeight,
                     errorMessage = null
                 )
             }
-            playResolvedOnlineStream(track, fresh, chosenHeight, resumePosMs = resumePosMs)
+            playResolvedOnlineStream(updatedTrack, fresh, chosenHeight, resumePosMs = resumePosMs)
         }
     }
 
     /**
-     * Cambia la resolución de video en vivo (`360p` / `480p` / `720p` / `1080p`) conservando el minuto actual.
+     * Cambia la resolución de video en vivo (`360p` / `480p` / `720p` / `1080p` / `2160p`) conservando el minuto actual.
      */
     fun selectVideoQuality(height: Int) {
         val pre = _uiState.value
         val preTrack = pre.currentTrack ?: return
         if (pre.resolvedStream == null || preTrack.isLocal || !preTrack.isVideo) return
 
-        autoRefreshAttemptedKey = null
+        hlsFallbackAttemptedKey = null
+        muxedFallbackAttemptedKey = null
         mainScope.launch {
             val current = _uiState.value
             val track = current.currentTrack ?: return@launch
             val stream = current.resolvedStream ?: return@launch
             if (track.isLocal || !track.isVideo) return@launch
             val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: current.positionMs
+            val chosenUrl = stream.selectVideoVariant(height)?.url
+                ?: stream.hlsManifestUrl
+                ?: stream.muxedFallbackUrl.orEmpty()
+            val updatedTrack = track.copy(sourceUri = chosenUrl)
             exoPlayer?.stop()
             exoPlayer?.clearMediaItems()
             _uiState.update {
                 it.copy(
+                    currentTrack = updatedTrack,
                     selectedVideoHeight = height,
                     isBuffering = true,
                     errorMessage = null
                 )
             }
-            playResolvedOnlineStream(track, stream, height, resumePosMs = currentPos)
+            playResolvedOnlineStream(updatedTrack, stream, height, resumePosMs = currentPos)
         }
     }
 
@@ -791,7 +951,7 @@ class YtDwPlayerController(
             }
             val queue = current.queueState
             val advanced = queue.next(fromAutoComplete = false)
-            if (advanced.orderPosition == queue.orderPosition && queue.tracks.size > 1) return@launch
+            if (advanced.orderPosition == queue.orderPosition && queue.repeatMode == RepeatMode.OFF) return@launch
             val nextTrack = advanced.currentTrack ?: return@launch
             _playbackSessionToken.value += 1L
             _playbackPositionMs.value = 0L
@@ -801,6 +961,10 @@ class YtDwPlayerController(
                     currentTrack = nextTrack,
                     positionMs = 0L,
                     durationMs = 0L,
+                    videoWidth = 0,
+                    videoHeight = 0,
+                    isBuffering = true,
+                    isFullscreenVideo = if (!nextTrack.isVideo) false else it.isFullscreenVideo,
                     errorMessage = null
                 )
             }
@@ -826,7 +990,7 @@ class YtDwPlayerController(
             val current = _uiState.value.queueState
             val prev = current.previous()
             val prevTrack = prev.currentTrack ?: return@launch
-            if (!prevTrack.isLocal) {
+            if (!prevTrack.isLocal || prev.orderPosition == current.orderPosition) {
                 player?.seekTo(0L)
                 _playbackPositionMs.value = 0L
                 _uiState.update { it.copy(positionMs = 0L) }
@@ -840,6 +1004,10 @@ class YtDwPlayerController(
                     currentTrack = prevTrack,
                     positionMs = 0L,
                     durationMs = 0L,
+                    videoWidth = 0,
+                    videoHeight = 0,
+                    isBuffering = true,
+                    isFullscreenVideo = if (!prevTrack.isVideo) false else it.isFullscreenVideo,
                     errorMessage = null
                 )
             }
@@ -1074,6 +1242,10 @@ class YtDwPlayerController(
                     currentTrack = track,
                     positionMs = 0L,
                     durationMs = 0L,
+                    videoWidth = 0,
+                    videoHeight = 0,
+                    isBuffering = true,
+                    isFullscreenVideo = if (!track.isVideo) false else it.isFullscreenVideo,
                     errorMessage = null
                 )
             }
@@ -1313,21 +1485,50 @@ class YtDwPlayerController(
         }
     }
 
+    private fun buildHttpFactory(
+        userAgent: String,
+        headers: Map<String, String> = emptyMap()
+    ): DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
+        .setUserAgent(userAgent)
+        .setConnectTimeoutMs(10_000)
+        .setReadTimeoutMs(15_000)
+        .setAllowCrossProtocolRedirects(true)
+        .apply {
+            if (headers.isNotEmpty()) {
+                setDefaultRequestProperties(headers)
+            }
+        }
+
+    private fun createSingleMediaSource(
+        httpFactory: DefaultHttpDataSource.Factory,
+        item: MediaItem,
+        url: String,
+        forceHls: Boolean = false
+    ): MediaSource {
+        val lower = url.lowercase()
+        return when {
+            forceHls || lower.contains(".m3u8") || lower.contains("mime=application%2fx-mpegurl") ->
+                HlsMediaSource.Factory(httpFactory).createMediaSource(item)
+            lower.contains(".mpd") || lower.contains("mime=application%2fdash") ->
+                DashMediaSource.Factory(httpFactory).createMediaSource(item)
+            else ->
+                ProgressiveMediaSource.Factory(httpFactory).createMediaSource(item)
+        }
+    }
+
     private fun playResolvedOnlineStream(
         track: PlayableTrack,
         stream: ResolvedMediaStream,
         preferredHeight: Int,
         resumePosMs: Long
     ) {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(stream.userAgent)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(15_000)
-            .setAllowCrossProtocolRedirects(true)
-        val sourceFactory = ProgressiveMediaSource.Factory(httpFactory)
+        fadeInJob?.cancel()
+        val httpFactory = buildHttpFactory(stream.userAgent, stream.httpHeaders)
+        val progressiveFactory = ProgressiveMediaSource.Factory(httpFactory)
         val metadata = buildMetadata(track)
 
         val player = getOrCreatePlayer()
+        player.volume = 1f
         updateAudioOffloadPolicy(player, track = track)
         ensureServiceStarted()
 
@@ -1344,47 +1545,64 @@ class YtDwPlayerController(
                     .setUri(Uri.parse(audioVar.url))
                     .build()
                 val merged = MergingMediaSource(
-                    sourceFactory.createMediaSource(videoItem),
-                    sourceFactory.createMediaSource(audioItem)
+                    /* adjustPeriodTimeOffsets = */ true,
+                    /* clipDurations = */ true,
+                    progressiveFactory.createMediaSource(videoItem),
+                    progressiveFactory.createMediaSource(audioItem)
                 )
                 player.setMediaSource(merged, resumePosMs)
                 player.prepare()
                 player.playWhenReady = true
                 return
             }
+            val hls = stream.hlsManifestUrl
+            if (!hls.isNullOrBlank()) {
+                startHttpSingleSource(track.copy(sourceUri = hls), stream.userAgent, stream.httpHeaders, isHls = true, resumePosMs = resumePosMs)
+                return
+            }
+            val dash = stream.dashManifestUrl
+            if (!dash.isNullOrBlank()) {
+                startHttpSingleSource(track.copy(sourceUri = dash), stream.userAgent, stream.httpHeaders, isHls = false, resumePosMs = resumePosMs)
+                return
+            }
             val muxed = stream.muxedFallbackUrl
             if (!muxed.isNullOrBlank()) {
-                startHttpSingleSource(track.copy(sourceUri = muxed), stream.userAgent, resumePosMs)
+                startHttpSingleSource(track.copy(sourceUri = muxed), stream.userAgent, stream.httpHeaders, isHls = false, resumePosMs = resumePosMs)
                 return
             }
         }
 
-        val audioUrl = stream.bestAudio?.url ?: stream.muxedFallbackUrl
+        val audioUrl = stream.bestAudio?.url ?: stream.hlsManifestUrl ?: stream.muxedFallbackUrl
         if (!audioUrl.isNullOrBlank()) {
-            startHttpSingleSource(track.copy(sourceUri = audioUrl), stream.userAgent, resumePosMs)
+            val isHlsAudio = audioUrl == stream.hlsManifestUrl || audioUrl.contains(".m3u8", ignoreCase = true)
+            startHttpSingleSource(track.copy(sourceUri = audioUrl), stream.userAgent, stream.httpHeaders, isHls = isHlsAudio, resumePosMs = resumePosMs)
         } else {
             _uiState.update {
                 it.copy(
                     isBuffering = false,
-                    errorMessage = "No hay pistas reproducibles disponibles para este video."
+                    errorMessage = tr(R.string.player_error_no_playable_tracks)
                 )
             }
         }
     }
 
-    private fun startHttpSingleSource(track: PlayableTrack, userAgent: String, resumePosMs: Long) {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(userAgent)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(15_000)
-            .setAllowCrossProtocolRedirects(true)
+    private fun startHttpSingleSource(
+        track: PlayableTrack,
+        userAgent: String,
+        headers: Map<String, String> = emptyMap(),
+        isHls: Boolean = false,
+        resumePosMs: Long
+    ) {
+        fadeInJob?.cancel()
+        val httpFactory = buildHttpFactory(userAgent, headers)
         val mediaItem = MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(Uri.parse(track.sourceUri))
             .setMediaMetadata(buildMetadata(track))
             .build()
-        val source = ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
+        val source = createSingleMediaSource(httpFactory, mediaItem, track.sourceUri, forceHls = isHls)
         val player = getOrCreatePlayer()
+        player.volume = 1f
         updateAudioOffloadPolicy(player, track = track)
         ensureServiceStarted()
         player.setMediaSource(source, resumePosMs)
@@ -1400,9 +1618,12 @@ class YtDwPlayerController(
         localPlaybackJob?.cancel()
         fadeInJob?.cancel()
         crossfadeTriggeredTrackId = null
+        val token = ++localTransitionSeq
         isCrossfadeTransitioning = true
         localPlaybackJob = mainScope.launch {
             try {
+                // Instanciar ExoPlayer inmediatamente para evitar pantalla negra esperando lectura de portada
+                val player = getOrCreatePlayer()
                 val coverPath = track.thumbnailUrl?.takeIf { !it.startsWith("http") && File(it).isFile }
                 lastArtworkBytes = withContext(Dispatchers.IO) {
                     if (track.isEphemeral) {
@@ -1415,7 +1636,6 @@ class YtDwPlayerController(
                         )
                     }
                 }
-                val player = getOrCreatePlayer()
                 updateAudioOffloadPolicy(player, track = track)
                 val mediaUri = if (
                     track.sourceUri.startsWith("content://") ||
@@ -1447,7 +1667,9 @@ class YtDwPlayerController(
                     }
                 }
             } finally {
-                isCrossfadeTransitioning = false
+                if (localTransitionSeq == token) {
+                    isCrossfadeTransitioning = false
+                }
             }
         }
     }
@@ -1456,7 +1678,7 @@ class YtDwPlayerController(
         MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.subtitle)
-            .setAlbumTitle(track.folderName ?: if (track.isLocal) "Bóveda" else "YouTube")
+            .setAlbumTitle(track.folderName ?: if (track.isLocal) tr(R.string.common_tab_vault) else "YouTube")
             .apply {
                 val artBytes = lastArtworkBytes
                 if (artBytes != null && artBytes.isNotEmpty()) {
@@ -1511,6 +1733,10 @@ class YtDwPlayerController(
                     currentTrack = nextTrack,
                     positionMs = 0L,
                     durationMs = 0L,
+                    videoWidth = 0,
+                    videoHeight = 0,
+                    isBuffering = true,
+                    isFullscreenVideo = if (!nextTrack.isVideo) false else it.isFullscreenVideo,
                     errorMessage = null
                 )
             }

@@ -1,6 +1,7 @@
 package com.mediavault.core.engine
 
 import com.mediavault.core.model.AudioFormat
+import com.mediavault.core.model.ClipRange
 import com.mediavault.core.model.DownloadConfig
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.storage.VaultPathPolicy
@@ -95,9 +96,13 @@ object CommandBuilder {
                         "bestvideo+bestaudio/best"
                 } else {
                     "bestvideo[height<=$h][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/" +
+                        "bestvideo[width<=$h][height>$h][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/" +
                         "bestvideo[height<=$h][vcodec!^=av01]+bestaudio[ext=m4a]/" +
+                        "bestvideo[width<=$h][height>$h][vcodec!^=av01]+bestaudio[ext=m4a]/" +
                         "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/" +
+                        "bestvideo[width<=$h][height>$h][ext=mp4]+bestaudio[ext=m4a]/" +
                         "bestvideo[height<=$h]+bestaudio/" +
+                        "bestvideo[width<=$h][height>$h]+bestaudio/" +
                         "best[height<=$h]/best"
                 }
                 options += "-f" to selector
@@ -120,7 +125,8 @@ object CommandBuilder {
             "$safeStageName.%(ext)s"
         } else {
             val fullOutputTemplate = if (clip != null) {
-                paths.buildClipOutputTemplate(config.mode, clip.customTitle)
+                val rangeTag = "${ClipRange.formatShortTimestamp(clip.startSeconds).replace(':', '-')}-${ClipRange.formatShortTimestamp(clip.endSeconds).replace(':', '-')}"
+                paths.buildClipOutputTemplate(config.mode, clip.customTitle, rangeTag = rangeTag)
             } else {
                 paths.buildOutputTemplate(config.mode, config.customFolder)
             }
@@ -144,7 +150,9 @@ object CommandBuilder {
         options += "--retries" to "5"
         options += "--fragment-retries" to "5"
         options += "--no-mtime" to null
-        options += "--continue" to null
+        if (clip == null) {
+            options += "--continue" to null
+        }
         options += "--newline" to null
         options += "--progress-template" to PROGRESS_TEMPLATE
         options += "--progress-template" to YtDlpOutputParser.POSTPROCESS_TEMPLATE
@@ -157,6 +165,7 @@ object CommandBuilder {
             options += "--download-sections" to clip.formatDownloadSection()
             if (clip.exactCut) {
                 options += "--force-keyframes-at-cuts" to null
+                options += "--downloader-args" to "ffmpeg:-threads 2"
             }
         }
         if (isPlaylist && !bypassArchive) {
@@ -201,6 +210,7 @@ object CommandBuilder {
         bitrateKbps: Int
     ): List<String> {
         val ext = extension.lowercase()
+        val preservesEmbeddedArt = ext != "opus" && ext != "ogg"
         val codecArgs = when (ext) {
             "mp3" -> listOf("-c:a", "libmp3lame", "-b:a", "${bitrateKbps}k")
             "opus", "ogg" -> listOf("-c:a", "libopus", "-b:a", "${bitrateKbps}k")
@@ -215,9 +225,16 @@ object CommandBuilder {
             add(inputPath)
             add("-map")
             add("0:a:0")
+            if (preservesEmbeddedArt) {
+                add("-map")
+                add("0:v?")
+                add("-c:v")
+                add("copy")
+            } else {
+                add("-vn")
+            }
             add("-map_metadata")
             add("0")
-            add("-vn")
             add("-af")
             add("loudnorm=I=-14:TP=-1.5:LRA=11")
             addAll(codecArgs)

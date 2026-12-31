@@ -5,6 +5,7 @@ import com.mediavault.core.search.InnerTubeSearchParser
 import com.mediavault.core.search.SearchResult
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -38,12 +39,24 @@ class YouTubeSearchRepository(
             val clean = query.trim()
             if (clean.isEmpty()) return@withContext Result.success(emptyList())
 
-            val innerTubeResults = runCatching { queryInnerTube(clean, maxResults) }.getOrNull()
+            val innerTubeResults = try {
+                queryInnerTube(clean, maxResults)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                null
+            }
             if (!innerTubeResults.isNullOrEmpty()) {
                 return@withContext Result.success(innerTubeResults)
             }
 
-            runCatching { queryYtDlpFallback(clean, maxResults.coerceAtMost(12)) }
+            try {
+                Result.success(queryYtDlpFallback(clean, maxResults.coerceAtMost(12)))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (ex: Throwable) {
+                Result.failure(ex)
+            }
         }
 
     suspend fun fetchSuggestions(query: String, maxSuggestions: Int = 7): List<String> =

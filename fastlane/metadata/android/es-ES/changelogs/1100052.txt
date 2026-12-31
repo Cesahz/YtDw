@@ -1,0 +1,4 @@
+- Correccion de video online (IOS_PRODUCER/VISIONOS, sonda bytes=0- anti-403, soporte HLS/DASH).
+- Etiquetas 4K/QHD, Shorts 720p/1080p, SurfaceView en pantalla completa, keepScreenOn y vista previa.
+- Blindaje de cola (cancelar/reintentar), rollback en Cambiar version, Favoritas y firma de updates.
+- Correccion de rotacion EN/ES, Tema Claro en dialogos, Clip Studio <30 s y confirmacion de borrado.

@@ -1,5 +1,6 @@
 package com.mediavault.app.ui.theme
 
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
@@ -7,6 +8,7 @@ import android.content.res.Resources
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -56,6 +58,14 @@ fun Context.withAppLanguage(language: AppLanguage): Context {
     return createConfigurationContext(cfg)
 }
 
+val LocalAppLocale = staticCompositionLocalOf<Locale> { Locale.getDefault() }
+
+tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 private class LocalizedContextWrapper(
     base: Context,
     private val localizedResources: Resources
@@ -69,23 +79,28 @@ fun ProvideAppLanguage(
     content: @Composable () -> Unit
 ) {
     if (language == AppLanguage.SYSTEM) {
-        content()
+        val sysLocale = resolveEffectiveLocale(AppLanguage.SYSTEM)
+        CompositionLocalProvider(
+            LocalAppLocale provides sysLocale,
+            content = content
+        )
         return
     }
     val baseContext = LocalContext.current
     val baseConfiguration = LocalConfiguration.current
-    val (localizedConfig, wrappedContext) = remember(baseContext, baseConfiguration, language) {
-        val locale = Locale.forLanguageTag(language.tag)
+    val (localizedConfig, wrappedContext, locale) = remember(baseContext, baseConfiguration, language) {
+        val loc = Locale.forLanguageTag(language.tag)
         val cfg = Configuration(baseConfiguration).apply {
-            setLocale(locale)
-            setLayoutDirection(locale)
+            setLocale(loc)
+            setLayoutDirection(loc)
         }
         val configContext = baseContext.createConfigurationContext(cfg)
-        cfg to LocalizedContextWrapper(baseContext, configContext.resources)
+        Triple(cfg, LocalizedContextWrapper(baseContext, configContext.resources), loc)
     }
     CompositionLocalProvider(
         LocalConfiguration provides localizedConfig,
         LocalContext provides wrappedContext,
+        LocalAppLocale provides locale,
         content = content
     )
 }

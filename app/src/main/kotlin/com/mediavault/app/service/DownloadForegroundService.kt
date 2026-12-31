@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -39,7 +40,9 @@ class DownloadForegroundService : Service() {
     private val trackedSessionIds = LinkedHashSet<String>()
     private var lastNotifyUptimeMs = 0L
     private var lastNotifyKey = ""
+    @Volatile
     private var lastStartId = 0
+    private var isPromotedForeground = false
 
     override fun onCreate() {
         super.onCreate()
@@ -68,6 +71,9 @@ class DownloadForegroundService : Service() {
         }
 
         if (collectorJob?.isActive == true) {
+            if (!isPromotedForeground) {
+                promoteForegroundMinimal(app.localizedContext().getString(R.string.hq_svc_connecting))
+            }
             return START_NOT_STICKY
         }
 
@@ -76,6 +82,7 @@ class DownloadForegroundService : Service() {
         collectorJob = serviceScope.launch {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             app.queueEngine.tasks.collectLatest { tasks ->
+                val stopCandidateStartId = lastStartId
                 val active = tasks.filter {
                     it.status == DownloadStatus.QUEUED ||
                         it.status == DownloadStatus.DOWNLOADING ||
@@ -87,8 +94,9 @@ class DownloadForegroundService : Service() {
                     postSessionResultIfNeeded(nm, tasks)
                     trackedSessionIds.clear()
                     collectorJob = null
+                    isPromotedForeground = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf(lastStartId)
+                    stopSelfResult(stopCandidateStartId)
                     return@collectLatest
                 }
 
@@ -96,13 +104,15 @@ class DownloadForegroundService : Service() {
                     it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.POST_PROCESSING
                 } ?: active.first()
 
-                val notifyKey = "${current.id}|${current.status}|${current.stageLabel}|${active.size}"
+                val notifyKey = "${current.id}|${current.status}|${current.stageLabel}|${current.title}|${active.size}"
                 val now = SystemClock.uptimeMillis()
                 val phaseChanged = notifyKey != lastNotifyKey
-                if (!phaseChanged && (now - lastNotifyUptimeMs) < currentNotifyThrottleMs()) {
-                    return@collectLatest
+                val throttleMs = currentNotifyThrottleMs()
+                val elapsed = now - lastNotifyUptimeMs
+                if (!phaseChanged && elapsed < throttleMs) {
+                    delay(throttleMs - elapsed)
                 }
-                lastNotifyUptimeMs = now
+                lastNotifyUptimeMs = SystemClock.uptimeMillis()
                 lastNotifyKey = notifyKey
 
                 val playlistTag = if (current.playlistIndex != null && current.playlistTotal != null) {
@@ -122,9 +132,10 @@ class DownloadForegroundService : Service() {
                 val indeterminate = current.isIndeterminateProgress
                 val pct = if (indeterminate) -1 else current.progressPercent.toInt().coerceIn(0, 100)
                 val subtitle = buildProgressSubtitle(loc, current, indeterminate)
+                val queuedCount = active.count { it.status == DownloadStatus.QUEUED }
                 val subText = buildList {
                     if (!indeterminate) add(loc.getString(R.string.hq_svc_subtext_percent, pct))
-                    if (active.size > 1) add(loc.getString(R.string.hq_svc_subtext_queued, active.size - 1))
+                    if (queuedCount > 0) add(loc.getString(R.string.hq_svc_subtext_queued, queuedCount))
                 }.joinToString(" • ").ifBlank { null }
 
                 nm.notify(
@@ -146,7 +157,17 @@ class DownloadForegroundService : Service() {
         collectorJob?.cancel()
         collectorJob = null
         trackedSessionIds.clear()
-        stopForeground(STOP_FOREGROUND_DETACH)
+        isPromotedForeground = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val loc = (application as? MediaVaultApp)?.localizedContext() ?: this
+        val timeoutNotif = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("YtDw")
+            .setContentText(loc.getString(R.string.hq_svc_err_detail_fallback))
+            .setAutoCancel(true)
+            .build()
+        nm?.notify(RESULT_NOTIFICATION_ID, timeoutNotif)
         stopSelf(startId)
         super.onTimeout(startId, fgsType)
     }
@@ -163,6 +184,7 @@ class DownloadForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, initialNotif)
         }
+        isPromotedForeground = true
     }
 
     private fun currentNotifyThrottleMs(): Long {
@@ -223,7 +245,9 @@ class DownloadForegroundService : Service() {
         val loc = (application as MediaVaultApp).localizedContext()
         if (failed.isNotEmpty()) {
             val firstErr = failed.first()
-            val title = if (failed.size == 1) {
+            val title = if (completed.isNotEmpty()) {
+                "${completed.size} ✓ • ${failed.size} !"
+            } else if (failed.size == 1) {
                 loc.getString(R.string.hq_svc_err_title_single)
             } else {
                 loc.getString(R.string.hq_svc_err_title_multiple, failed.size)

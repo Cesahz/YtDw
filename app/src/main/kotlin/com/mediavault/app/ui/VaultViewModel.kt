@@ -96,6 +96,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -484,16 +485,29 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val pendingTrackVersionSwaps = java.util.concurrent.ConcurrentHashMap<String, PendingTrackVersionSwap>()
     private val versionSwapMutex = Mutex()
 
+    private data class CachedPreviewStream(
+        val url: String,
+        val headers: Map<String, String> = emptyMap(),
+        val resolvedAtMs: Long = System.currentTimeMillis()
+    )
+
     private var spotifyAnalyzeJob: Job? = null
     private var previewPrefetchJob: Job? = null
     private var previewResolveJob: Job? = null
+    private var previewPlayJob: Job? = null
+    @Volatile
     private var previewExoPlayer: ExoPlayer? = null
     private var previewAutoStopJob: Job? = null
+    private val previewRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var activeDetectedCsvFilePath: String? = null
-    private val previewStreamUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val previewStreamUrlCache = java.util.concurrent.ConcurrentHashMap<String, CachedPreviewStream>()
     private val pendingSpotifyMetaByVideoId = java.util.concurrent.ConcurrentHashMap<String, PendingSpotifyTrackMeta>()
     private val pendingSpotifyPlans = java.util.concurrent.CopyOnWriteArrayList<PendingSpotifyPlaylistPlan>()
     private val dismissedCsvPaths = Collections.synchronizedSet(HashSet<String>())
+    private var searchJob: Job? = null
+    private val previewStreamResolver by lazy {
+        com.mediavault.app.player.InnerTubeStreamResolver(app.engineBridge, app.diagnosticLogger)
+    }
 
     private val _isScanningMissingCovers = MutableStateFlow(false)
     val isScanningMissingCovers: StateFlow<Boolean> = _isScanningMissingCovers.asStateFlow()
@@ -633,7 +647,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun persistSessionSnapshot() {
         syncLiveListeningStatsNow(refreshUi = false)
         debouncedSessionSaveJob?.cancel()
-        viewModelScope.launch(Dispatchers.IO) {
+        // Usar app.appScope para que finalizar la Activity no cancele el guardado de posición/escuchas
+        app.appScope.launch(Dispatchers.IO) {
             persistSessionSnapshotNow()
         }
     }
@@ -690,7 +705,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     for (swapTaskId in pendingTrackVersionSwaps.keys.toList()) {
                         when (tasksById[swapTaskId]?.status) {
                             DownloadStatus.COMPLETED -> hasCompletedSwap = true
-                            DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
+                            DownloadStatus.CANCELLED -> {
                                 pendingTrackVersionSwaps.remove(swapTaskId)
                                 app.engineBridge.consumeStagedSwapFile(swapTaskId)?.parentFile?.let { dir ->
                                     if (dir.name.startsWith("swap_")) runCatching { dir.deleteRecursively() }
@@ -863,22 +878,27 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val q = (overrideQuery ?: _searchQuery.value).trim()
         if (q.isEmpty()) return
         suggestionsJob?.cancel()
+        searchJob?.cancel()
         _searchSuggestions.value = emptyList()
         if (overrideQuery != null) {
             _searchQuery.value = q
         }
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             _isSearching.value = true
             _searchError.value = null
             app.configRepo.addRecentSearch(q)
             val result = app.searchRepo.search(q)
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) return@launch
             result.onSuccess { list ->
                 _searchResults.value = list
                 if (list.isEmpty()) {
-                    _searchError.value = "No se encontraron resultados para \"$q\""
+                    _searchError.value = app.getLocalizedString(R.string.vm_search_no_results, q)
                 }
             }.onFailure { err ->
-                _searchError.value = "Error al buscar: ${err.message ?: "verifica tu conexión"}"
+                _searchError.value = app.getLocalizedString(
+                    R.string.vm_search_error,
+                    err.message ?: app.getLocalizedString(R.string.vm_search_check_conn)
+                )
             }
             _isSearching.value = false
         }
@@ -886,6 +906,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearSearch() {
         suggestionsJob?.cancel()
+        searchJob?.cancel()
+        searchJob = null
+        _isSearching.value = false
         _searchQuery.value = ""
         _searchSuggestions.value = emptyList()
         _searchResults.value = emptyList()
@@ -948,6 +971,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         return granted
     }
 
+    fun previewDirectUrl(url: String, audioOnly: Boolean = false) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        app.playerController.playOnlineUrl(url = clean, audioOnly = audioOnly)
+    }
+
     fun enqueueQuickShareDownload(url: String, mode: MediaMode, folderName: String) {
         if (!ensureStoragePermissionForDownload()) return
         _quickShareDownloadUrl.value = null
@@ -962,26 +991,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 app.libraryRepo.createFolder(mode, safeFolder)
             }
-            app.enqueueDownloads(listOf(url), overrideConfig)
-        }
-        val destLabel = safeFolder ?: app.vaultPolicy.singlesFolderName
-        _selectedTab.value = VaultTab.QUEUE
-        _feedbackMessage.value = if (mode == MediaMode.AUDIO) {
-            app.getLocalizedString(R.string.vm_share_audio_queued, destLabel)
-        } else {
-            app.getLocalizedString(R.string.vm_share_video_queued, destLabel)
+            val added = app.enqueueDownloads(listOf(url), overrideConfig)
+            if (added > 0) {
+                val destLabel = safeFolder ?: app.vaultPolicy.singlesFolderName
+                _selectedTab.value = VaultTab.QUEUE
+                _feedbackMessage.value = if (mode == MediaMode.AUDIO) {
+                    app.getLocalizedString(R.string.vm_share_audio_queued, destLabel)
+                } else {
+                    app.getLocalizedString(R.string.vm_share_video_queued, destLabel)
+                }
+            }
         }
     }
 
-    fun loadLyricsForTrack(
-        track: PlayableTrack,
-        allowOnline: Boolean = true,
-        forceRefresh: Boolean = false
-    ) {
-        val localPath = track.sourceUri.takeIf { track.isLocal }
-        val trackKey = localPath ?: track.id
-        if (!forceRefresh && _lyricsState.value.trackId == trackKey && _lyricsState.value.loaded != null && !allowOnline) return
-        val cleanedArtist = track.subtitle
+    private fun resolveLyricsLocalPath(track: PlayableTrack): String? =
+        track.sourceUri.takeIf { track.isLocal && !track.isEphemeral && !it.startsWith("content://") }
+
+    private fun resolveLyricsArtist(track: PlayableTrack): String? =
+        track.subtitle
             .substringBefore(" • ")
             .trim()
             .takeIf {
@@ -989,8 +1016,29 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     it != track.folderName &&
                     !it.equals("Clips", ignoreCase = true) &&
                     !it.equals("General", ignoreCase = true) &&
-                    !it.contains("archivo externo", ignoreCase = true)
+                    !it.contains("archivo externo", ignoreCase = true) &&
+                    !it.contains("external file", ignoreCase = true) &&
+                    !it.contains("bóveda local", ignoreCase = true) &&
+                    !it.contains("local vault", ignoreCase = true)
             }
+
+    private fun resolveLyricsDurationMs(track: PlayableTrack, localPath: String?): Long =
+        playerState.value.durationMs.takeIf { it > 0L }
+            ?: localPath?.let { path ->
+                _libraryState.value.items.firstOrNull { it.path == path }?.durationMs?.takeIf { it > 0L }
+            }
+            ?: 0L
+
+    fun loadLyricsForTrack(
+        track: PlayableTrack,
+        allowOnline: Boolean = true,
+        forceRefresh: Boolean = false
+    ) {
+        val localPath = resolveLyricsLocalPath(track)
+        val trackKey = localPath ?: track.id
+        if (!forceRefresh && _lyricsState.value.trackId == trackKey && _lyricsState.value.loaded != null && !allowOnline) return
+        val cleanedArtist = resolveLyricsArtist(track)
+        val resolvedDurationMs = resolveLyricsDurationMs(track, localPath)
         lyricsLoadJob?.cancel()
         _lyricsState.value = TrackLyricsUiState(trackId = trackKey, isLoading = true)
         lyricsLoadJob = viewModelScope.launch(Dispatchers.IO) {
@@ -999,7 +1047,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     filePath = localPath,
                     title = track.title,
                     artist = cleanedArtist,
-                    durationMs = playerState.value.durationMs,
+                    durationMs = resolvedDurationMs,
                     allowOnlineLookup = allowOnline,
                     forceRefresh = forceRefresh
                 )
@@ -1008,7 +1056,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 trackId = trackKey,
                 isLoading = false,
                 loaded = loaded,
-                errorMessage = if (loaded == null) "Sin letra disponible todavía para esta pista" else null
+                errorMessage = if (loaded == null) app.getLocalizedString(R.string.player_lyrics_unavailable) else null
             )
         }
     }
@@ -1018,18 +1066,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchLyricsCandidatesForTrack(track: PlayableTrack) {
-        val localPath = track.sourceUri.takeIf { track.isLocal }
+        val localPath = resolveLyricsLocalPath(track)
         val trackKey = localPath ?: track.id
-        val cleanedArtist = track.subtitle
-            .substringBefore(" • ")
-            .trim()
-            .takeIf {
-                it.isNotBlank() &&
-                    it != track.folderName &&
-                    !it.equals("Clips", ignoreCase = true) &&
-                    !it.equals("General", ignoreCase = true) &&
-                    !it.contains("archivo externo", ignoreCase = true)
-            }
+        val cleanedArtist = resolveLyricsArtist(track)
+        val resolvedDurationMs = resolveLyricsDurationMs(track, localPath)
         _lyricsState.update {
             it.copy(trackId = trackKey, isSearchingCandidates = true)
         }
@@ -1038,7 +1078,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 app.lyricsRepo.searchCandidates(
                     title = track.title,
                     artist = cleanedArtist,
-                    durationMs = playerState.value.durationMs
+                    durationMs = resolvedDurationMs
                 )
             }.getOrDefault(emptyList())
             _lyricsState.update { cur ->
@@ -1055,17 +1095,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectLyricsCandidateForTrack(track: PlayableTrack, candidate: LyricsCandidate) {
-        val localPath = track.sourceUri.takeIf { track.isLocal }
+        val localPath = resolveLyricsLocalPath(track)
         val trackKey = localPath ?: track.id
-        val cleanedArtist = track.subtitle
-            .substringBefore(" • ")
-            .trim()
-            .takeIf {
-                it.isNotBlank() &&
-                    it != track.folderName &&
-                    !it.equals("Clips", ignoreCase = true) &&
-                    !it.equals("General", ignoreCase = true)
-            }
+        val cleanedArtist = resolveLyricsArtist(track)
         viewModelScope.launch(Dispatchers.IO) {
             val saved = app.lyricsRepo.saveSelectedCandidate(
                 filePath = localPath,
@@ -1417,6 +1449,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadSearchResultWithConfig(result: SearchResult, customConfig: DownloadConfig) {
+        if (!ensureStoragePermissionForDownload()) return
         val folder = customConfig.customFolder ?: app.vaultPolicy.singlesFolderName
         val candidate = PendingDownloadCandidate(
             url = result.url,
@@ -1639,13 +1672,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         var enqueued = 0
         for ((cfg, group) in cleanByConfig) {
             val groupUrls = group.map { it.url }
-            app.enqueueDownloads(
+            enqueued += app.enqueueDownloads(
                 urls = groupUrls,
                 config = cfg,
                 bypassArchive = false,
                 prefilledMeta = prefilledMeta
             )
-            enqueued += groupUrls.size
         }
 
         if (conflicts.isNotEmpty()) {
@@ -1702,11 +1734,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             targetFolderName = conflict.candidate.targetFolder
                         )
                         if (dest != null) {
-                            app.database.downloadedMediaDao().updateLocation(
-                                oldPath = conflict.existing.filePath,
-                                newFolder = conflict.candidate.targetFolder,
-                                newPath = dest.absolutePath,
-                                updatedAt = System.currentTimeMillis()
+                            syncRoomAfterMove(
+                                summary = com.mediavault.app.data.LocalFileTransferSummary(
+                                    transferredPaths = mapOf(conflict.existing.filePath to dest.absolutePath)
+                                ),
+                                targetFolder = conflict.candidate.targetFolder
                             )
                             moved++
                         } else {
@@ -1862,11 +1894,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun openCompletedTask(task: DownloadTask) {
         viewModelScope.launch(Dispatchers.IO) {
-            val allItems = enrichItemsWithCoverArt(app.libraryRepo.listAllItems(task.config.mode))
-            val videoId = UrlExtractor.extractYouTubeVideoId(task.url)
-            val indexed = videoId?.let {
-                app.database.downloadedMediaDao().findByVideoIdAndMode(it, task.config.mode.name)
+            val isClipTask = task.config.clipRange != null
+            val enrichedInState = _libraryState.value.items.filter { it.mode == task.config.mode }
+            val allItems = if (enrichedInState.isNotEmpty()) {
+                enrichedInState
+            } else {
+                enrichItemsWithCoverArt(app.libraryRepo.listAllItems(task.config.mode))
             }
+            val indexId = UrlExtractor.extractYouTubeVideoId(task.url)
+                ?: "ext_${task.url.hashCode().toUInt().toString(16)}"
+            val indexed = app.database.downloadedMediaDao().findByKey(
+                videoId = indexId,
+                mode = task.config.mode.name,
+                isClip = isClipTask
+            )
             val matchedItem = indexed?.let { rec ->
                 allItems.firstOrNull { it.path == rec.filePath }
                     ?: File(rec.filePath).takeIf { it.isFile }?.let { f ->
@@ -1878,13 +1919,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                             sizeBytes = f.length(),
                             lastModified = f.lastModified(),
                             videoId = rec.videoId,
+                            isClip = rec.isClip,
                             coverPath = app.coverArtStore.existingCoverFile(rec.videoId)?.absolutePath
                         )
                     }
             } ?: task.title.trim().takeIf { it.length >= 4 }?.let { title ->
-                val targetClips = task.config.clipRange != null
                 allItems.firstOrNull { item ->
-                    item.isClip == targetClips &&
+                    item.isClip == isClipTask &&
                         (item.name.contains(title.take(24), ignoreCase = true) ||
                             titlesAreCompatible(title, item.name.substringBeforeLast('.')))
                 } ?: allItems.firstOrNull { item ->
@@ -2359,16 +2400,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteVirtualPlaylist(playlistId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            playlistsMutationMutex.withLock {
+            val deleted = playlistsMutationMutex.withLock {
                 val dao = app.database.userPlaylistDao()
-                dao.deleteAllEntriesForPlaylist(playlistId)
-                dao.deletePlaylist(playlistId)
-                if (_vaultOpenPlaylistId.value == playlistId) {
+                val removed = dao.deleteNonFavoritesPlaylist(playlistId)
+                if (removed && _vaultOpenPlaylistId.value == playlistId) {
                     _vaultOpenPlaylistId.value = null
                 }
                 reloadPlaylistsStateOnlyLocked()
+                removed
             }
-            _feedbackMessage.value = app.getLocalizedString(R.string.vm_playlist_deleted)
+            if (deleted) {
+                _feedbackMessage.value = app.getLocalizedString(R.string.vm_playlist_deleted)
+            }
         }
     }
 
@@ -2453,7 +2496,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             tracks = tracks,
             startIndex = safeIdx,
             shuffle = shuffle,
-            expandPlayer = false
+            expandPlayer = tracks[safeIdx].isVideo
         )
         _feedbackMessage.value = if (shuffle) {
             app.getLocalizedString(R.string.vm_playlist_playing_shuffle, playlist.name, tracks.size)
@@ -3461,6 +3504,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun runPlaylistMatchingPipeline(meta: ImportedPlaylistMetadata) {
         // Etapa 2: Búsqueda prioritaria 100 % offline en la Bóveda (0 datos, 0 duplicados)
+        if (_libraryState.value.items.isEmpty()) {
+            refreshLibraryInternal(skipIndexing = true)
+        }
         val vaultIndex = _libraryState.value.items
             .filter { it.mode == MediaMode.AUDIO }
             .map { item ->
@@ -3597,9 +3643,18 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     sem.withPermit {
                         if (!_spotifyImportState.value.isOpen) return@withPermit
                         if (previewStreamUrlCache.containsKey(ytUrl)) return@withPermit
-                        val resolved = app.engineBridge.resolvePlayableStream(ytUrl, audioOnly = true)
-                        if (!resolved.isNullOrBlank()) {
-                            previewStreamUrlCache[ytUrl] = resolved
+                        val ytId = UrlExtractor.extractYouTubeVideoId(ytUrl).orEmpty()
+                        val resolved = if (ytId.length == 11) {
+                            previewStreamResolver.resolve(ytId, ytUrl, audioOnly = true)
+                        } else null
+                        val streamUrl = resolved?.bestAudio?.url
+                            ?: resolved?.hlsManifestUrl
+                            ?: resolved?.muxedFallbackUrl
+                        if (!streamUrl.isNullOrBlank()) {
+                            val headers = if (resolved != null) {
+                                resolved.httpHeaders + ("User-Agent" to resolved.userAgent)
+                            } else emptyMap()
+                            previewStreamUrlCache[ytUrl] = CachedPreviewStream(streamUrl, headers)
                         }
                     }
                 }
@@ -3691,90 +3746,137 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePreviewSpotifyAudio(trackIndex: Int, previewUrl: String) {
         val key = "sp_$trackIndex"
-        if (_spotifyImportState.value.activePreviewKey == key) {
+        val cur = _spotifyImportState.value
+        if (cur.activePreviewKey == key || cur.loadingPreviewKey == key) {
             stopImportPreview()
             return
         }
-        playSnippetUrl(previewKey = key, streamUrl = previewUrl)
+        playSnippetUrl(previewKey = key, streamUrl = previewUrl, headers = emptyMap(), cacheKey = null)
     }
 
     fun togglePreviewYouTubeAudio(candidateKey: String, youtubeUrl: String) {
-        if (_spotifyImportState.value.activePreviewKey == candidateKey) {
+        val cur = _spotifyImportState.value
+        if (cur.activePreviewKey == candidateKey || cur.loadingPreviewKey == candidateKey) {
             stopImportPreview()
             return
         }
         stopImportPreview()
-        val cached = previewStreamUrlCache[youtubeUrl]
-        if (!cached.isNullOrBlank()) {
-            playSnippetUrl(previewKey = candidateKey, streamUrl = cached)
+        val reqSeq = previewRequestSeq.incrementAndGet()
+        val cached = previewStreamUrlCache[youtubeUrl]?.takeIf {
+            System.currentTimeMillis() - it.resolvedAtMs < 15L * 60_000L
+        }
+        if (cached != null) {
+            playSnippetUrl(previewKey = candidateKey, streamUrl = cached.url, headers = cached.headers, cacheKey = youtubeUrl)
             return
         }
         _spotifyImportState.update { it.copy(loadingPreviewKey = candidateKey) }
         previewResolveJob = viewModelScope.launch(Dispatchers.IO) {
-            val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
-            if (directUrl.isNullOrBlank()) {
+            val ytId = UrlExtractor.extractYouTubeVideoId(youtubeUrl).orEmpty()
+            val resolved = if (ytId.length == 11) {
+                previewStreamResolver.resolve(ytId, youtubeUrl, audioOnly = true)
+            } else null
+            val streamUrl = resolved?.bestAudio?.url
+                ?: resolved?.hlsManifestUrl
+                ?: resolved?.muxedFallbackUrl
+            val headers = if (resolved != null) {
+                resolved.httpHeaders + ("User-Agent" to resolved.userAgent)
+            } else {
+                emptyMap()
+            }
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive ||
+                reqSeq != previewRequestSeq.get() ||
+                !_spotifyImportState.value.isOpen
+            ) {
+                return@launch
+            }
+            if (streamUrl.isNullOrBlank()) {
                 _spotifyImportState.update { it.copy(loadingPreviewKey = null) }
                 _feedbackMessage.value = app.getLocalizedString(R.string.vm_preview_candidate_failed)
                 return@launch
             }
-            previewStreamUrlCache[youtubeUrl] = directUrl
-            playSnippetUrl(previewKey = candidateKey, streamUrl = directUrl)
+            previewStreamUrlCache[youtubeUrl] = CachedPreviewStream(streamUrl, headers)
+            playSnippetUrl(previewKey = candidateKey, streamUrl = streamUrl, headers = headers, cacheKey = youtubeUrl)
         }
     }
 
-    private fun playSnippetUrl(previewKey: String, streamUrl: String) {
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun playSnippetUrl(
+        previewKey: String,
+        streamUrl: String,
+        headers: Map<String, String>,
+        cacheKey: String?
+    ) {
         stopImportPreview()
+        val reqSeq = previewRequestSeq.incrementAndGet()
         if (playerState.value.isPlaying) {
             app.playerController.togglePlayPause()
         }
         _spotifyImportState.update { if (it.isOpen) it.copy(loadingPreviewKey = previewKey) else it }
         _trackVersionSwapState.update { if (it.isOpen) it.copy(loadingPreviewKey = previewKey) else it }
-        viewModelScope.launch(Dispatchers.Main) {
+        previewPlayJob = viewModelScope.launch(Dispatchers.Main) {
+            if (reqSeq != previewRequestSeq.get() ||
+                (!_spotifyImportState.value.isOpen && !_trackVersionSwapState.value.isOpen)
+            ) {
+                return@launch
+            }
             try {
-                val player = ExoPlayer.Builder(app).build().apply {
-                    addListener(object : Player.Listener {
-                        override fun onPlaybackStateChanged(playbackState: Int) {
-                            when (playbackState) {
-                                Player.STATE_READY -> {
-                                    _spotifyImportState.update {
-                                        if (it.isOpen) {
-                                            it.copy(
-                                                activePreviewKey = previewKey,
-                                                loadingPreviewKey = null
-                                            )
-                                        } else {
-                                            it
+                val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setConnectTimeoutMs(10_000)
+                    .setReadTimeoutMs(12_000)
+                    .setAllowCrossProtocolRedirects(true)
+                    .apply {
+                        if (headers.isNotEmpty()) {
+                            setDefaultRequestProperties(headers)
+                        }
+                    }
+                val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build()
+                val mediaSource = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory)
+                    .createMediaSource(MediaItem.fromUri(streamUrl))
+                val player = ExoPlayer.Builder(app)
+                    .setAudioAttributes(audioAttrs, true)
+                    .build().apply {
+                        addListener(object : Player.Listener {
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                when (playbackState) {
+                                    Player.STATE_READY -> {
+                                        if (reqSeq != previewRequestSeq.get()) return
+                                        _spotifyImportState.update {
+                                            if (it.isOpen) {
+                                                it.copy(activePreviewKey = previewKey, loadingPreviewKey = null)
+                                            } else it
+                                        }
+                                        _trackVersionSwapState.update {
+                                            if (it.isOpen) {
+                                                it.copy(activePreviewKey = previewKey, loadingPreviewKey = null)
+                                            } else it
                                         }
                                     }
-                                    _trackVersionSwapState.update {
-                                        if (it.isOpen) {
-                                            it.copy(
-                                                activePreviewKey = previewKey,
-                                                loadingPreviewKey = null
-                                            )
-                                        } else {
-                                            it
-                                        }
-                                    }
+                                    Player.STATE_ENDED -> stopImportPreview()
                                 }
-                                Player.STATE_ENDED -> stopImportPreview()
                             }
-                        }
 
-                        override fun onPlayerError(error: PlaybackException) {
-                            stopImportPreview()
-                            _feedbackMessage.value = app.getLocalizedString(R.string.vm_preview_audio_failed)
-                        }
-                    })
-                    setMediaItem(MediaItem.fromUri(streamUrl))
-                    prepare()
-                    playWhenReady = true
-                }
+                            override fun onPlayerError(error: PlaybackException) {
+                                if (cacheKey != null) {
+                                    previewStreamUrlCache.remove(cacheKey)
+                                }
+                                stopImportPreview()
+                                _feedbackMessage.value = app.getLocalizedString(R.string.vm_preview_audio_failed)
+                            }
+                        })
+                        setMediaSource(mediaSource)
+                        prepare()
+                        playWhenReady = true
+                    }
                 previewExoPlayer = player
                 previewAutoStopJob?.cancel()
                 previewAutoStopJob = viewModelScope.launch {
                     delay(28_000L)
-                    stopImportPreview()
+                    if (reqSeq == previewRequestSeq.get()) {
+                        stopImportPreview()
+                    }
                 }
             } catch (_: Throwable) {
                 stopImportPreview()
@@ -3783,18 +3885,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopImportPreview() {
+        previewRequestSeq.incrementAndGet()
         previewResolveJob?.cancel()
         previewResolveJob = null
+        previewPlayJob?.cancel()
+        previewPlayJob = null
         previewAutoStopJob?.cancel()
         previewAutoStopJob = null
         val existing = previewExoPlayer
         previewExoPlayer = null
         if (existing != null) {
-            viewModelScope.launch(Dispatchers.Main) {
+            val releaseAction = Runnable {
                 runCatching {
                     existing.stop()
                     existing.release()
                 }
+            }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                releaseAction.run()
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post(releaseAction)
             }
         }
         _spotifyImportState.update { cur ->
@@ -3864,6 +3974,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         trackVersionSearchJob?.cancel()
         trackVersionSearchJob = null
         stopImportPreview()
+        previewStreamUrlCache.clear()
         _trackVersionSwapState.value = TrackVersionSwapUiState(isOpen = false)
     }
 
@@ -3956,26 +4067,47 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePreviewSwapCandidate(candidateKey: String, youtubeUrl: String) {
-        if (_trackVersionSwapState.value.activePreviewKey == candidateKey) {
+        val cur = _trackVersionSwapState.value
+        if (cur.activePreviewKey == candidateKey || cur.loadingPreviewKey == candidateKey) {
             stopImportPreview()
             return
         }
         stopImportPreview()
-        val cached = previewStreamUrlCache[youtubeUrl]
-        if (!cached.isNullOrBlank()) {
-            playSnippetUrl(previewKey = candidateKey, streamUrl = cached)
+        val reqSeq = previewRequestSeq.incrementAndGet()
+        val cached = previewStreamUrlCache[youtubeUrl]?.takeIf {
+            System.currentTimeMillis() - it.resolvedAtMs < 15L * 60_000L
+        }
+        if (cached != null) {
+            playSnippetUrl(previewKey = candidateKey, streamUrl = cached.url, headers = cached.headers, cacheKey = youtubeUrl)
             return
         }
         _trackVersionSwapState.update { it.copy(loadingPreviewKey = candidateKey) }
         previewResolveJob = viewModelScope.launch(Dispatchers.IO) {
-            val directUrl = app.engineBridge.resolvePlayableStream(youtubeUrl, audioOnly = true)
-            if (directUrl.isNullOrBlank()) {
+            val ytId = UrlExtractor.extractYouTubeVideoId(youtubeUrl).orEmpty()
+            val resolved = if (ytId.length == 11) {
+                previewStreamResolver.resolve(ytId, youtubeUrl, audioOnly = true)
+            } else null
+            val streamUrl = resolved?.bestAudio?.url
+                ?: resolved?.hlsManifestUrl
+                ?: resolved?.muxedFallbackUrl
+            val headers = if (resolved != null) {
+                resolved.httpHeaders + ("User-Agent" to resolved.userAgent)
+            } else {
+                emptyMap()
+            }
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive ||
+                reqSeq != previewRequestSeq.get() ||
+                !_trackVersionSwapState.value.isOpen
+            ) {
+                return@launch
+            }
+            if (streamUrl.isNullOrBlank()) {
                 _trackVersionSwapState.update { it.copy(loadingPreviewKey = null) }
                 _feedbackMessage.value = app.getLocalizedString(R.string.vm_preview_version_failed)
                 return@launch
             }
-            previewStreamUrlCache[youtubeUrl] = directUrl
-            playSnippetUrl(previewKey = candidateKey, streamUrl = directUrl)
+            previewStreamUrlCache[youtubeUrl] = CachedPreviewStream(streamUrl, headers)
+            playSnippetUrl(previewKey = candidateKey, streamUrl = streamUrl, headers = headers, cacheKey = youtubeUrl)
         }
     }
 
@@ -3995,20 +4127,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             customFolder = oldItem.folderName.takeUnless { oldItem.isMappedExternal },
             clipRange = null
         )
-        val created = app.queueEngine.enqueue(
+        // Usar app.enqueueDownloads para garantizar inicialización del motor y DownloadForegroundService
+        val swapTitle = app.getLocalizedString(R.string.vm_swap_downloading, oldItem.displayTitle)
+        val createdCount = app.enqueueDownloads(
             urls = listOf(candidate.url),
             config = swapConfig,
             bypassArchive = true,
             prefilledMeta = mapOf(
-                candidate.url to ("Reemplazando: ${oldItem.displayTitle}" to candidate.thumbnailUrl.takeIf { it.isNotBlank() })
+                candidate.url to (swapTitle to candidate.thumbnailUrl.takeIf { it.isNotBlank() })
             ),
             replaceTargetPath = oldItem.path
         )
-        if (created.isEmpty()) {
+        if (createdCount == 0) {
             _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_already_running)
             return
         }
-        val task = created.first()
+        val task = app.queueEngine.tasks.value.lastOrNull {
+            it.url == candidate.url && it.replaceTargetPath == oldItem.path
+        } ?: return
         pendingTrackVersionSwaps[task.id] = PendingTrackVersionSwap(
             taskId = task.id,
             oldItem = oldItem,
@@ -4016,7 +4152,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             mode = state.selectedMode,
             keepOriginalMetadata = state.keepOriginalMetadata
         )
-        _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_downloading, oldItem.displayTitle)
+        _feedbackMessage.value = swapTitle
     }
 
     private suspend fun applyPendingTrackVersionSwapsSuspend() = versionSwapMutex.withLock {
@@ -4073,11 +4209,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 continue
             }
 
-            // Reemplazo seguro: el nuevo audio ya está verificado en la carpeta destino antes de borrar el anterior
+            // Reemplazo atómico con backup: nunca borrar oldFile antes de confirmar que finalFile quedó intacto
             val oldPath = swap.oldItem.path
             val oldLrcFile = File(destDir, "${oldFile.nameWithoutExtension}.lrc")
-            if (oldFile.isFile) {
-                runCatching { oldFile.delete() }
+            val backupFile = File(destDir, ".ytdw_orig_${swap.taskId.take(8)}.bak")
+            val hadOldBackup = if (oldFile.isFile) {
+                runCatching { oldFile.renameTo(backupFile) }.getOrDefault(false)
+            } else {
+                false
             }
             val placed = tempSibling.renameTo(finalFile) || runCatching {
                 tempSibling.copyTo(finalFile, overwrite = true)
@@ -4089,8 +4228,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             stagingDir?.let { runCatching { it.deleteRecursively() } }
             if (!placed || !finalFile.isFile || finalFile.length() <= 0L) {
                 runCatching { tempSibling.delete() }
+                if (hadOldBackup && backupFile.isFile) {
+                    runCatching { backupFile.renameTo(oldFile) }
+                }
                 _feedbackMessage.value = app.getLocalizedString(R.string.vm_swap_finalize_failed)
                 continue
+            }
+            if (hadOldBackup && backupFile.isFile) {
+                runCatching { backupFile.delete() }
             }
 
             if (swap.keepOriginalMetadata &&
@@ -4142,6 +4287,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             playlistsMutationMutex.withLock {
                 if (oldPath != finalPath) {
                     playlistDao.updateFilePathInEntries(oldPath, finalPath)
+                    playlistDao.deletePathFromAllPlaylists(oldPath)
                     lyricsDao.updateFilePath(oldPath, finalPath)
                     metaDao.deleteByPath(oldPath)
                 }
@@ -4789,7 +4935,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (pendingSpotifyMetaByVideoId.isEmpty() && pendingSpotifyPlans.isEmpty()) return
         val indexed = runCatching { app.database.downloadedMediaDao().getAll() }.getOrDefault(emptyList())
         val pathByVid = indexed
-            .filter { it.videoId.isNotBlank() && File(it.filePath).isFile }
+            .filter {
+                it.videoId.isNotBlank() &&
+                    it.mode == MediaMode.AUDIO.name &&
+                    !it.isClip &&
+                    File(it.filePath).isFile
+            }
             .associate { it.videoId to it.filePath }
         if (pathByVid.isEmpty()) return
 

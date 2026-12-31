@@ -165,4 +165,6 @@
     <string name="hq_svc_channel_result_name">Avisos de descargas</string>
     <string name="hq_svc_channel_result_desc">Confirmaciones de finalización y alertas de error</string>
     <string name="hq_svc_action_cancel_all">Cancelar todo</string>
+    <string name="hq_home_preview_link">Previsualizar antes de descargar</string>
+    <string name="hq_quick_share_preview">Vista previa</string>
 </resources>

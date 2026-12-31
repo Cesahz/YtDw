@@ -32,13 +32,13 @@ class DownloadQueueEngineTest {
                 )
             )
             delay(30)
+            currentNet.decrementAndGet()
             withPostProcessSlot {
                 val ffNow = currentFfmpeg.incrementAndGet()
                 peakFfmpeg.accumulateAndGet(ffNow, Math::max)
                 delay(25)
                 currentFfmpeg.decrementAndGet()
             }
-            currentNet.decrementAndGet()
         }
 
         val engine = DownloadQueueEngine(scope = this, executor = executor, maxConcurrentDownloads = 2)

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,6 +129,11 @@ internal fun SpotifyPlaylistImporterDialog(
     var targetFolder by remember(defaultFolder) { mutableStateOf(defaultFolder) }
     var playlistNameDraft by remember(state.playlistTitle) { mutableStateOf(state.playlistTitle) }
     var importSubmitted by remember(state.isOpen, state.sourceUrl, state.playlistTitle, state.items.size) { mutableStateOf(false) }
+    LaunchedEffect(state.isFetchingPlaylist, state.errorMessage, state.isOpen) {
+        if (!state.isFetchingPlaylist && state.errorMessage != null) {
+            importSubmitted = false
+        }
+    }
 
     val folderChoices = remember(vaultFolders, defaultFolder) {
         (listOf(defaultFolder, "General") + vaultFolders.filter { !it.isMappedExternal }.map { it.name }).distinct()
@@ -170,9 +177,10 @@ internal fun SpotifyPlaylistImporterDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(MaterialTheme.colorScheme.background)
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             // Cabecera OLED
             Row(
@@ -191,7 +199,7 @@ internal fun SpotifyPlaylistImporterDialog(
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.vault_spotify_close_cd),
-                        tint = Color.White
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -199,12 +207,12 @@ internal fun SpotifyPlaylistImporterDialog(
                         text = stringResource(R.string.vault_spotify_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = stringResource(R.string.vault_spotify_subtitle),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.68f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -230,7 +238,7 @@ internal fun SpotifyPlaylistImporterDialog(
                             Text(
                                 stringResource(R.string.vault_spotify_stop),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -294,7 +302,7 @@ internal fun SpotifyPlaylistImporterDialog(
                                     text = stringResource(R.string.vault_spotify_csv_detected_title),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
                                     text = stringResource(
@@ -303,7 +311,7 @@ internal fun SpotifyPlaylistImporterDialog(
                                         state.detectedCsvTrackCount
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.8f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -576,7 +584,7 @@ internal fun SpotifyPlaylistImporterDialog(
                             Text(
                                 text = stringResource(R.string.vault_spotify_review_banner, reviewCount),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -728,7 +736,7 @@ internal fun SpotifyPlaylistImporterDialog(
                             text = stringResource(R.string.vault_spotify_empty_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onBackground,
                             textAlign = TextAlign.Center
                         )
                         Text(

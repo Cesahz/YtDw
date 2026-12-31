@@ -158,6 +158,9 @@ class LyricsRepository(
         val trimmed = rawLyrics.trim()
         if (trimmed.isEmpty()) {
             runCatching { dao.deleteByKey(cacheKey) }
+            if (!filePath.isNullOrBlank()) {
+                runCatching { dao.deleteByFilePath(filePath) }
+            }
             return@withContext null
         }
         val parsed = LyricsParser.parse(trimmed)

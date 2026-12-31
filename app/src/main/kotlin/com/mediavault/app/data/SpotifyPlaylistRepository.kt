@@ -242,6 +242,8 @@ class SpotifyPlaylistRepository {
             } catch (_: Throwable) {
                 break
             } finally {
+                runCatching { conn?.inputStream?.close() }
+                runCatching { conn?.errorStream?.close() }
                 conn?.disconnect()
             }
         }
@@ -261,18 +263,32 @@ class SpotifyPlaylistRepository {
                 setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
             }
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_RESPONSE_BYTES) break
+                        out.write(buf, 0, read)
+                    }
+                    out.toString("UTF-8")
+                }
             } else {
                 null
             }
         } catch (_: Throwable) {
             null
         } finally {
+            runCatching { conn?.errorStream?.close() }
             conn?.disconnect()
         }
     }
 
     companion object {
+        private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,6 +74,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -127,7 +129,7 @@ fun ClipTrimmerBottomSheet(
 ) {
     val context = LocalContext.current
     var totalSeconds by remember(sourceTitle, initialDurationSeconds) {
-        mutableLongStateOf(initialDurationSeconds.coerceAtLeast(30L))
+        mutableLongStateOf(if (initialDurationSeconds > 0L) initialDurationSeconds.coerceAtLeast(2L) else 30L)
     }
 
     // Reproductor local dedicado cuando el recortador se abre directamente desde Bóveda (sin ExoPlayer externo)
@@ -141,11 +143,20 @@ fun ClipTrimmerBottomSheet(
         val file = path?.let { File(it) }?.takeIf { it.isFile }
         val created = if (file != null) {
             runCatching {
-                ExoPlayer.Builder(context.applicationContext).build().apply {
-                    setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-                    prepare()
-                    playWhenReady = false
-                }
+                val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context.applicationContext)
+                    .setEnableDecoderFallback(true)
+                val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build()
+                ExoPlayer.Builder(context.applicationContext, renderersFactory)
+                    .setAudioAttributes(audioAttrs, true)
+                    .build()
+                    .apply {
+                        setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                        prepare()
+                        playWhenReady = false
+                    }
             }.getOrNull()
         } else {
             null
@@ -199,20 +210,22 @@ fun ClipTrimmerBottomSheet(
     }
 
     val activePlayer = externalExoPlayer ?: localPlayer
-    val effectivePositionMs = if (externalExoPlayer != null || onSeekPreviewTo != null) {
+    val usingExternal = externalExoPlayer != null ||
+        (localPlayer == null && (onSeekPreviewTo != null || onTogglePlayPauseExternal != null || onTogglePreviewLoop != null))
+    val effectivePositionMs = if (usingExternal) {
         currentPositionMs
     } else {
         localPositionMs
     }
-    val effectiveIsPlaying = if (externalExoPlayer != null || onTogglePlayPauseExternal != null) {
+    val effectiveIsPlaying = if (usingExternal) {
         isPlayingExternal
     } else {
         localIsPlaying
     }
-    val effectiveIsLooping = if (onTogglePreviewLoop != null) isPreviewLooping else (localLoopRange != null)
+    val effectiveIsLooping = if (usingExternal && onTogglePreviewLoop != null) isPreviewLooping else (localLoopRange != null)
 
     val effectiveSeekTo: ((Long) -> Unit)? = when {
-        onSeekPreviewTo != null -> onSeekPreviewTo
+        usingExternal && onSeekPreviewTo != null -> onSeekPreviewTo
         localPlayer != null -> { ms ->
             localPlayer?.seekTo(ms.coerceAtLeast(0L))
             localPositionMs = ms.coerceAtLeast(0L)
@@ -220,12 +233,19 @@ fun ClipTrimmerBottomSheet(
         else -> null
     }
     val effectiveTogglePlayPause: (() -> Unit)? = when {
-        onTogglePlayPauseExternal != null -> onTogglePlayPauseExternal
+        usingExternal && onTogglePlayPauseExternal != null -> onTogglePlayPauseExternal
         localPlayer != null -> {
             {
                 val p = localPlayer
                 if (p != null) {
-                    if (p.isPlaying) p.pause() else p.play()
+                    if (p.isPlaying) {
+                        p.pause()
+                    } else {
+                        if (p.playbackState == Player.STATE_ENDED) {
+                            p.seekTo(0L)
+                        }
+                        p.play()
+                    }
                     localIsPlaying = p.isPlaying
                 }
             }
@@ -233,7 +253,7 @@ fun ClipTrimmerBottomSheet(
         else -> null
     }
     val effectiveToggleLoop: ((Long, Long) -> Unit)? = when {
-        onTogglePreviewLoop != null -> onTogglePreviewLoop
+        usingExternal && onTogglePreviewLoop != null -> onTogglePreviewLoop
         localPlayer != null -> { startS, endS ->
             val p = localPlayer
             if (p != null) {
@@ -259,7 +279,7 @@ fun ClipTrimmerBottomSheet(
     var startSec by remember(sourceTitle) {
         mutableLongStateOf(if (effectiveSeekTo != null && initialPlaySec > 0L) initialPlaySec else 0L)
     }
-    var endSec by remember(sourceTitle, totalSeconds) {
+    var endSec by remember(sourceTitle) {
         val defaultEnd = if (effectiveSeekTo != null && initialPlaySec > 0L) {
             (initialPlaySec + 20L).coerceAtMost(totalSeconds)
         } else {
@@ -267,8 +287,8 @@ fun ClipTrimmerBottomSheet(
         }
         mutableLongStateOf(defaultEnd.coerceAtLeast(startSec + 1L))
     }
-    var startInput by remember(startSec) { mutableStateOf(ClipRange.formatShortTimestamp(startSec)) }
-    var endInput by remember(endSec) { mutableStateOf(ClipRange.formatShortTimestamp(endSec)) }
+    var startInput by remember(sourceTitle) { mutableStateOf(ClipRange.formatShortTimestamp(startSec)) }
+    var endInput by remember(sourceTitle) { mutableStateOf(ClipRange.formatShortTimestamp(endSec)) }
 
     LaunchedEffect(totalSeconds) {
         val clampedStart = startSec.coerceIn(0L, (totalSeconds - 1L).coerceAtLeast(0L))
@@ -303,6 +323,7 @@ fun ClipTrimmerBottomSheet(
                 .background(Color.Black)
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             // Cabecera compacta sin invadir el lienzo de video
             Row(
@@ -837,11 +858,14 @@ private fun ClipTimelineScrubber(
         }
     }
 
+    val scrubberDensity = androidx.compose.ui.platform.LocalDensity.current
+    val scrubberPadPx = with(scrubberDensity) { 12.dp.toPx() }
+    val scrubberHitRadiusPx = with(scrubberDensity) { 28.dp.toPx() }
+
     fun xToSeconds(x: Float): Long {
         val w = sizePx.width.toFloat().coerceAtLeast(1f)
-        val pad = 14f
-        val usable = (w - pad * 2f).coerceAtLeast(1f)
-        val frac = ((x - pad) / usable).coerceIn(0f, 1f)
+        val usable = (w - scrubberPadPx * 2f).coerceAtLeast(1f)
+        val frac = ((x - scrubberPadPx) / usable).coerceIn(0f, 1f)
         return (frac * latestTotal).roundToLong().coerceIn(0L, latestTotal)
     }
 
@@ -860,16 +884,14 @@ private fun ClipTimelineScrubber(
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         val w = sizePx.width.toFloat().coerceAtLeast(1f)
-                        val pad = 14f
-                        val usable = (w - pad * 2f).coerceAtLeast(1f)
-                        val startX = pad + (latestStart.toFloat() / latestTotal) * usable
-                        val endX = pad + (latestEnd.toFloat() / latestTotal) * usable
+                        val usable = (w - scrubberPadPx * 2f).coerceAtLeast(1f)
+                        val startX = scrubberPadPx + (latestStart.toFloat() / latestTotal) * usable
+                        val endX = scrubberPadPx + (latestEnd.toFloat() / latestTotal) * usable
                         val dStart = abs(offset.x - startX)
                         val dEnd = abs(offset.x - endX)
-                        val hitRadius = 46f
                         dragTarget = when {
-                            dStart <= hitRadius && dStart <= dEnd -> TimelineDragTarget.START_HANDLE
-                            dEnd <= hitRadius -> TimelineDragTarget.END_HANDLE
+                            dStart <= scrubberHitRadiusPx && dStart <= dEnd -> TimelineDragTarget.START_HANDLE
+                            dEnd <= scrubberHitRadiusPx -> TimelineDragTarget.END_HANDLE
                             else -> TimelineDragTarget.PLAYHEAD
                         }
                     },

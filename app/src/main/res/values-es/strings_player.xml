@@ -206,4 +206,21 @@
     <string name="player_transfer_more_queued">+%1$d tarea(s) más en cola</string>
     <string name="player_transfer_active_download">Descarga activa</string>
     <string name="player_transfer_view_queue">Ver cola</string>
+
+    <!-- v1.0.0-rc.2 errores de reproducción, calidades y controles multimedia -->
+    <string name="player_error_playback_retry">Error de reproducción (%1$s). Toca Reintentar.</string>
+    <string name="player_error_start_stream">No se pudo iniciar la reproducción. Revisa tu conexión o intenta de nuevo.</string>
+    <string name="player_error_reconnect_stream">No se pudo reconectar el stream. Toca Reintentar.</string>
+    <string name="player_error_no_playable_tracks">No hay pistas reproducibles disponibles para este video.</string>
+    <string name="player_quality_label_4k">%1$dp • 4K Ultra HD</string>
+    <string name="player_quality_label_qhd">%1$dp • QHD</string>
+    <string name="player_shuffle_on">Aleatorio activado</string>
+    <string name="player_shuffle_off">Activar aleatorio</string>
+    <string name="player_repeat_off">Repetición desactivada</string>
+    <string name="player_repeat_all">Repetir todo</string>
+    <string name="player_repeat_one">Repetir una pista</string>
+    <string name="player_video_resize_fit">Ajustar</string>
+    <string name="player_video_resize_fill">Llenar</string>
+    <string name="player_cd_video_resize">Alternar ajuste o relleno de video</string>
+    <string name="player_eq_system_unavailable">No se encontró un ecualizador del sistema en este dispositivo</string>
 </resources>

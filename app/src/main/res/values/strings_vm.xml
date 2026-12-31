@@ -189,4 +189,7 @@
     <string name="vm_backup_export_failed">Error exporting backup: %1$s</string>
     <string name="vm_backup_restored">Backup restored: %1$d playlist(s), %2$d metadata entries, and %3$d lyrics</string>
     <string name="vm_backup_import_failed">Error importing backup: %1$s</string>
+    <string name="vm_search_no_results">No results found for \"%1$s\"</string>
+    <string name="vm_search_error">Search error: %1$s</string>
+    <string name="vm_search_check_conn">check your connection</string>
 </resources>

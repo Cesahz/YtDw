@@ -189,4 +189,7 @@
     <string name="vm_backup_export_failed">Error al exportar respaldo: %1$s</string>
     <string name="vm_backup_restored">Respaldo restaurado: %1$d playlist(s), %2$d metadatos y %3$d letra(s)</string>
     <string name="vm_backup_import_failed">Error al importar respaldo: %1$s</string>
+    <string name="vm_search_no_results">No se encontraron resultados para \"%1$s\"</string>
+    <string name="vm_search_error">Error al buscar: %1$s</string>
+    <string name="vm_search_check_conn">verifica tu conexión</string>
 </resources>

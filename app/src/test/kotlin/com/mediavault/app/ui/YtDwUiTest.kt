@@ -2557,13 +2557,33 @@ class YtDwUiTest {
     }
 
     @Test
+    @Config(
+        sdk = [34],
+        qualifiers = "es-w411dp-h915dp-xxhdpi",
+        application = com.mediavault.app.MediaVaultApp::class
+    )
     fun vaultViewModelConstructsCleanlyOnMainThreadWithAllFlowsInitialized() {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
-        val vm = VaultViewModel(app)
-        assertEquals(false, vm.trackVersionSwapState.value.isOpen)
-        assertEquals(false, vm.spotifyImportState.value.isOpen)
-        assertEquals(com.mediavault.core.stats.StatsTimeWindow.ALL_TIME, vm.statsWindow.value)
-        assertEquals(null, vm.quickShareDownloadUrl.value)
-        assertEquals("", vm.lyricsState.value.trackId)
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val vm = androidx.lifecycle.ViewModelProvider(
+                store,
+                androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+            )[VaultViewModel::class.java]
+            assertEquals(false, vm.trackVersionSwapState.value.isOpen)
+            assertEquals(false, vm.spotifyImportState.value.isOpen)
+            assertEquals(com.mediavault.core.stats.StatsTimeWindow.ALL_TIME, vm.statsWindow.value)
+            assertEquals(null, vm.quickShareDownloadUrl.value)
+            assertEquals("", vm.lyricsState.value.trackId)
+        } finally {
+            store.clear()
+            val mediaApp = app as com.mediavault.app.MediaVaultApp
+            kotlinx.coroutines.runBlocking {
+                val job = mediaApp.appScope.coroutineContext[kotlinx.coroutines.Job]
+                job?.cancel()
+                job?.join()
+            }
+            runCatching { mediaApp.database.close() }
+        }
     }
 }

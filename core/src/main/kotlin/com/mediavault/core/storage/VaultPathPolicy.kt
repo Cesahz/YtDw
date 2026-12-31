@@ -79,11 +79,18 @@ class VaultPathPolicy(
     /**
      * Plantilla de salida dedicada para clips recortados bajo `clips/audio/` o `clips/video/`.
      */
-    fun buildClipOutputTemplate(mode: MediaMode, customTitle: String?): String {
+    fun buildClipOutputTemplate(
+        mode: MediaMode,
+        customTitle: String?,
+        rangeTag: String? = null
+    ): String {
         val base = clipsRoot(mode)
         val safeTitle = sanitizeFolderName(customTitle)
         return if (safeTitle != null) {
             "$base/$safeTitle.%(ext)s"
+        } else if (!rangeTag.isNullOrBlank()) {
+            val safeRange = sanitizeFolderName(rangeTag) ?: "clip"
+            "$base/%(title)s [clip $safeRange].%(ext)s"
         } else {
             "$base/%(title)s [clip].%(ext)s"
         }

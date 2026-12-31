@@ -18,6 +18,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -204,14 +206,18 @@ fun ReactiveOledBackground(
     )
 
     val completionFlash = remember { Animatable(0f) }
+    var lastFlashedPulseCount by remember { mutableIntStateOf(completionPulseCount) }
     LaunchedEffect(completionPulseCount, shouldAnimate) {
-        if (completionPulseCount > 0 && shouldAnimate) {
+        if (completionPulseCount > lastFlashedPulseCount && shouldAnimate) {
+            lastFlashedPulseCount = completionPulseCount
             completionFlash.snapTo(0f)
             completionFlash.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 950, easing = FastOutSlowInEasing)
             )
             completionFlash.snapTo(0f)
+        } else if (completionPulseCount < lastFlashedPulseCount) {
+            lastFlashedPulseCount = completionPulseCount
         }
     }
 

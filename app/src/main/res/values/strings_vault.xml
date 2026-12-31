@@ -378,7 +378,9 @@
     <string name="vault_swap_stop_preview_cd">Stop preview</string>
     <string name="vault_swap_preview_cd">Preview version</string>
     <string name="vault_swap_keep_metadata_title">Keep cover, title, and artist</string>
+    <string name="vault_favorites_playlist_name">Favorites</string>
     <string name="vault_swap_keep_metadata_subtitle">Replaces only the audio file and keeps your current metadata intact</string>
     <string name="vault_swap_confirm_cta">Replace audio with this version</string>
     <string name="vault_swap_select_prompt">Select a version</string>
+    <string name="vault_delete_folder_confirm_permanent">Confirm permanent deletion of %1$d file(s)</string>
 </resources>

@@ -1,0 +1,4 @@
+- Fixed online YouTube video playback (IOS_PRODUCER/VISIONOS, Range: bytes=0- anti-403 probe, HLS/DASH).
+- Added 4K/QHD labels, vertical Shorts 720p/1080p, SurfaceView fullscreen, keepScreenOn and link preview.
+- Hardened queue cancel/retry, atomic version swap rollback, Favorites protection and update signature checks.
+- Fixed EN/ES rotation, Light theme dialogs, Clip Studio <30s & dp handles, and delete confirmation.

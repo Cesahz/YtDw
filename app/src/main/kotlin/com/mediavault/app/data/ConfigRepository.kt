@@ -2,9 +2,11 @@ package com.mediavault.app.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -64,11 +66,13 @@ enum class VaultSortOrder(val label: String) {
 }
 
 private val Context.configDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "media_vault_config"
+    name = "media_vault_config",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "ytdw_session_state"
+    name = "ytdw_session_state",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 class ConfigRepository(private val context: Context) {
@@ -98,6 +102,7 @@ class ConfigRepository(private val context: Context) {
         val ACCENT_COLOR_ARGB = intPreferencesKey("accent_color_argb")
         val BACKGROUND_STYLE = stringPreferencesKey("background_style")
         val MIN_MAPPED_AUDIO_DURATION_SEC = intPreferencesKey("min_mapped_audio_duration_sec")
+        val LAST_VERIFIED_YTDLP_VERSION = stringPreferencesKey("last_verified_ytdlp_version")
         val EXCLUDE_NOISY_FOLDERS = booleanPreferencesKey("exclude_noisy_folders")
         val USE_ORIGINAL_COVER_ASPECT = booleanPreferencesKey("use_original_cover_aspect")
         val SESSION_SNAPSHOT = stringPreferencesKey("session_snapshot")
@@ -328,7 +333,7 @@ class ConfigRepository(private val context: Context) {
     }
 
     suspend fun togglePinnedFolder(folderName: String) {
-        val clean = folderName.trim()
+        val clean = folderName.replace('\n', ' ').replace('\r', ' ').trim()
         if (clean.isEmpty()) return
         context.configDataStore.edit { prefs ->
             val current = prefs[Keys.PINNED_FOLDERS]
@@ -342,6 +347,18 @@ class ConfigRepository(private val context: Context) {
             }
             if (current.isEmpty()) prefs.remove(Keys.PINNED_FOLDERS)
             else prefs[Keys.PINNED_FOLDERS] = current.joinToString("\n")
+        }
+    }
+
+    suspend fun getLastVerifiedYtDlpVersion(): String? {
+        return context.configDataStore.data.first()[Keys.LAST_VERIFIED_YTDLP_VERSION]
+    }
+
+    suspend fun setLastVerifiedYtDlpVersion(version: String) {
+        val clean = version.trim()
+        if (clean.isEmpty()) return
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.LAST_VERIFIED_YTDLP_VERSION] = clean
         }
     }
 

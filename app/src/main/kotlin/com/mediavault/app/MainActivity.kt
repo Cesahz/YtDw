@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -61,6 +64,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -92,6 +96,9 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediavault.app.R
 import com.mediavault.app.data.ThemeMode
@@ -114,6 +121,7 @@ import com.mediavault.app.ui.screens.VaultScreen
 import com.mediavault.app.ui.theme.AppLanguage
 import com.mediavault.app.ui.theme.MediaVaultTheme
 import com.mediavault.app.ui.theme.ProvideAppLanguage
+import com.mediavault.app.ui.theme.findActivity
 import com.mediavault.app.update.AppUpdatePhase
 import com.mediavault.core.model.MediaMode
 import com.mediavault.core.queue.DownloadStatus
@@ -331,7 +339,7 @@ private fun YtDwRoot(
     onRequestStoragePermission: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = remember(context) { context.findActivity() }
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val settingsSection by viewModel.settingsSection.collectAsStateWithLifecycle()
@@ -384,9 +392,57 @@ private fun YtDwRoot(
         }
     }
 
+    val keepVideoScreenOn = playerState.isExpanded &&
+        playerState.currentTrack?.isVideo == true &&
+        playerState.isPlaying
+    DisposableEffect(activity, keepVideoScreenOn) {
+        val window = activity?.window
+        if (keepVideoScreenOn) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.let { act ->
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activity, playerState.isFullscreenVideo) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && playerState.isFullscreenVideo) {
+                activity?.let { act ->
+                    val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    androidx.activity.compose.BackHandler(
+        enabled = !playerState.isExpanded &&
+            !spotifyImportState.isOpen &&
+            pendingConflicts.isEmpty() &&
+            selectedTab != VaultTab.HOME
+    ) {
+        if (selectedTab == VaultTab.SETTINGS && settingsSection != SettingsSection.HUB) {
+            viewModel.setSettingsSection(SettingsSection.HUB)
+        } else {
+            viewModel.selectTab(VaultTab.HOME)
         }
     }
 
@@ -601,6 +657,7 @@ private fun YtDwRoot(
                 hasAvailableUpdate &&
                 dismissedUpdateTag != availableRelease.tagName &&
                 !(selectedTab == VaultTab.SETTINGS && settingsSection == SettingsSection.UPDATES) &&
+                !playerState.isExpanded &&
                 !playerState.isFullscreenVideo &&
                 !spotifyImportState.isOpen &&
                 pendingConflicts.isEmpty()
@@ -794,6 +851,7 @@ private fun HomeRoute(
         onDownloadSearchResultWithConfig = viewModel::downloadSearchResultWithConfig,
         onUpdateConfig = viewModel::updateConfig,
         onEnqueue = viewModel::enqueueFromInput,
+        onPreviewDirectUrl = { url -> viewModel.previewDirectUrl(url, audioOnly = config.mode == MediaMode.AUDIO) },
         onCreateFolder = viewModel::createFolder,
         onRequestStoragePermission = onRequestStoragePermission,
         onOpenUpdates = { viewModel.openSettingsSection(SettingsSection.UPDATES) },
@@ -1249,6 +1307,8 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1348,6 +1408,19 @@ private fun QuickShareHost(viewModel: VaultViewModel) {
                         labelOf = { it },
                         onSelect = { selectedFolder = it }
                     )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        viewModel.dismissQuickShareSheet()
+                        viewModel.previewDirectUrl(
+                            url = sharedUrl,
+                            audioOnly = selectedMode == MediaMode.AUDIO
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.hq_quick_share_preview))
                 }
 
                 Button(

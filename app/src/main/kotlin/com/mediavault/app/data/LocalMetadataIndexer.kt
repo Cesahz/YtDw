@@ -35,8 +35,7 @@ class LocalMetadataIndexer(
             val cached = existingByPath[item.path]
             cached == null ||
                 cached.fileSizeBytes != item.sizeBytes ||
-                cached.lastModifiedMillis != item.lastModified ||
-                cached.durationMs <= 0L
+                cached.lastModifiedMillis != item.lastModified
         }
         if (toIndex.isEmpty()) return@withContext 0
 
@@ -47,7 +46,8 @@ class LocalMetadataIndexer(
             currentCoroutineContext().ensureActive()
             val file = File(item.path)
             if (!file.isFile) continue
-            val existing = existingByPath[item.path]
+            // Re-leer la fila actual justo antes de construir el upsert para no pisar ediciones manuales
+            val existing = runCatching { metadataDao.getByPath(item.path) }.getOrNull() ?: existingByPath[item.path]
             val extracted = extractFileMetadata(file)
             val cleaned = MetadataCleaner.clean(
                 rawFileName = file.name,

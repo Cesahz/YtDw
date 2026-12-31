@@ -165,4 +165,6 @@
     <string name="hq_svc_channel_result_name">Download alerts</string>
     <string name="hq_svc_channel_result_desc">Completion confirmations and error alerts</string>
     <string name="hq_svc_action_cancel_all">Cancel all</string>
+    <string name="hq_home_preview_link">Preview before downloading</string>
+    <string name="hq_quick_share_preview">Preview first</string>
 </resources>

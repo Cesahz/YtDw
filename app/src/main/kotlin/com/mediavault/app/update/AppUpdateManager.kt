@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -53,12 +55,14 @@ class AppUpdateManager(
 
     private val _state = MutableStateFlow(AppUpdateState(currentVersion = currentVersion))
     val state: StateFlow<AppUpdateState> = _state.asStateFlow()
+    private val checkMutex = Mutex()
+    private val downloadMutex = Mutex()
 
     suspend fun checkForUpdate(
         repoSlug: String,
         includePrereleases: Boolean = false,
         silent: Boolean = false
-    ): AppUpdateState = withContext(Dispatchers.IO) {
+    ): AppUpdateState = checkMutex.withLock { withContext(Dispatchers.IO) {
         val cleanSlug = repoSlug.trim()
         if (!GitHubReleaseParser.isValidRepoSlug(cleanSlug)) {
             val next = _state.value.copy(
@@ -123,9 +127,18 @@ class AppUpdateManager(
             _state.value = next
             next
         }
+    } }
+
+    suspend fun downloadUpdate(release: AppReleaseInfo): File? {
+        if (!downloadMutex.tryLock()) return null
+        return try {
+            downloadUpdateLocked(release)
+        } finally {
+            downloadMutex.unlock()
+        }
     }
 
-    suspend fun downloadUpdate(release: AppReleaseInfo): File? = withContext(Dispatchers.IO) {
+    private suspend fun downloadUpdateLocked(release: AppReleaseInfo): File? = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         // Limpiar APKs y parches antiguos en caché para no desperdiciar almacenamiento
         updatesDir.listFiles()?.forEach { file ->
@@ -503,7 +516,8 @@ class AppUpdateManager(
 
     private fun verifyApkSigningCertificate(apkFile: File): Boolean {
         val installedSigners = readPackageSigningDigests(installedPackage = true, apkPath = null)
-        if (installedSigners.isEmpty()) return true
+        // Fail closed: nunca permitir instalar si no se pudo verificar la firma instalada
+        if (installedSigners.isEmpty()) return false
         val candidateSigners = readPackageSigningDigests(installedPackage = false, apkPath = apkFile.absolutePath)
         if (candidateSigners.isEmpty()) return false
         return candidateSigners.any { it in installedSigners }

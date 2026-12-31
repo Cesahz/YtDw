@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1366,7 +1367,7 @@ fun VaultScreen(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(
-                                end = if (filteredItems.size >= 12) 16.dp else 0.dp,
+                                end = if (filteredItems.size >= 12) 26.dp else 0.dp,
                                 bottom = 24.dp
                             )
                         ) {
@@ -1866,10 +1867,13 @@ fun VaultScreen(
                     }
                 }
                 if (libraryState.playlists.isNotEmpty()) {
+                    val favPlaylistName = stringResource(R.string.vault_favorites_playlist_name)
                     ChipRow<UserPlaylistUi?>(
                         items = libraryState.playlists,
                         selected = null,
-                        labelOf = { it?.name.orEmpty() },
+                        labelOf = { pl ->
+                            if (pl?.isFavorites == true) favPlaylistName else pl?.name.orEmpty()
+                        },
                         onSelect = { chosen ->
                             if (chosen != null) {
                                 val paths = selectedItems.map { it.path }
@@ -2002,10 +2006,13 @@ fun VaultScreen(
                                 }
                             }
                             if (libraryState.playlists.isNotEmpty()) {
+                                val favPlaylistName = stringResource(R.string.vault_favorites_playlist_name)
                                 ChipRow<UserPlaylistUi?>(
                                     items = libraryState.playlists,
                                     selected = null,
-                                    labelOf = { it?.name.orEmpty() },
+                                    labelOf = { pl ->
+                                        if (pl?.isFavorites == true) favPlaylistName else pl?.name.orEmpty()
+                                    },
                                     onSelect = { chosen ->
                                         if (chosen != null) {
                                             selectedItemForSheet = null
@@ -2023,18 +2030,6 @@ fun VaultScreen(
                     icon = Icons.Rounded.Edit,
                     onClick = { showInlineEditMeta = !showInlineEditMeta }
                 )
-                if (target.mode == MediaMode.AUDIO) {
-                    SheetActionRow(
-                        title = stringResource(R.string.vault_swap_title),
-                        subtitle = stringResource(R.string.vault_item_action_change_version_subtitle),
-                        icon = Icons.Rounded.SwapHoriz,
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = {
-                            selectedItemForSheet = null
-                            onChangeTrackVersion(target)
-                        }
-                    )
-                }
                 AnimatedVisibility(visible = showInlineEditMeta) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -2102,12 +2097,25 @@ fun VaultScreen(
                                     selectedItemForSheet = null
                                     onUpdateTrackMetadata(target, editTitle, editArtist)
                                 },
+                                enabled = editTitle.trim().isNotEmpty(),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(stringResource(R.string.vault_item_meta_save))
                             }
                         }
                     }
+                }
+                if (target.mode == MediaMode.AUDIO) {
+                    SheetActionRow(
+                        title = stringResource(R.string.vault_swap_title),
+                        subtitle = stringResource(R.string.vault_item_action_change_version_subtitle),
+                        icon = Icons.Rounded.SwapHoriz,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            selectedItemForSheet = null
+                            onChangeTrackVersion(target)
+                        }
+                    )
                 }
                 SheetActionRow(
                     title = stringResource(R.string.vault_item_action_play_next_title),
@@ -2291,7 +2299,13 @@ fun VaultScreen(
             onDismissRequest = { showBatchMoveDialog = false },
             title = { Text(stringResource(R.string.vault_batch_move_title, batch.size)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = stringResource(R.string.vault_batch_move_msg),
                         style = MaterialTheme.typography.bodySmall,
@@ -2338,7 +2352,13 @@ fun VaultScreen(
             onDismissRequest = { showBatchCopyDialog = false },
             title = { Text(stringResource(R.string.vault_batch_copy_title, batch.size)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = stringResource(R.string.vault_batch_copy_msg),
                         style = MaterialTheme.typography.bodySmall,
@@ -2388,7 +2408,13 @@ fun VaultScreen(
                 if (folders.isEmpty()) {
                     Text(stringResource(R.string.vault_move_copy_empty))
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             text = stringResource(R.string.vault_move_msg),
                             style = MaterialTheme.typography.bodySmall,
@@ -2438,7 +2464,13 @@ fun VaultScreen(
                 if (folders.isEmpty()) {
                     Text(stringResource(R.string.vault_move_copy_empty))
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             text = stringResource(R.string.vault_copy_msg),
                             style = MaterialTheme.typography.bodySmall,
@@ -2848,6 +2880,7 @@ fun VaultScreen(
 
     // Diálogo seguro para eliminar carpeta de Bóveda (vacía o con 2 opciones si contiene archivos)
     folderToDelete?.let { targetFolder ->
+        var confirmPermanentDelete by remember(targetFolder.name) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { folderToDelete = null },
             title = {
@@ -2880,17 +2913,35 @@ fun VaultScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    val name = targetFolder.name
-                                    folderToDelete = null
-                                    onlyDuplicatesFilter = false
-                                    onDeleteFolder(name, false)
+                                    if (!confirmPermanentDelete) {
+                                        confirmPermanentDelete = true
+                                    } else {
+                                        val name = targetFolder.name
+                                        folderToDelete = null
+                                        onlyDuplicatesFilter = false
+                                        onDeleteFolder(name, false)
+                                    }
                                 },
                             shape = MaterialTheme.shapes.medium,
-                            color = StatusError.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, StatusError.copy(alpha = 0.45f))
+                            color = if (confirmPermanentDelete) {
+                                StatusError.copy(alpha = 0.24f)
+                            } else {
+                                StatusError.copy(alpha = 0.14f)
+                            },
+                            border = BorderStroke(
+                                width = if (confirmPermanentDelete) 1.5.dp else 1.dp,
+                                color = StatusError.copy(alpha = if (confirmPermanentDelete) 0.85f else 0.45f)
+                            )
                         ) {
                             Text(
-                                text = stringResource(R.string.vault_delete_folder_and_files, targetFolder.itemCount),
+                                text = stringResource(
+                                    if (confirmPermanentDelete) {
+                                        R.string.vault_delete_folder_confirm_permanent
+                                    } else {
+                                        R.string.vault_delete_folder_and_files
+                                    },
+                                    targetFolder.itemCount
+                                ),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StatusError,

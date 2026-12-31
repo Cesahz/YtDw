@@ -56,9 +56,15 @@ class LocalCoverArtStore(
         if (ext != null && ext.isFile && ext.length() > 1_024L) return ext
         val internal = File(internalCoversDir, key)
         if (internal.isFile && internal.length() > 1_024L) {
-            // Espejar silenciosamente a .meta/covers para sobrevivir futuras reinstalaciones
+            // Espejar atómicamente a .meta/covers para sobrevivir futuras reinstalaciones
             if (ext != null) {
-                runCatching { internal.copyTo(ext, overwrite = true) }
+                runCatching {
+                    val tmp = File(ext.parentFile, "${ext.name}.${System.nanoTime()}.tmp")
+                    internal.copyTo(tmp, overwrite = true)
+                    if (!tmp.renameTo(ext)) {
+                        tmp.delete()
+                    }
+                }
             }
             return internal
         }
@@ -72,9 +78,10 @@ class LocalCoverArtStore(
 
             val candidates = buildList {
                 add("https://i.ytimg.com/vi/$videoId/maxresdefault.jpg")
-                add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
+                add("https://i.ytimg.com/vi/$videoId/sddefault.jpg")
                 preferredUrl?.trim()?.takeIf { it.startsWith("http") }?.let { add(it) }
                 add("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
+                add("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
             }.distinct()
 
             for (url in candidates) {
@@ -165,10 +172,9 @@ class LocalCoverArtStore(
         var primarySaved: File? = null
         for (dest in targets) {
             val parent = dest.parentFile ?: continue
-            val tmp = File(parent, "${dest.name}.tmp")
+            val tmp = File(parent, "${dest.name}.${System.nanoTime()}.tmp")
             val ok = runCatching {
                 FileOutputStream(tmp).use { it.write(bytes) }
-                if (dest.exists()) dest.delete()
                 if (!tmp.renameTo(dest)) {
                     tmp.copyTo(dest, overwrite = true)
                     tmp.delete()
@@ -198,13 +204,14 @@ class LocalCoverArtStore(
 
         // 2. Carátula embebida o fotograma local vía MediaMetadataRetriever
         val mediaFile = localFilePath?.let { File(it) }?.takeIf { it.isFile } ?: return null
+        val isVideoExt = mediaFile.extension.lowercase() in setOf("mp4", "mkv", "webm", "mov", "avi", "m4v")
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(mediaFile.absolutePath)
             val embedded = retriever.embeddedPicture?.takeIf { it.size > 512 }
             if (embedded != null) {
                 compressArtworkForMediaSession(embedded)
-            } else {
+            } else if (isVideoExt) {
                 val frame = retriever.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 if (frame != null) {
@@ -215,6 +222,8 @@ class LocalCoverArtStore(
                 } else {
                     null
                 }
+            } else {
+                null
             }
         } catch (_: Throwable) {
             null
@@ -237,7 +246,19 @@ class LocalCoverArtStore(
         }
         try {
             if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-            val raw = conn.inputStream.use { it.readBytes() }
+            val raw = conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_REMOTE_COVER_BYTES) return@use null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            } ?: return@runCatching null
             // Verificar que realmente es una imagen decodificable
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
@@ -252,6 +273,7 @@ class LocalCoverArtStore(
         raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
 
     companion object {
+        private const val MAX_REMOTE_COVER_BYTES = 8 * 1024 * 1024
         private const val MAX_CUSTOM_COVER_INPUT_BYTES = 16 * 1024 * 1024
         private const val MAX_MEDIA_SESSION_ARTWORK_BYTES = 120 * 1024
 
