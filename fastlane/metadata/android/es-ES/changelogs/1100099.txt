@@ -1,0 +1,4 @@
+- Interfaz bilingue Espanol/English con cambio en vivo en Ajustes > Apariencia.
+- Variante foss pura (sin Google Play Services) junto a full (Drive opcional) y OTA por sabor.
+- Correccion de video online (IOS_PRODUCER/VISIONOS, sonda anti-403, HLS/DASH, 4K/QHD, Shorts).
+- SurfaceView en pantalla completa con Ajustar/Llenar, swipe-up, Clip Studio <30 s, vista previa y blindaje de datos.

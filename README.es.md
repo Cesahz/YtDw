@@ -16,7 +16,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v0.5.4.md) · [**Privacidad**](docs/PRIVACY_POLICY.md) · [**Contribuir**](CONTRIBUTING.md) · [**Seguridad**](SECURITY.md)
+[**Descargar último APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Notas de versión**](docs/releases/v1.0.0.md) · [**Privacidad**](docs/PRIVACY_POLICY.md) · [**Contribuir**](CONTRIBUTING.md) · [**Seguridad**](SECURITY.md)
 
 </div>
 
@@ -44,7 +44,7 @@ La mayoría de las apps de descarga en Android se limitan a guardar archivos sue
 2. **Con Obtainium:** toca [**Obtainium**](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Cesahz/YtDw) para seguir y actualizar YtDw directamente desde GitHub Releases sin tiendas de terceros.
 3. **Actualizador integrado:** abre **Ajustes → Actualizaciones → Buscar actualización**; cuando existe un parche `.ydelta` desde tu versión instalada, descarga solo la diferencia y valida tanto el hash SHA-256 como el certificado de firma antes de instalar.
 
-> **Idioma de la interfaz y variantes:** la versión estable `v0.5.4` está disponible en español universal con sincronización opcional en Google Drive. El **pre-release `v1.0.0-rc.1` en `develop`** incorpora cambio en vivo entre **`English` / `Español`**, una variante **`foss`** pura sin Google Play Services, OTA consciente de sabor y metadatos Fastlane bilingües — consulta las [notas de v1.0.0-rc.1](docs/releases/v1.0.0-rc.1.md) y [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Idioma de la interfaz y variantes:** **`v1.0.0`** incluye cambio en vivo entre **`English` / `Español`** (en **Ajustes → Apariencia**), metadatos Fastlane bilingües, OTA delta consciente de sabor y dos compilaciones firmadas: **`full`** (`YtDw-v1.0.0-arm64-v8a.apk`, con sincronización opcional en Google Drive `appDataFolder`) y **`foss`** (`YtDw-v1.0.0-foss-arm64-v8a.apk`, cero dependencias de Google Play Services). Consulta las [notas de v1.0.0](docs/releases/v1.0.0.md) y [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -59,7 +59,7 @@ La mayoría de las apps de descarga en Android se limitan a guardar archivos sue
 - Apartado **Complementos** (todos apagados por defecto): **SponsorBlock**, **normalización de volumen EBU R128 (`loudnorm`)**, **escáner bajo demanda de portadas HD** y **escáner de letras faltantes**.
 
 ### Reproductor y Clip Studio
-- **Superficie de video unificada (`TextureView`):** cambio fluido a pantalla completa sin recrear la superficie, pantalla completa vertical `9:16`, gesto de deslizar hacia abajo para minimizar y doble toque lateral acumulativo (`-10 s` / `+10 s`).
+- **Streaming de video y pantalla completa (`SurfaceView` + `TextureView`):** clientes InnerTube verificados (`IOS_PRODUCER`, `VISIONOS`) con sonda `Range: bytes=0-` anti-403, soporte nativo HLS/DASH (`media3-exoplayer-hls`/`dash`), Shorts verticales `720p`/`1080p` y etiquetas `4K`/`QHD`, pantalla completa fluida con alternador **Ajustar/Llenar**, gestos deslizar arriba/abajo, `keepScreenOn`, recorte `shortEdges`, doble toque lateral acumulativo (`-10 s` / `+10 s`) y **Previsualizar antes de descargar** en Inicio y *QuickShare*.
 - **Audio y letras:** Audio Offload en pistas locales cuando el ecualizador está plano (`Normal`), velocidad `1.0x` y `crossfade` desactivado; ecualizador sustractivo + refuerzo de graves con pausa y liberación automática del DSP; carátulas HD con opción de portada original sin recorte; toque sobre la portada para alternar letras `.lrc`; **sincronizador de tiempo en vivo (deslizador `-10 s` a `+10 s`, botones `±0,1 s` / `±0,5 s` hasta `±30 s`)** que persiste las marcas desplazadas en `.lrc`; selector manual de candidatos de letra; cola reordenable por arrastre; Favoritas instantáneas; y modo efímero *Abrir con YtDw* (`ACTION_VIEW`) con guardado opcional en Bóveda.
 - **Clip Studio:** recorte en línea y local a pantalla completa con línea de tiempo interactiva, manijas arrastrables, vista previa en bucle y corte rápido sin recodificar o corte exacto. Los clips en línea confirmados entran en la Cola oficial con progreso, notificación, cancelación y reintento.
 - **Temas y disciplina de batería:** tema **Negro puro** (`#000000`, ideal para pantallas OLED), **Claro** y **Dinámico** (Material You); 7 acentos curados (Rojo Carmesí predeterminado) más esfera HSV libre; y 4 fondos animados (**Cintas**, **Burbujas**, **Aurora**, **Constelación**). La UI y el video corren a la tasa de refresco nativa mientras los fondos decorativos se limitan a `<= 30 FPS` y pausan su renderizado decorativo con el reproductor abierto, pantalla apagada o en **Ahorro de batería**.
@@ -112,6 +112,7 @@ python3 -m unittest discover -s scripts -p "test_*.py" -v
 
 | Versión | Notas de versión |
 | :--- | :--- |
+| `v1.0.0` | [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md) |
 | `v0.5.4` | [docs/releases/v0.5.4.md](docs/releases/v0.5.4.md) |
 | `v0.5.3` | [docs/releases/v0.5.3.md](docs/releases/v0.5.3.md) |
 | `v0.5.2` | [docs/releases/v0.5.2.md](docs/releases/v0.5.2.md) |

@@ -2,20 +2,14 @@
 
 Todas las versiones relevantes de **YtDw** mantienen sus notas detalladas en [`docs/releases/`](docs/releases/).
 
-## [v1.0.0-rc.2] — Pre-release en validación (`develop`)
+## [v1.0.0] — Estable actual (`main`)
 
-- Corrección integral de reproducción de video en línea: nuevos clientes InnerTube (`IOS_PRODUCER`, `VISIONOS`), cabeceras y sonda `Range: bytes=0-` anti-403, soporte nativo `media3-exoplayer-hls`/`dash`, `SurfaceView` en pantalla completa, `keepScreenOn`, recorte `shortEdges`, Shorts verticales `720p`/`1080p` y etiquetas `4K`/`QHD`.
-- Blindaje de motor y datos: `executionId` por intento en cola, `DownloadForegroundService` seguro en Android 12-16, backup/rollback en `Cambiar versión`, protección transaccional de Favoritas, `ReplaceFileCorruptionHandler` en DataStore y verificación de firma *fail-closed* en `AppUpdateManager`.
-- Pulido UI/UX y localización EN/ES: `Context.findActivity()`, Tema Claro en explorador/importador, Clip Studio `<30 s` y `dp`, alternador Ajustar/Llenar y gesto swipe-up en pantalla completa, confirmación en dos pasos al eliminar carpetas no vacías, confirmación de borrado en duplicados semánticos, barra de scroll sin robo de toques y botón de previsualización en enlaces directos y *QuickShare*. Ver [notas completas](docs/releases/v1.0.0-rc.2.md).
+- Interfaz bilingüe completa (`English` / `Español`, `1,101` claves pareadas) con selector en vivo en **Ajustes → Apariencia**, flavors duales **`full`** (Drive opcional) y **`foss`** puro (`0` refs Google Play Services en DEX), actualizador OTA/delta consciente de sabor y metadatos **Fastlane** (`en-US`/`es-ES`).
+- Corrección integral de reproducción de video en línea: clientes InnerTube (`IOS_PRODUCER`, `VISIONOS`), sonda `Range: bytes=0-` anti-403, soporte nativo `media3-exoplayer-hls`/`dash`, `SurfaceView` en pantalla completa con **Ajustar/Llenar**, swipe-up, `keepScreenOn`, recorte `shortEdges`, Shorts verticales `720p`/`1080p` y etiquetas `4K`/`QHD`.
+- Blindaje de motor y datos: `executionId` por intento en cola, `DownloadForegroundService` seguro en Android 12–16, backup/rollback en **Cambiar versión**, protección transaccional de Favoritas, `ReplaceFileCorruptionHandler` en DataStore y verificación de firma *fail-closed* en `AppUpdateManager`.
+- Pulido UI/UX: `Context.findActivity()`, Tema Claro en explorador/importador, Clip Studio `<30 s` y `dp`, confirmación en dos pasos al eliminar carpetas no vacías y duplicados semánticos, barra de scroll sin interferencias, vista previa en enlaces directos y *QuickShare*, y aislamiento de `MediaVaultApp` en pruebas Robolectric. Ver [notas completas](docs/releases/v1.0.0.md).
 
-## [v1.0.0-rc.1] — Pre-release anterior (`develop`)
-
-- Interfaz bilingüe completa (`English` / `Español`) con recursos en `res/values/` y `res/values-es/`, selector de idioma en **Ajustes → Apariencia** (`Sistema`, `Español`, `English`) y cambio en vivo mediante `ProvideAppLanguage` y mensajes localizados de `VaultViewModel`.
-- Nuevos flavors de compilación `full` (con Google Drive `appDataFolder` opcional) y `foss` puro sin Google Play Services (oculta la sección de Google Drive y mantiene intacto el respaldo `.ytdw-backup`).
-- Actualizador OTA consciente de sabor en `GitHubReleaseParser` (`preferFoss`) para JSON y Atom, evitando instalar APKs con GMS en compilaciones `foss`.
-- Metadatos bilingües Fastlane en `fastlane/metadata/android/{en-US,es-ES}/` y nuevas pruebas en `V100CoreTest`, `RepoGovernanceTest` y `YtDwV100LocalizationAndFossTest`. Ver [notas completas](docs/releases/v1.0.0-rc.1.md).
-
-## [v0.5.4] — Estable actual (`main`)
+## [v0.5.4] — Estable anterior
 
 - Nueva función **Cambiar versión** desde el menú `⋮` de canciones en Bóveda, playlists virtuales y reproductor local de audio: busca alternativas por variante (**Original / Oficial**, **Covers**, **Otros artistas**, **Slowed / Reverb**, **Acústica**, **En vivo**, **Remix**), texto libre o enlace directo de YouTube, con preescucha integrada por candidato e insignia `Actual`.
 - Reemplazo atómico en cola vía directorio temporal aislado (cero pérdida si falla o se cancela), conservando intactas todas las playlists virtuales, Favoritas, orden exacto, archivos `.lrc`, metadatos opcionales y cola activa del reproductor.

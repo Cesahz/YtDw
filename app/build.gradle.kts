@@ -27,7 +27,7 @@ android {
     namespace = "com.mediavault.app"
     compileSdk = 36
 
-    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0-rc.2"
+    val resolvedVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
     flavorDimensions += "distribution"
     productFlavors {

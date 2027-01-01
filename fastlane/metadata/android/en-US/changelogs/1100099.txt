@@ -1,0 +1,4 @@
+- Full bilingual English/Spanish UI with live switching in Settings > Appearance.
+- Pure foss APK flavor (zero Google Play Services) alongside full (optional Drive) and flavor-aware OTA.
+- Fixed online YouTube video playback (IOS_PRODUCER/VISIONOS, anti-403 probe, HLS/DASH, 4K/QHD, Shorts).
+- SurfaceView fullscreen with Fit/Fill, swipe-up, keepScreenOn, Clip Studio <30s, preview button and hardened queue/data safety.

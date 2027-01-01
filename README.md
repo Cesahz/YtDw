@@ -16,7 +16,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Compose-Material%203-FF3B4E?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F4F4F7?style=for-the-badge)](LICENSE)
 
-[**Download Latest APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Release Notes**](docs/releases/v0.5.4.md) · [**Privacy**](docs/PRIVACY_POLICY.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md)
+[**Download Latest APK**](https://github.com/Cesahz/YtDw/releases/latest) · [**Release Notes**](docs/releases/v1.0.0.md) · [**Privacy**](docs/PRIVACY_POLICY.md) · [**Contributing**](CONTRIBUTING.md) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -44,7 +44,7 @@ Most Android downloaders stop at saving loose files, while cloud-first players l
 2. **Via Obtainium:** tap [**Obtainium**](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Cesahz/YtDw) to track and update YtDw directly from GitHub Releases without third-party stores.
 3. **In-app updater:** open **Ajustes → Actualizaciones → Buscar actualización**; when a `.ydelta` patch exists for your installed version, only the diff is downloaded and verified against both SHA-256 and the signing certificate before installation.
 
-> **Interface language & flavors:** Stable `v0.5.4` ships in universal Spanish with optional Google Drive sync. The **`v1.0.0-rc.1` pre-release on `develop`** introduces full **`English` / `Español`** live UI switching, a pure **`foss`** APK flavor without Google Play Services, flavor-aware OTA updates, and bilingual Fastlane metadata — see [v1.0.0-rc.1 notes](docs/releases/v1.0.0-rc.1.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Interface language & flavors:** **`v1.0.0`** ships with full **`English` / `Español`** live UI switching (in **Settings → Appearance**), bilingual Fastlane metadata, flavor-aware delta OTA updates, and two signed APK builds: **`full`** (`YtDw-v1.0.0-arm64-v8a.apk`, with optional Google Drive `appDataFolder` sync) and **`foss`** (`YtDw-v1.0.0-foss-arm64-v8a.apk`, zero Google Play Services dependencies). See [v1.0.0 notes](docs/releases/v1.0.0.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -59,7 +59,7 @@ Most Android downloaders stop at saving loose files, while cloud-first players l
 - Optional **Add-ons** (all disabled by default): **SponsorBlock**, **EBU R128 loudness normalization (`loudnorm`)**, **on-demand HD cover scanner**, and **missing lyrics scanner**.
 
 ### Player & Clip Studio
-- **Unified video surface (`TextureView`):** smooth fullscreen transitions without recreating the surface, `9:16` vertical fullscreen, swipe-down to minimize, and cumulative lateral double-tap seek (`-10 s` / `+10 s`).
+- **Video streaming & fullscreen (`SurfaceView` + `TextureView`):** verified InnerTube clients (`IOS_PRODUCER`, `VISIONOS`) with `Range: bytes=0-` anti-403 probing, native HLS/DASH support (`media3-exoplayer-hls`/`dash`), `720p`/`1080p` vertical Shorts and `4K`/`QHD` labels, smooth fullscreen with **Fit/Fill** toggle, swipe-up/swipe-down gestures, `keepScreenOn`, cutout `shortEdges`, cumulative lateral double-tap seek (`-10 s` / `+10 s`), and **Preview before downloading** in Home and QuickShare.
 - **Audio & lyrics:** Audio Offload on local tracks when EQ is flat (`Normal`), `1.0x` speed, and crossfade is off; subtractive Equalizer + Bass Boost with automatic DSP pause/release; HD cover art with optional uncropped original aspect ratio; tap cover to toggle synced `.lrc` lyrics; **live timing offset shifter (`-10 s` to `+10 s` slider, `±0.1 s` / `±0.5 s` buttons up to `±30 s`)** persisting shifted timestamps directly to `.lrc`; manual lyrics candidate picker; draggable queue; instant Favorites; and ephemeral *"Open with YtDw"* (`ACTION_VIEW`) with optional *"Save to Vault"*.
 - **Clip Studio:** online and local full-screen trimming with interactive timeline, draggable handles, loop preview, and stream-copy or frame-accurate cutting. Confirmed online clips enter the official download queue with progress tracking, notification controls, cancellation, and retry.
 - **Themes & battery discipline:** pure black (`#000000`, suited for OLED displays), Light, and Dynamic Material You themes; 7 curated accents (Crimson Red default) plus a free HSV color wheel; and 4 animated backgrounds (**Cintas**, **Burbujas**, **Aurora**, **Constelación**). UI and video run at native display refresh rates while decorative backgrounds are capped at `<= 30 FPS` and pause decorative rendering when the player is open, screen is off, or Battery Saver is active.
@@ -112,6 +112,7 @@ python3 -m unittest discover -s scripts -p "test_*.py" -v
 
 | Version | Release notes |
 | :--- | :--- |
+| `v1.0.0` | [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md) |
 | `v0.5.4` | [docs/releases/v0.5.4.md](docs/releases/v0.5.4.md) |
 | `v0.5.3` | [docs/releases/v0.5.3.md](docs/releases/v0.5.3.md) |
 | `v0.5.2` | [docs/releases/v0.5.2.md](docs/releases/v0.5.2.md) |
